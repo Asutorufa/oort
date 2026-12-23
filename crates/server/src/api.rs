@@ -946,6 +946,20 @@ impl From<oort_terminal::TerminalError> for ApiError {
     }
 }
 
+impl From<oort_workbench::WorkbenchError> for ApiError {
+    fn from(e: oort_workbench::WorkbenchError) -> Self {
+        use oort_workbench::WorkbenchError as E;
+        match e {
+            E::NotFound(m) => Self::NotFound(m),
+            E::BadRequest(m) => Self::BadRequest(m),
+            E::Conflict(m) => Self::Conflict(m),
+            E::Forbidden(m) => Self::Forbidden(m),
+            E::BadGateway(m) => Self::BadGateway(m),
+            E::Internal(m) => Self::Internal(m),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match self {

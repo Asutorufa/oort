@@ -467,7 +467,7 @@ impl SessionManager {
     pub async fn local_roots_for_lineage(
         &self,
         lineage: &Lineage,
-    ) -> Vec<crate::mentions::NamedLocalRoot> {
+    ) -> Vec<oort_workbench::NamedLocalRoot> {
         self.registry.named_roots_for_lineage(lineage).await
     }
 
@@ -487,7 +487,7 @@ impl SessionManager {
     pub async fn session_local_roots(
         &self,
         id: &str,
-    ) -> Result<Vec<crate::mentions::NamedLocalRoot>, ApiError> {
+    ) -> Result<Vec<oort_workbench::NamedLocalRoot>, ApiError> {
         let stored = self.store.load_state(id).await?;
         Ok(self.local_roots_for_lineage(&stored.meta.lineage).await)
     }

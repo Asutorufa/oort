@@ -346,7 +346,7 @@ pub fn effective_workspace_root(lineage: &Lineage) -> Option<String> {
 }
 
 /// Serves the root the session's worktree (#106) isolates from the worktree directory.
-pub fn apply_worktree(lineage: &Lineage, roots: &mut [crate::mentions::NamedLocalRoot]) {
+pub fn apply_worktree(lineage: &Lineage, roots: &mut [oort_workbench::NamedLocalRoot]) {
     let Some(w) = &lineage.worktree else { return };
     if let Some(r) = roots.iter_mut().find(|r| {
         r.ssh.is_none() && r.alias == w.root_alias && r.path == std::path::Path::new(&w.source_path)
@@ -357,7 +357,7 @@ pub fn apply_worktree(lineage: &Lineage, roots: &mut [crate::mentions::NamedLoca
 
 /// The tool dispatcher over `roots` (`None` without roots).
 pub fn workspace_set_from(
-    roots: &[crate::mentions::NamedLocalRoot],
+    roots: &[oort_workbench::NamedLocalRoot],
 ) -> Option<Arc<oort_tools::WorkspaceSet>> {
     if roots.is_empty() {
         return None;
@@ -458,7 +458,7 @@ impl Registry {
             stickers: Arc::new(crate::stickers::StickerService::new(store.clone())),
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
-            workspace_upload_max_bytes: crate::workspace_wb::DEFAULT_UPLOAD_MAX_BYTES,
+            workspace_upload_max_bytes: oort_workbench::DEFAULT_UPLOAD_MAX_BYTES,
             acp_agents: store.clone(),
             acp_runtime: Arc::new(crate::acp::runtime::new_runtime()),
             loopback_url: "http://127.0.0.1:3000".into(),
@@ -749,14 +749,14 @@ impl Registry {
     pub async fn named_roots_for_project(
         &self,
         project: &oort_storage::projects::Project,
-    ) -> Vec<crate::mentions::NamedLocalRoot> {
+    ) -> Vec<oort_workbench::NamedLocalRoot> {
         let mut targets: std::collections::HashMap<String, Option<Arc<oort_tools::SshTarget>>> =
             Default::default();
         let mut out = Vec::with_capacity(project.roots.len());
         for r in &project.roots {
             let path = std::path::PathBuf::from(&r.path);
             let Some(host_id) = &r.ssh_host_id else {
-                out.push(crate::mentions::NamedLocalRoot::local(
+                out.push(oort_workbench::NamedLocalRoot::local(
                     r.alias.clone(),
                     path,
                     r.is_primary,
@@ -775,7 +775,7 @@ impl Registry {
                 targets.insert(host_id.clone(), t);
             }
             if let Some(Some(target)) = targets.get(host_id) {
-                out.push(crate::mentions::NamedLocalRoot {
+                out.push(oort_workbench::NamedLocalRoot {
                     alias: r.alias.clone(),
                     path,
                     is_primary: r.is_primary,
@@ -795,7 +795,7 @@ impl Registry {
     pub async fn named_roots_for_lineage(
         &self,
         lineage: &Lineage,
-    ) -> Vec<crate::mentions::NamedLocalRoot> {
+    ) -> Vec<oort_workbench::NamedLocalRoot> {
         if let Some(pid) = lineage.project_id.as_deref()
             && let Ok(project) = self.projects.get_project(pid).await
         {
@@ -816,14 +816,14 @@ impl Registry {
         };
         let root = &root;
         match lineage.workspace_ssh_host_id.as_deref() {
-            None => vec![crate::mentions::NamedLocalRoot::local(
+            None => vec![oort_workbench::NamedLocalRoot::local(
                 String::new(),
                 root.into(),
                 true,
                 false,
             )],
             Some(host_id) => match self.ssh_target(host_id).await {
-                Ok(target) => vec![crate::mentions::NamedLocalRoot {
+                Ok(target) => vec![oort_workbench::NamedLocalRoot {
                     alias: String::new(),
                     path: root.into(),
                     is_primary: true,

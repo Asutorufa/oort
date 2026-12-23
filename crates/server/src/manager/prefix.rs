@@ -7,9 +7,9 @@ use oort_tools::Group;
 use crate::api::ApiError;
 use crate::bots::{Cap, MemoryPolicy};
 use crate::config::{McpBinding, PrefixSource, SessionConfig, SkillBinding};
-use crate::mentions::NamedLocalRoot;
 use crate::registry::{ToolSelection, parse_groups};
 use crate::session_tools::RENDER_WIDGET;
+use oort_workbench::NamedLocalRoot;
 
 use super::SessionManager;
 

@@ -194,7 +194,7 @@ pub struct ServerArgs {
     #[arg(long)]
     pub present_allow_sensitive: bool,
     /// Largest file the workspace file explorer accepts for upload, in bytes.
-    #[arg(long, value_name = "BYTES", default_value_t = crate::workspace_wb::DEFAULT_UPLOAD_MAX_BYTES)]
+    #[arg(long, value_name = "BYTES", default_value_t = oort_workbench::DEFAULT_UPLOAD_MAX_BYTES)]
     pub workspace_upload_max_bytes: u64,
 }
 
@@ -521,7 +521,7 @@ mod tests {
         assert!(cfg.worktree_dir.ends_with(".oort/worktrees"));
         assert_eq!(
             cfg.workspace_upload_max_bytes,
-            crate::workspace_wb::DEFAULT_UPLOAD_MAX_BYTES
+            oort_workbench::DEFAULT_UPLOAD_MAX_BYTES
         );
         assert!(cfg.plugin_dir.ends_with(".oort/plugins"));
     }

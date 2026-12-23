@@ -32,7 +32,7 @@ fn etag_hex_is_deterministic_sha256() {
 fn local_resolution_blocks_symlink_escape() {
     use std::os::unix::fs::symlink;
 
-    let tmp = std::env::temp_dir().join(format!("oort-wb-test-{}", crate::new_id()));
+    let tmp = std::env::temp_dir().join(format!("oort-wb-test-{}", uuid::Uuid::now_v7()));
     let root = tmp.join("ws");
     let outside = tmp.join("outside");
     std::fs::create_dir_all(&root).unwrap();
@@ -201,9 +201,9 @@ prunable gitdir file points to non-existent location
 #[tokio::test]
 async fn resolve_target_root_validates_opaque_worktree_ids_against_git() {
     use super::worktrees::{normalize_path_for_id, resolve_target_root, worktree_id_for_path};
-    use crate::mentions::NamedLocalRoot;
+    use crate::NamedLocalRoot;
 
-    let tmp = std::env::temp_dir().join(format!("oort-wt-resolve-{}", crate::new_id()));
+    let tmp = std::env::temp_dir().join(format!("oort-wt-resolve-{}", uuid::Uuid::now_v7()));
     let main_dir = tmp.join("main");
     let sib_dir = tmp.join("sibling");
     std::fs::create_dir_all(&main_dir).unwrap();

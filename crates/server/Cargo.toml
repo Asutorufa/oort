@@ -39,6 +39,7 @@ oort-terminal = { path = "../terminal" }
 oort-tools = { path = "../tools" }
 oort-sandbox = { path = "../sandbox" }
 oort-tray = { path = "../tray" }
+oort-workbench = { path = "../workbench" }
 oort-widgets = { path = "../widgets" }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["multipart", "ws"] }

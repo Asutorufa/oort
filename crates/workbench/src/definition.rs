@@ -8,7 +8,6 @@
 //! 3. **Heuristic symbol definition search**: falls back to same-file + workspace-wide language
 //!    definition patterns (works on both local and SSH workspaces without any LSP installed).
 
-use axum::extract::{Json, Path as AxumPath, State};
 use oort_lsp::LspNav;
 
 use super::definition_heuristic::{
@@ -17,27 +16,26 @@ use super::definition_heuristic::{
 };
 use super::lsp_target::{DefinitionLocation, DefinitionResponse, NavRequest, NavTarget};
 use super::navigation::query_lsp;
-use super::{ApiResult, AppState, rel_to_unix};
+use super::{Workbench, WorkbenchError, rel_to_unix};
 
-pub(super) const MAX_LOCATIONS: usize = 30;
+pub(crate) const MAX_LOCATIONS: usize = 30;
 
-pub(super) async fn resolve_definition(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<NavRequest>,
-) -> ApiResult<DefinitionResponse> {
-    let target = NavTarget::resolve(&mgr, &id, &mut req).await?;
+pub async fn resolve_definition(
+    ws: &Workbench,
+    mut req: NavRequest,
+) -> Result<DefinitionResponse, WorkbenchError> {
+    let target = NavTarget::resolve(ws, &mut req).await?;
 
     // 1. Plugin LSP (local workspaces only), also for chained lookups inside an LSP-authorized
     //    external stdlib / dependency file.
-    let (target, found) = query_lsp(&mgr, target, LspNav::Definition, &req, MAX_LOCATIONS).await?;
+    let (target, found) = query_lsp(ws, target, LspNav::Definition, &req, MAX_LOCATIONS).await?;
     if let Some(found) = found
         && !found.locations.is_empty()
     {
-        return Ok(Json(found));
+        return Ok(found);
     }
     if target.external {
-        return Ok(Json(DefinitionResponse::none()));
+        return Ok(DefinitionResponse::none());
     }
     let root = &target.root;
     let ext = target.ext.as_str();
@@ -54,7 +52,7 @@ pub(super) async fn resolve_definition(
         && let Some((canon_root, _)) = &target.local
         && let Some(target_rel) = resolve_import_target(canon_root, &target.rel, ext, line_text)
     {
-        return Ok(Json(DefinitionResponse {
+        return Ok(DefinitionResponse {
             locations: vec![DefinitionLocation {
                 root: root.alias.clone(),
                 path: rel_to_unix(&target_rel),
@@ -66,7 +64,7 @@ pub(super) async fn resolve_definition(
             source: "import",
             server: None,
             truncated: false,
-        }));
+        });
     }
 
     // 3. Heuristic symbol definition search (local + SSH).
@@ -76,7 +74,7 @@ pub(super) async fn resolve_definition(
         .map(str::trim)
         .filter(|s| is_searchable_symbol(s));
     let Some(symbol) = symbol else {
-        return Ok(Json(DefinitionResponse::none()));
+        return Ok(DefinitionResponse::none());
     };
 
     let def_re = build_definition_regex(symbol, ext);
@@ -140,10 +138,10 @@ pub(super) async fn resolve_definition(
     } else {
         "heuristic"
     };
-    Ok(Json(DefinitionResponse {
+    Ok(DefinitionResponse {
         locations,
         source,
         server: None,
         truncated,
-    }))
+    })
 }

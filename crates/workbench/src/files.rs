@@ -1,4 +1,4 @@
-//! Workspace File Explorer & Lightweight Editor endpoints (#166):
+//! Workspace File Explorer & Lightweight Editor operations (#166):
 //! lazy directory tree, ETag-guarded file read/write, and CRUD (upload and download live in
 //! `transfer.rs`).
 
@@ -6,21 +6,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use axum::extract::{Json, Path as AxumPath, Query, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 
 use super::worktrees::resolve_target_root;
 use super::{
-    ApiResult, AppState, GIT_TIMEOUT, MAX_EDITOR_BYTES, check_writable, etag_hex, git_for,
+    GIT_TIMEOUT, MAX_EDITOR_BYTES, Workbench, WorkbenchError, check_writable, etag_hex, git_for,
     rel_to_unix, resolve_local_existing, resolve_local_writable, validate_rel_path,
 };
-use crate::api::ApiError;
-use crate::manager::SessionManager;
-use crate::mentions::NamedLocalRoot;
+use crate::NamedLocalRoot;
 
 const DEFAULT_IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -38,7 +33,7 @@ const DEFAULT_IGNORED_DIRS: &[&str] = &[
 // ----- tree listing --------------------------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct TreeQuery {
+pub struct TreeQuery {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -125,14 +120,8 @@ async fn git_status_overlay(root: &NamedLocalRoot) -> BTreeMap<String, String> {
     map
 }
 
-pub(super) async fn list_tree(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<TreeQuery>,
-) -> ApiResult<TreeResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+pub async fn list_tree(ws: &Workbench, q: TreeQuery) -> Result<TreeResponse, WorkbenchError> {
+    let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let rel = validate_rel_path(&q.path, true)?;
     let rel_str = rel_to_unix(&rel);
 
@@ -148,23 +137,23 @@ pub(super) async fn list_tree(
             remote
                 .list_dir_entries(dir_arg, q.include_hidden)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?
         }
         None => {
             let (_, dir) = resolve_local_existing(&target.path, &rel)?;
             if !dir.is_dir() {
-                return Err(ApiError::BadRequest(
+                return Err(WorkbenchError::BadRequest(
                     "target path is not a directory".into(),
                 ));
             }
             let mut rd = tokio::fs::read_dir(&dir)
                 .await
-                .map_err(|e| ApiError::BadRequest(format!("read_dir: {e}")))?;
+                .map_err(|e| WorkbenchError::BadRequest(format!("read_dir: {e}")))?;
             let mut items = Vec::new();
             while let Some(entry) = rd
                 .next_entry()
                 .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?
+                .map_err(|e| WorkbenchError::Internal(e.to_string()))?
             {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !q.include_hidden && name.starts_with('.') {
@@ -219,18 +208,18 @@ pub(super) async fn list_tree(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
-    Ok(Json(TreeResponse {
+    Ok(TreeResponse {
         root: target.alias.clone(),
         path: rel_str,
         read_only: target.read_only,
         entries,
-    }))
+    })
 }
 
 // ----- read & write with optimistic concurrency (ETag) ---------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub(super) struct FileQuery {
+pub struct FileQuery {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -278,23 +267,25 @@ fn is_probably_binary(bytes: &[u8]) -> bool {
 async fn read_raw_file(
     target: &NamedLocalRoot,
     rel: &Path,
-) -> Result<(Vec<u8>, u64, Option<u64>), ApiError> {
+) -> Result<(Vec<u8>, u64, Option<u64>), WorkbenchError> {
     let rel_str = rel_to_unix(rel);
     match &target.ssh {
         Some(remote) => {
             let (size, bytes) = remote
                 .read_bytes(&rel_str)
                 .await
-                .map_err(|e| ApiError::NotFound(e.to_string()))?;
+                .map_err(|e| WorkbenchError::NotFound(e.to_string()))?;
             Ok((bytes, size, None))
         }
         None => {
             let (_, canon) = resolve_local_existing(&target.path, rel)?;
             let meta = tokio::fs::metadata(&canon)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
             if !meta.is_file() {
-                return Err(ApiError::BadRequest("target is not a regular file".into()));
+                return Err(WorkbenchError::BadRequest(
+                    "target is not a regular file".into(),
+                ));
             }
             let size = meta.len();
             let mtime_ms = meta
@@ -304,33 +295,31 @@ async fn read_raw_file(
                 .map(|d| d.as_millis() as u64);
             let bytes = tokio::fs::read(&canon)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
             Ok((bytes, size, mtime_ms))
         }
     }
 }
 
-pub(super) async fn read_file(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<FileQuery>,
-) -> ApiResult<WorkbenchFileResponse> {
+pub async fn read_file(
+    ws: &Workbench,
+    q: FileQuery,
+) -> Result<WorkbenchFileResponse, WorkbenchError> {
     // Read-only external stdlib / third-party library files explicitly authorized by an LSP server.
     if q.root.as_deref() == Some(super::lsp_target::EXTERNAL_ROOT_ALIAS) {
-        let _ = mgr.session_local_roots(&id).await?;
         let canon = Path::new(q.path.trim())
             .canonicalize()
-            .map_err(|_| ApiError::NotFound("external file not found".into()))?;
-        if !mgr.lsp_pool().is_authorized_external(&canon) {
-            return Err(ApiError::Forbidden(
+            .map_err(|_| WorkbenchError::NotFound("external file not found".into()))?;
+        if !ws.lsp.is_authorized_external(&canon) {
+            return Err(WorkbenchError::Forbidden(
                 "external file is not authorized by an active language server".into(),
             ));
         }
         let meta = tokio::fs::metadata(&canon)
             .await
-            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+            .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
         if !meta.is_file() {
-            return Err(ApiError::BadRequest("path is not a file".into()));
+            return Err(WorkbenchError::BadRequest("path is not a file".into()));
         }
         let size_bytes = meta.len();
         let mtime_ms = meta
@@ -340,7 +329,7 @@ pub(super) async fn read_file(
             .map(|d| d.as_millis() as u64);
         let bytes = tokio::fs::read(&canon)
             .await
-            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+            .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
         let etag = etag_hex(&bytes);
         let truncated = bytes.len() > MAX_EDITOR_BYTES || size_bytes > MAX_EDITOR_BYTES as u64;
         let slice = if bytes.len() > MAX_EDITOR_BYTES {
@@ -349,7 +338,7 @@ pub(super) async fn read_file(
             &bytes
         };
         let content = String::from_utf8_lossy(slice).into_owned();
-        return Ok(Json(WorkbenchFileResponse {
+        return Ok(WorkbenchFileResponse {
             root: super::lsp_target::EXTERNAL_ROOT_ALIAS.to_string(),
             path: canon.to_string_lossy().into_owned(),
             content,
@@ -360,12 +349,10 @@ pub(super) async fn read_file(
             truncated,
             read_only: true,
             image_data_url: None,
-        }));
+        });
     }
 
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+    let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let rel = validate_rel_path(&q.path, false)?;
     let rel_str = rel_to_unix(&rel);
     let (bytes, size_bytes, mtime_ms) = read_raw_file(&target, &rel).await?;
@@ -382,7 +369,7 @@ pub(super) async fn read_file(
     };
 
     if is_binary {
-        return Ok(Json(WorkbenchFileResponse {
+        return Ok(WorkbenchFileResponse {
             root: target.alias.clone(),
             path: rel_str,
             content: String::new(),
@@ -393,7 +380,7 @@ pub(super) async fn read_file(
             truncated: false,
             read_only: target.read_only,
             image_data_url,
-        }));
+        });
     }
 
     let truncated = bytes.len() > MAX_EDITOR_BYTES || size_bytes > MAX_EDITOR_BYTES as u64;
@@ -410,15 +397,10 @@ pub(super) async fn read_file(
         && !truncated
         && let Ok((_, full_path)) = resolve_local_existing(&target.path, &rel)
     {
-        super::lsp_target::warm_up_lsp(
-            std::sync::Arc::clone(&mgr),
-            target.path.clone(),
-            full_path,
-            content.clone(),
-        );
+        super::lsp_target::warm_up_lsp(ws, target.path.clone(), full_path, content.clone());
     }
 
-    Ok(Json(WorkbenchFileResponse {
+    Ok(WorkbenchFileResponse {
         root: target.alias.clone(),
         path: rel_str,
         content,
@@ -429,11 +411,11 @@ pub(super) async fn read_file(
         truncated,
         read_only: target.read_only || truncated,
         image_data_url,
-    }))
+    })
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct WriteFileRequest {
+pub struct WriteFileRequest {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -455,63 +437,37 @@ pub struct WriteFileResponse {
     pub mtime_ms: Option<u64>,
 }
 
-pub(super) async fn write_file(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(req): Json<WriteFileRequest>,
-) -> Response {
-    match write_file_inner(&mgr, &id, req).await {
-        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
-        Err(WriteOutcome::Conflict {
-            current_etag,
-            current_content,
-            mtime_ms,
-        }) => (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({
-                "error": "file was modified externally; reload or compare before saving",
-                "conflict": {
-                    "current_etag": current_etag,
-                    "current_content": current_content,
-                    "mtime_ms": mtime_ms,
-                }
-            })),
-        )
-            .into_response(),
-        Err(WriteOutcome::Api(err)) => err.into_response(),
-    }
-}
-
-enum WriteOutcome {
+/// Why a file was not written.
+pub enum WriteError {
+    /// It is not what the editor last read.
     Conflict {
         current_etag: String,
         current_content: String,
         mtime_ms: Option<u64>,
     },
-    Api(ApiError),
+    Other(WorkbenchError),
 }
 
-impl From<ApiError> for WriteOutcome {
-    fn from(e: ApiError) -> Self {
-        Self::Api(e)
+impl From<WorkbenchError> for WriteError {
+    fn from(e: WorkbenchError) -> Self {
+        Self::Other(e)
     }
 }
 
-async fn write_file_inner(
-    mgr: &SessionManager,
-    id: &str,
+pub async fn write_file(
+    ws: &Workbench,
     req: WriteFileRequest,
-) -> Result<WriteFileResponse, WriteOutcome> {
-    let local_roots = mgr.session_local_roots(id).await?;
+) -> Result<WriteFileResponse, WriteError> {
     let target =
-        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+        resolve_target_root(&ws.roots, req.root.as_deref(), req.worktree.as_deref()).await?;
     check_writable(&target)?;
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
     if req.content.len() > MAX_EDITOR_BYTES {
-        return Err(
-            ApiError::BadRequest("file exceeds maximum editable size (2 MiB)".into()).into(),
-        );
+        return Err(WorkbenchError::BadRequest(
+            "file exceeds maximum editable size (2 MiB)".into(),
+        )
+        .into());
     }
 
     if let Some(expected) = req.expected_etag.as_deref().filter(|s| !s.is_empty())
@@ -519,7 +475,7 @@ async fn write_file_inner(
     {
         let current_etag = etag_hex(&cur_bytes);
         if current_etag != expected {
-            return Err(WriteOutcome::Conflict {
+            return Err(WriteError::Conflict {
                 current_etag,
                 current_content: String::from_utf8_lossy(&cur_bytes).into_owned(),
                 mtime_ms,
@@ -534,7 +490,7 @@ async fn write_file_inner(
             remote
                 .write_bytes(&rel_str, bytes)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
             None
         }
         None => {
@@ -542,13 +498,13 @@ async fn write_file_inner(
             if let Some(parent) = full.parent() {
                 tokio::fs::create_dir_all(parent)
                     .await
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                    .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
             }
             tokio::fs::write(&full, bytes)
                 .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+                .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
             if let Ok(canon) = full.canonicalize() {
-                mgr.lsp_pool().file_saved(&canon, &req.content).await;
+                ws.lsp.file_saved(&canon, &req.content).await;
             }
             tokio::fs::metadata(&full)
                 .await
@@ -571,7 +527,7 @@ async fn write_file_inner(
 // ----- CRUD: create_file, mkdir, rename, delete ----------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub(super) struct CreateFileRequest {
+pub struct CreateFileRequest {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -581,14 +537,12 @@ pub(super) struct CreateFileRequest {
     content: String,
 }
 
-pub(super) async fn create_file(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(req): Json<CreateFileRequest>,
-) -> ApiResult<WriteFileResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
+pub async fn create_file(
+    ws: &Workbench,
+    req: CreateFileRequest,
+) -> Result<WriteFileResponse, WorkbenchError> {
     let target =
-        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+        resolve_target_root(&ws.roots, req.root.as_deref(), req.worktree.as_deref()).await?;
     check_writable(&target)?;
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
@@ -598,41 +552,45 @@ pub(super) async fn create_file(
     match &target.ssh {
         Some(remote) => {
             if remote.read_bytes(&rel_str).await.is_ok() {
-                return Err(ApiError::Conflict(format!("`{rel_str}` already exists")));
+                return Err(WorkbenchError::Conflict(format!(
+                    "`{rel_str}` already exists"
+                )));
             }
             remote
                 .write_bytes(&rel_str, bytes)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
         }
         None => {
             let (_, full) = resolve_local_writable(&target.path, &rel)?;
             if full.exists() {
-                return Err(ApiError::Conflict(format!("`{rel_str}` already exists")));
+                return Err(WorkbenchError::Conflict(format!(
+                    "`{rel_str}` already exists"
+                )));
             }
             if let Some(parent) = full.parent() {
                 tokio::fs::create_dir_all(parent)
                     .await
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                    .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
             }
             tokio::fs::write(&full, bytes)
                 .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+                .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
         }
     }
 
-    super::lsp_target::files_changed(&mgr, &target).await;
-    Ok(Json(WriteFileResponse {
+    ws.files_changed(&target).await;
+    Ok(WriteFileResponse {
         root: target.alias.clone(),
         path: rel_str,
         etag,
         size_bytes: bytes.len() as u64,
         mtime_ms: None,
-    }))
+    })
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct MkdirRequest {
+pub struct MkdirRequest {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -646,14 +604,9 @@ pub struct OkPathResponse {
     pub path: String,
 }
 
-pub(super) async fn mkdir(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(req): Json<MkdirRequest>,
-) -> ApiResult<OkPathResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
+pub async fn mkdir(ws: &Workbench, req: MkdirRequest) -> Result<OkPathResponse, WorkbenchError> {
     let target =
-        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+        resolve_target_root(&ws.roots, req.root.as_deref(), req.worktree.as_deref()).await?;
     check_writable(&target)?;
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
@@ -663,25 +616,25 @@ pub(super) async fn mkdir(
             remote
                 .mkdir(&rel_str)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
         }
         None => {
             let (_, full) = resolve_local_writable(&target.path, &rel)?;
             tokio::fs::create_dir_all(&full)
                 .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+                .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
         }
     }
 
-    super::lsp_target::files_changed(&mgr, &target).await;
-    Ok(Json(OkPathResponse {
+    ws.files_changed(&target).await;
+    Ok(OkPathResponse {
         ok: true,
         path: rel_str,
-    }))
+    })
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct RenameRequest {
+pub struct RenameRequest {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -690,14 +643,12 @@ pub(super) struct RenameRequest {
     to: String,
 }
 
-pub(super) async fn rename_entry(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(req): Json<RenameRequest>,
-) -> ApiResult<OkPathResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
+pub async fn rename_entry(
+    ws: &Workbench,
+    req: RenameRequest,
+) -> Result<OkPathResponse, WorkbenchError> {
     let target =
-        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+        resolve_target_root(&ws.roots, req.root.as_deref(), req.worktree.as_deref()).await?;
     check_writable(&target)?;
     let from_rel = validate_rel_path(&req.from, false)?;
     let to_rel = validate_rel_path(&req.to, false)?;
@@ -709,77 +660,79 @@ pub(super) async fn rename_entry(
             remote
                 .rename_entry(&from_str, &to_str)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
         }
         None => {
             let (canon_root, src) = resolve_local_existing(&target.path, &from_rel)?;
             if src == canon_root {
-                return Err(ApiError::Forbidden("cannot rename workspace root".into()));
+                return Err(WorkbenchError::Forbidden(
+                    "cannot rename workspace root".into(),
+                ));
             }
             let (_, dst) = resolve_local_writable(&target.path, &to_rel)?;
             if let Some(parent) = dst.parent() {
                 tokio::fs::create_dir_all(parent)
                     .await
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                    .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
             }
             tokio::fs::rename(&src, &dst)
                 .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+                .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
         }
     }
 
-    super::lsp_target::files_changed(&mgr, &target).await;
-    Ok(Json(OkPathResponse {
+    ws.files_changed(&target).await;
+    Ok(OkPathResponse {
         ok: true,
         path: to_str,
-    }))
+    })
 }
 
-pub(super) async fn copy_entry(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(req): Json<RenameRequest>,
-) -> ApiResult<OkPathResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
+pub async fn copy_entry(
+    ws: &Workbench,
+    req: RenameRequest,
+) -> Result<OkPathResponse, WorkbenchError> {
     let target =
-        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+        resolve_target_root(&ws.roots, req.root.as_deref(), req.worktree.as_deref()).await?;
     check_writable(&target)?;
     let from_rel = validate_rel_path(&req.from, false)?;
     let to_rel = validate_rel_path(&req.to, false)?;
     let to_str = rel_to_unix(&to_rel);
 
     if target.ssh.is_some() {
-        return Err(ApiError::BadRequest(
+        return Err(WorkbenchError::BadRequest(
             "copying entries is not supported on remote SSH workspaces yet".into(),
         ));
     }
 
     let (canon_root, src) = resolve_local_existing(&target.path, &from_rel)?;
     if src == canon_root {
-        return Err(ApiError::Forbidden("cannot copy workspace root".into()));
+        return Err(WorkbenchError::Forbidden(
+            "cannot copy workspace root".into(),
+        ));
     }
     let (_, dst) = resolve_local_writable(&target.path, &to_rel)?;
     if dst.exists() {
-        return Err(ApiError::BadRequest(format!(
+        return Err(WorkbenchError::BadRequest(format!(
             "destination `{to_str}` already exists"
         )));
     }
     if src.is_dir() && dst.starts_with(&src) {
-        return Err(ApiError::BadRequest(
+        return Err(WorkbenchError::BadRequest(
             "cannot copy a directory into itself".into(),
         ));
     }
 
     tokio::task::spawn_blocking(move || copy_path_recursive(&src, &dst))
         .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        .map_err(|e| WorkbenchError::Internal(e.to_string()))?
+        .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
 
-    super::lsp_target::files_changed(&mgr, &target).await;
-    Ok(Json(OkPathResponse {
+    ws.files_changed(&target).await;
+    Ok(OkPathResponse {
         ok: true,
         path: to_str,
-    }))
+    })
 }
 
 fn copy_path_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -807,7 +760,7 @@ fn copy_path_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct DeleteQuery {
+pub struct DeleteQuery {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -817,14 +770,11 @@ pub(super) struct DeleteQuery {
     recursive: bool,
 }
 
-pub(super) async fn delete_entry(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<DeleteQuery>,
-) -> ApiResult<OkPathResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+pub async fn delete_entry(
+    ws: &Workbench,
+    q: DeleteQuery,
+) -> Result<OkPathResponse, WorkbenchError> {
+    let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     check_writable(&target)?;
     let rel = validate_rel_path(&q.path, false)?;
     let rel_str = rel_to_unix(&rel);
@@ -834,34 +784,36 @@ pub(super) async fn delete_entry(
             remote
                 .delete_entry(&rel_str, q.recursive)
                 .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
         }
         None => {
             let (canon_root, full) = resolve_local_existing(&target.path, &rel)?;
             if full == canon_root {
-                return Err(ApiError::Forbidden("cannot delete workspace root".into()));
+                return Err(WorkbenchError::Forbidden(
+                    "cannot delete workspace root".into(),
+                ));
             }
             if full.is_dir() {
                 if q.recursive {
                     tokio::fs::remove_dir_all(&full)
                         .await
-                        .map_err(|e| ApiError::Internal(e.to_string()))?;
+                        .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
                 } else {
                     tokio::fs::remove_dir(&full)
                         .await
-                        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                        .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
                 }
             } else {
                 tokio::fs::remove_file(&full)
                     .await
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                    .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
             }
         }
     }
 
-    super::lsp_target::files_changed(&mgr, &target).await;
-    Ok(Json(OkPathResponse {
+    ws.files_changed(&target).await;
+    Ok(OkPathResponse {
         ok: true,
         path: rel_str,
-    }))
+    })
 }

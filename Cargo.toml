@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/acp", "crates/approval-rules", "crates/channels", "crates/codex-app-server", "crates/llm", "crates/agent", "crates/lsp", "crates/storage", "crates/mcp", "crates/plugins", "crates/reviewer", "crates/sandbox", "crates/server", "crates/skills", "crates/terminal", "crates/tools", "crates/tray", "crates/widgets"]
+members = ["crates/acp", "crates/approval-rules", "crates/channels", "crates/codex-app-server", "crates/llm", "crates/agent", "crates/lsp", "crates/storage", "crates/mcp", "crates/plugins", "crates/reviewer", "crates/sandbox", "crates/server", "crates/skills", "crates/terminal", "crates/tools", "crates/tray", "crates/widgets", "crates/workbench"]
 
 [workspace.package]
 version = "0.1.0"

@@ -3243,6 +3243,7 @@ dependencies = [
  "oort-tools",
  "oort-tray",
  "oort-widgets",
+ "oort-workbench",
  "pdf-extract",
  "rcgen",
  "regex",
@@ -3367,6 +3368,23 @@ dependencies = [
  "oort-agent",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "oort-workbench"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "oort-lsp",
+ "oort-tools",
+ "regex",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

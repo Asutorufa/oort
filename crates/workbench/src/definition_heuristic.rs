@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::mentions::NamedLocalRoot;
+use crate::NamedLocalRoot;
 
 use super::definition::MAX_LOCATIONS;
 use super::lsp_target::{DefinitionLocation, extension};
@@ -30,7 +30,7 @@ const SKIP_DIRS: &[&str] = &[
     ".cache",
 ];
 
-pub(super) fn trim_preview(line: &str) -> String {
+pub(crate) fn trim_preview(line: &str) -> String {
     let trimmed = line.trim();
     if trimmed.len() <= 140 {
         trimmed.to_string()
@@ -43,7 +43,7 @@ pub(super) fn trim_preview(line: &str) -> String {
     }
 }
 
-pub(super) fn is_searchable_symbol(s: &str) -> bool {
+pub(crate) fn is_searchable_symbol(s: &str) -> bool {
     if s.len() < 2 || s.len() > 128 {
         return false;
     }
@@ -124,12 +124,12 @@ fn definition_pattern_str(symbol: &str, ext: &str) -> String {
     }
 }
 
-pub(super) fn build_definition_regex(symbol: &str, ext: &str) -> Regex {
+pub(crate) fn build_definition_regex(symbol: &str, ext: &str) -> Regex {
     Regex::new(&definition_pattern_str(symbol, ext))
         .unwrap_or_else(|_| Regex::new(&format!(r"\b{}\b", regex::escape(symbol))).unwrap())
 }
 
-pub(super) fn resolve_import_target(
+pub(crate) fn resolve_import_target(
     canon_root: &Path,
     cur_rel: &Path,
     ext: &str,
@@ -302,7 +302,7 @@ fn check_existing_rel(canon_root: &Path, rel: &Path) -> Option<PathBuf> {
 
 /// Reads the workspace's source files (bounded) and hands `visit` the relative path, extension and
 /// text of each, until it returns `false`.
-pub(super) fn walk_code_files(canon_root: &Path, mut visit: impl FnMut(&str, &str, &str) -> bool) {
+pub(crate) fn walk_code_files(canon_root: &Path, mut visit: impl FnMut(&str, &str, &str) -> bool) {
     let mut stack = vec![canon_root.to_path_buf()];
     let mut visited = 0usize;
     while let Some(dir) = stack.pop() {
@@ -351,12 +351,12 @@ pub(super) fn walk_code_files(canon_root: &Path, mut visit: impl FnMut(&str, &st
 }
 
 /// 1-based UTF-16 column of the first `symbol` in `line`.
-pub(super) fn symbol_col(line: &str, symbol: &str) -> u32 {
+pub(crate) fn symbol_col(line: &str, symbol: &str) -> u32 {
     line.find(symbol)
         .map_or(1, |i| line[..i].encode_utf16().count() as u32 + 1)
 }
 
-pub(super) fn search_local_definitions(
+pub(crate) fn search_local_definitions(
     canon_root: &Path,
     root_alias: &str,
     symbol: &str,
@@ -416,7 +416,7 @@ pub(super) fn search_local_definitions(
     scored.into_iter().map(|(_, _, loc)| loc).collect()
 }
 
-pub(super) async fn search_ssh_definitions(
+pub(crate) async fn search_ssh_definitions(
     root: &NamedLocalRoot,
     symbol: &str,
     ext: &str,
@@ -513,7 +513,7 @@ fn is_code_extension(ext: &str) -> bool {
     )
 }
 
-pub(super) fn dedup_locations(locs: &mut Vec<DefinitionLocation>) {
+pub(crate) fn dedup_locations(locs: &mut Vec<DefinitionLocation>) {
     let mut seen = HashSet::new();
     locs.retain(|l| seen.insert((l.root.clone(), l.path.clone(), l.line)));
 }

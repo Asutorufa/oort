@@ -4,20 +4,17 @@
 //! `wt:<sha256_prefix_12>` identifier that is strictly validated against the live
 //! `git worktree list --porcelain` output of a session-owned [`NamedLocalRoot`].
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axum::extract::{Json, Path as AxumPath, Query, State};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{ApiResult, AppState, GIT_TIMEOUT, git_error_msg, git_for, resolve_root};
-use crate::api::ApiError;
-use crate::mentions::NamedLocalRoot;
+use super::{GIT_TIMEOUT, Workbench, WorkbenchError, git_error_msg, git_for, resolve_root};
+use crate::NamedLocalRoot;
 
 /// Computes a stable opaque worktree identifier (`wt:<12-hex-chars>`) from a normalized path.
-pub(super) fn worktree_id_for_path(normalized_path: &str) -> String {
+pub(crate) fn worktree_id_for_path(normalized_path: &str) -> String {
     let digest = Sha256::digest(normalized_path.as_bytes());
     let mut out = String::with_capacity(3 + 12);
     out.push_str("wt:");
@@ -30,7 +27,7 @@ pub(super) fn worktree_id_for_path(normalized_path: &str) -> String {
 
 /// Normalizes a worktree path consistently across `git worktree list --porcelain`,
 /// `git for-each-ref %(worktreepath)`, and `NamedLocalRoot.path`.
-pub(super) fn normalize_path_for_id(path: &str, is_ssh: bool) -> String {
+pub fn normalize_path_for_id(path: &str, is_ssh: bool) -> String {
     let trimmed = path.trim();
     if is_ssh {
         let stripped = trimmed.trim_end_matches('/');
@@ -53,7 +50,7 @@ pub(super) fn normalize_path_for_id(path: &str, is_ssh: bool) -> String {
 
 /// Raw entry parsed from `git worktree list --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ParsedWorktree {
+pub struct ParsedWorktree {
     pub path: String,
     pub head_sha: Option<String>,
     pub branch: Option<String>,
@@ -64,7 +61,7 @@ pub(super) struct ParsedWorktree {
 }
 
 /// Parses `git worktree list --porcelain` output into structured entries.
-pub(super) fn parse_worktree_porcelain(raw: &str) -> Vec<ParsedWorktree> {
+pub(crate) fn parse_worktree_porcelain(raw: &str) -> Vec<ParsedWorktree> {
     let mut entries = Vec::new();
     let mut cur: Option<ParsedWorktree> = None;
 
@@ -118,9 +115,9 @@ pub(super) fn parse_worktree_porcelain(raw: &str) -> Vec<ParsedWorktree> {
 }
 
 /// Lists live Git worktrees for a session-owned root via `git_for` (supports both Local & SSH).
-pub(super) async fn list_git_worktrees(
+pub(crate) async fn list_git_worktrees(
     base: &NamedLocalRoot,
-) -> Result<Vec<ParsedWorktree>, ApiError> {
+) -> Result<Vec<ParsedWorktree>, WorkbenchError> {
     let out = git_for(
         base,
         &["worktree", "list", "--porcelain"],
@@ -128,9 +125,9 @@ pub(super) async fn list_git_worktrees(
         GIT_TIMEOUT,
     )
     .await
-    .ok_or_else(|| ApiError::Internal("failed to run git worktree list".into()))?;
+    .ok_or_else(|| WorkbenchError::Internal("failed to run git worktree list".into()))?;
     if !out.status.success() {
-        return Err(ApiError::BadRequest(git_error_msg(
+        return Err(WorkbenchError::BadRequest(git_error_msg(
             &out,
             "git worktree list failed",
         )));
@@ -145,17 +142,17 @@ pub(super) async fn list_git_worktrees(
 ///
 /// Security: `worktree_id` is strictly validated against the live `git worktree list --porcelain`
 /// output of a valid session-owned `NamedLocalRoot`. Raw client paths are never accepted.
-pub(super) async fn resolve_target_root(
+pub(crate) async fn resolve_target_root(
     roots: &[NamedLocalRoot],
     explicit_root: Option<&str>,
     worktree_id: Option<&str>,
-) -> Result<NamedLocalRoot, ApiError> {
+) -> Result<NamedLocalRoot, WorkbenchError> {
     let base = resolve_root(roots, explicit_root)?;
     let Some(wt_id) = worktree_id.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(base.clone());
     };
     if !wt_id.starts_with("wt:") {
-        return Err(ApiError::BadRequest(format!(
+        return Err(WorkbenchError::BadRequest(format!(
             "invalid worktree identifier `{wt_id}`"
         )));
     }
@@ -169,13 +166,13 @@ pub(super) async fn resolve_target_root(
             worktree_id_for_path(&norm) == wt_id
         })
         .ok_or_else(|| {
-            ApiError::NotFound(format!(
+            WorkbenchError::NotFound(format!(
                 "worktree `{wt_id}` not found in repository worktree list"
             ))
         })?;
 
     if matched.bare {
-        return Err(ApiError::BadRequest(
+        return Err(WorkbenchError::BadRequest(
             "cannot inspect a bare Git repository as a worktree".into(),
         ));
     }
@@ -185,7 +182,7 @@ pub(super) async fn resolve_target_root(
     } else {
         let p = PathBuf::from(&matched.path);
         if !p.is_dir() {
-            return Err(ApiError::NotFound(
+            return Err(WorkbenchError::NotFound(
                 "target worktree directory no longer exists on disk".into(),
             ));
         }
@@ -207,7 +204,7 @@ pub(super) async fn resolve_target_root(
 }
 
 /// Computes the normalized Git toplevel path for a root (falling back to `root.path`).
-pub(super) async fn normalized_toplevel(root: &NamedLocalRoot) -> String {
+pub(crate) async fn normalized_toplevel(root: &NamedLocalRoot) -> String {
     let is_ssh = root.ssh.is_some();
     if let Some(out) = git_for(root, &["rev-parse", "--show-toplevel"], None, GIT_TIMEOUT).await
         && out.status.success()
@@ -223,7 +220,7 @@ pub(super) async fn normalized_toplevel(root: &NamedLocalRoot) -> String {
 // ----- GET /sessions/{id}/workspace/git/worktrees --------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct WorktreesQuery {
+pub struct WorktreesQuery {
     #[serde(default)]
     root: Option<String>,
 }
@@ -265,13 +262,13 @@ fn dir_basename(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-pub(super) async fn git_worktrees(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<WorktreesQuery>,
-) -> ApiResult<GitWorktreesResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let base = resolve_root(&local_roots, q.root.as_deref())?;
+/// The repository's worktrees. Which chats they belong to (`oort_*`, `base_ref`) is left for the
+/// caller to fill in.
+pub async fn git_worktrees(
+    ws: &Workbench,
+    q: WorktreesQuery,
+) -> Result<GitWorktreesResponse, WorkbenchError> {
+    let base = resolve_root(&ws.roots, q.root.as_deref())?;
 
     let inside = git_for(
         base,
@@ -282,65 +279,15 @@ pub(super) async fn git_worktrees(
     .await
     .is_some_and(|o| o.status.success());
     if !inside {
-        return Ok(Json(GitWorktreesResponse {
+        return Ok(GitWorktreesResponse {
             root: base.alias.clone(),
             worktrees: Vec::new(),
-        }));
+        });
     }
 
     let is_ssh = base.ssh.is_some();
     let current_top = normalized_toplevel(base).await;
     let parsed = list_git_worktrees(base).await?;
-
-    // Cross-reference Oort-managed worktrees and active sessions for local repositories.
-    struct OortLink {
-        session_id: String,
-        title: Option<String>,
-        running: bool,
-        base_ref: Option<String>,
-    }
-    let mut oort_by_path: HashMap<String, OortLink> = HashMap::new();
-    if !is_ssh
-        && let Ok(wt_rows) = mgr.registry().worktrees.list_worktrees().await
-        && let Ok(sessions) = mgr.list().await
-    {
-        let session_by_id: HashMap<&str, (&str, bool)> = sessions
-            .iter()
-            .map(|s| (s.meta.id.as_str(), (s.meta.title.as_str(), s.active)))
-            .collect();
-        for row in wt_rows {
-            if row.status != "active" {
-                continue;
-            }
-            let norm = normalize_path_for_id(&row.worktree_path, false);
-            let (title, creator_running) = session_by_id
-                .get(row.session_id.as_str())
-                .map(|(t, active)| (Some((*t).to_string()), *active))
-                .unwrap_or((None, false));
-            // Also check if any forked/subagent session attached to this worktree is running.
-            let any_running = if creator_running {
-                true
-            } else {
-                mgr.registry()
-                    .worktrees
-                    .worktree_sessions(&row.id)
-                    .await
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|sid| {
-                        session_by_id
-                            .get(sid.as_str())
-                            .is_some_and(|(_, active)| *active)
-                    })
-            };
-            oort_by_path.entry(norm).or_insert(OortLink {
-                session_id: row.session_id,
-                title,
-                running: any_running,
-                base_ref: Some(row.base_ref),
-            });
-        }
-    }
 
     let mut out = Vec::with_capacity(parsed.len());
     for (idx, wt) in parsed.into_iter().enumerate() {
@@ -350,11 +297,6 @@ pub(super) async fn git_worktrees(
         let norm = normalize_path_for_id(&wt.path, is_ssh);
         let wt_id = worktree_id_for_path(&norm);
         let is_current_session = norm == current_top;
-        let link = oort_by_path.remove(&norm);
-        let (oort_session_id, oort_session_title, oort_session_running, base_ref) = match link {
-            Some(l) => (Some(l.session_id), l.title, l.running, l.base_ref),
-            None => (None, None, false, None),
-        };
         out.push(GitWorktreeEntry {
             id: wt_id,
             label: dir_basename(&norm),
@@ -366,15 +308,15 @@ pub(super) async fn git_worktrees(
             is_current_session,
             locked: wt.locked,
             prunable: wt.prunable,
-            oort_session_id,
-            oort_session_title,
-            oort_session_running,
-            base_ref,
+            oort_session_id: None,
+            oort_session_title: None,
+            oort_session_running: false,
+            base_ref: None,
         });
     }
 
-    Ok(Json(GitWorktreesResponse {
+    Ok(GitWorktreesResponse {
         root: base.alias.clone(),
         worktrees: out,
-    }))
+    })
 }

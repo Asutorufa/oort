@@ -1,30 +1,28 @@
-//! Git commit history endpoints (#166): commit log with per-commit stats, commit detail with
+//! Git commit history operations (#166): commit log with per-commit stats, commit detail with
 //! changed files, and per-file diffs inside a commit (Stitch "Git Commit History & File Diff").
 
-use axum::extract::{Json, Path as AxumPath, Query, State};
 use serde::{Deserialize, Serialize};
 
 use super::git_parse::{DiffHunk, parse_diff_hunks};
 use super::worktrees::resolve_target_root;
 use super::{
-    ApiResult, AppState, GIT_TIMEOUT, MAX_DIFF_BYTES, git_error_msg, git_for, rel_to_unix,
+    GIT_TIMEOUT, MAX_DIFF_BYTES, Workbench, WorkbenchError, git_error_msg, git_for, rel_to_unix,
     validate_rel_path,
 };
-use crate::api::ApiError;
-use crate::mentions::NamedLocalRoot;
+use crate::NamedLocalRoot;
 
 const LOG_FORMAT: &str = "--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%ar";
 const SHOW_FORMAT: &str = "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ar%x1f%P%x1f%b";
 
-fn valid_sha(sha: &str) -> Result<&str, ApiError> {
+fn valid_sha(sha: &str) -> Result<&str, WorkbenchError> {
     let sha = sha.trim();
     if sha.len() < 4 || sha.len() > 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(ApiError::BadRequest("invalid commit sha".into()));
+        return Err(WorkbenchError::BadRequest("invalid commit sha".into()));
     }
     Ok(sha)
 }
 
-fn valid_ref_name(r: &str) -> Result<&str, ApiError> {
+fn valid_ref_name(r: &str) -> Result<&str, WorkbenchError> {
     let r = r.trim();
     if r.is_empty()
         || r.starts_with('-')
@@ -32,7 +30,7 @@ fn valid_ref_name(r: &str) -> Result<&str, ApiError> {
         || r.contains("..")
         || r.chars().any(|c| c.is_whitespace() || c.is_control())
     {
-        return Err(ApiError::BadRequest("invalid git ref name".into()));
+        return Err(WorkbenchError::BadRequest("invalid git ref name".into()));
     }
     Ok(r)
 }
@@ -52,7 +50,7 @@ fn truncate_diff(diff: &mut String) -> bool {
 // ----- log ------------------------------------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct GitLogQuery {
+pub struct GitLogQuery {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -86,7 +84,7 @@ pub struct GitLogResponse {
 }
 
 /// Parses ` 3 files changed, 28 insertions(+), 9 deletions(-)` into `(files, ins, del)`.
-pub(super) fn parse_shortstat(text: &str) -> (usize, usize, usize) {
+pub(crate) fn parse_shortstat(text: &str) -> (usize, usize, usize) {
     let (mut files, mut ins, mut del) = (0, 0, 0);
     for part in text.split(',') {
         let mut words = part.split_whitespace();
@@ -104,7 +102,7 @@ pub(super) fn parse_shortstat(text: &str) -> (usize, usize, usize) {
 }
 
 /// Parses `git log --shortstat` output produced with [`LOG_FORMAT`].
-pub(super) fn parse_log_records(raw: &str) -> Vec<GitLogEntry> {
+pub(crate) fn parse_log_records(raw: &str) -> Vec<GitLogEntry> {
     raw.split('\x1e')
         .filter(|rec| !rec.trim().is_empty())
         .filter_map(|rec| {
@@ -130,14 +128,8 @@ pub(super) fn parse_log_records(raw: &str) -> Vec<GitLogEntry> {
         .collect()
 }
 
-pub(super) async fn git_log(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<GitLogQuery>,
-) -> ApiResult<GitLogResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+pub async fn git_log(ws: &Workbench, q: GitLogQuery) -> Result<GitLogResponse, WorkbenchError> {
+    let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let limit = q.limit.clamp(1, 100).to_string();
     let mut args: Vec<&str> = vec!["log", "-n", &limit, "--shortstat", LOG_FORMAT];
     if let Some(raw_ref) = q
@@ -155,20 +147,20 @@ pub(super) async fn git_log(
     }
     let out = git_for(&target, &args, None, GIT_TIMEOUT)
         .await
-        .ok_or_else(|| ApiError::Internal("failed to run git log".into()))?;
+        .ok_or_else(|| WorkbenchError::Internal("failed to run git log".into()))?;
     if !out.status.success() {
-        return Ok(Json(GitLogResponse {
+        return Ok(GitLogResponse {
             commits: Vec::new(),
-        }));
+        });
     }
     let commits = parse_log_records(&String::from_utf8_lossy(&out.stdout));
-    Ok(Json(GitLogResponse { commits }))
+    Ok(GitLogResponse { commits })
 }
 
 // ----- commit detail --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub(super) struct GitShowQuery {
+pub struct GitShowQuery {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -203,7 +195,7 @@ pub struct GitShowResponse {
 }
 
 /// Parses `--name-status -z` output into `(status, orig_path, path)`.
-pub(super) fn parse_name_status_z(raw: &str) -> Vec<(String, Option<String>, String)> {
+pub(crate) fn parse_name_status_z(raw: &str) -> Vec<(String, Option<String>, String)> {
     let mut out = Vec::new();
     let mut it = raw.split('\0').filter(|s| !s.is_empty());
     while let Some(code) = it.next() {
@@ -222,7 +214,7 @@ pub(super) fn parse_name_status_z(raw: &str) -> Vec<(String, Option<String>, Str
 }
 
 /// Parses `--numstat -z` output into `path -> (additions, deletions, binary)`.
-pub(super) fn parse_numstat_z(raw: &str) -> Vec<(String, usize, usize, bool)> {
+pub(crate) fn parse_numstat_z(raw: &str) -> Vec<(String, usize, usize, bool)> {
     let mut out = Vec::new();
     let mut it = raw.split('\0');
     while let Some(rec) = it.next() {
@@ -252,7 +244,7 @@ pub(super) fn parse_numstat_z(raw: &str) -> Vec<(String, usize, usize, bool)> {
     out
 }
 
-pub(super) fn merge_commit_files(name_status: &str, numstat: &str) -> Vec<GitCommitFile> {
+pub(crate) fn merge_commit_files(name_status: &str, numstat: &str) -> Vec<GitCommitFile> {
     let stats = parse_numstat_z(numstat);
     parse_name_status_z(name_status)
         .into_iter()
@@ -284,12 +276,16 @@ fn commit_diff_args<'a>(sha: &'a str, parent: Option<&'a str>, extra: &[&'a str]
     args
 }
 
-async fn run_ok(target: &NamedLocalRoot, args: &[&str], what: &str) -> Result<String, ApiError> {
+async fn run_ok(
+    target: &NamedLocalRoot,
+    args: &[&str],
+    what: &str,
+) -> Result<String, WorkbenchError> {
     let out = git_for(target, args, None, GIT_TIMEOUT)
         .await
-        .ok_or_else(|| ApiError::Internal(format!("failed to run {what}")))?;
+        .ok_or_else(|| WorkbenchError::Internal(format!("failed to run {what}")))?;
     if !out.status.success() {
-        return Err(ApiError::BadRequest(git_error_msg(
+        return Err(WorkbenchError::BadRequest(git_error_msg(
             &out,
             &format!("{what} failed"),
         )));
@@ -297,7 +293,10 @@ async fn run_ok(target: &NamedLocalRoot, args: &[&str], what: &str) -> Result<St
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-async fn first_parent(target: &NamedLocalRoot, sha: &str) -> Result<Option<String>, ApiError> {
+async fn first_parent(
+    target: &NamedLocalRoot,
+    sha: &str,
+) -> Result<Option<String>, WorkbenchError> {
     let raw = run_ok(
         target,
         &["rev-list", "--parents", "-n", "1", sha],
@@ -307,14 +306,8 @@ async fn first_parent(target: &NamedLocalRoot, sha: &str) -> Result<Option<Strin
     Ok(raw.split_whitespace().nth(1).map(str::to_string))
 }
 
-pub(super) async fn git_show(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<GitShowQuery>,
-) -> ApiResult<GitShowResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+pub async fn git_show(ws: &Workbench, q: GitShowQuery) -> Result<GitShowResponse, WorkbenchError> {
+    let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let sha = valid_sha(&q.sha)?;
 
     let meta = run_ok(&target, &["show", "-s", SHOW_FORMAT, sha], "git show").await?;
@@ -349,7 +342,7 @@ pub(super) async fn git_show(
     let additions = files.iter().map(|f| f.additions).sum();
     let deletions = files.iter().map(|f| f.deletions).sum();
 
-    Ok(Json(GitShowResponse {
+    Ok(GitShowResponse {
         sha: full_sha,
         short_sha,
         subject,
@@ -360,13 +353,13 @@ pub(super) async fn git_show(
         files,
         additions,
         deletions,
-    }))
+    })
 }
 
 // ----- per-file diff inside a commit ---------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub(super) struct GitCommitFileDiffQuery {
+pub struct GitCommitFileDiffQuery {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -386,14 +379,11 @@ pub struct GitCommitFileDiffResponse {
     pub hunks: Vec<DiffHunk>,
 }
 
-pub(super) async fn git_commit_file_diff(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<GitCommitFileDiffQuery>,
-) -> ApiResult<GitCommitFileDiffResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+pub async fn git_commit_file_diff(
+    ws: &Workbench,
+    q: GitCommitFileDiffQuery,
+) -> Result<GitCommitFileDiffResponse, WorkbenchError> {
+    let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let sha = valid_sha(&q.sha)?;
     let rel = rel_to_unix(&validate_rel_path(&q.path, false)?);
     let orig = match q.orig_path.as_deref().filter(|p| !p.is_empty()) {
@@ -415,19 +405,19 @@ pub(super) async fn git_commit_file_diff(
     .await?;
     let truncated = truncate_diff(&mut diff);
     let hunks = parse_diff_hunks(&diff);
-    Ok(Json(GitCommitFileDiffResponse {
+    Ok(GitCommitFileDiffResponse {
         sha: sha.to_string(),
         path: rel,
         diff,
         truncated,
         hunks,
-    }))
+    })
 }
 
 // ----- branch comparison (committed + uncommitted vs. base) ----------------------------------
 
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct GitCompareQuery {
+pub struct GitCompareQuery {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
@@ -510,19 +500,16 @@ async fn detect_default_base(target: &NamedLocalRoot) -> Option<String> {
     None
 }
 
-pub(super) async fn git_compare(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<GitCompareQuery>,
-) -> ApiResult<GitCompareResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+pub async fn git_compare(
+    ws: &Workbench,
+    q: GitCompareQuery,
+) -> Result<GitCompareResponse, WorkbenchError> {
+    let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
 
     let base = match q.base.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(b) => valid_ref_name(b)?.to_string(),
         None => detect_default_base(&target).await.ok_or_else(|| {
-            ApiError::BadRequest("could not determine a default base branch".into())
+            WorkbenchError::BadRequest("could not determine a default base branch".into())
         })?,
     };
 
@@ -597,7 +584,7 @@ pub(super) async fn git_compare(
     let additions = files.iter().map(|f| f.additions).sum();
     let deletions = files.iter().map(|f| f.deletions).sum();
 
-    Ok(Json(GitCompareResponse {
+    Ok(GitCompareResponse {
         root: target.alias.clone(),
         base,
         merge_base: merge_base.chars().take(7).collect(),
@@ -606,5 +593,5 @@ pub(super) async fn git_compare(
         files,
         additions,
         deletions,
-    }))
+    })
 }

@@ -3,33 +3,30 @@
 //! `POST …/workspace/references` answers from the plugin LSP, or searches the identifier when
 //! there is none (SSH workspaces, languages without a server). The other requests need a server.
 
-use axum::extract::{Json, Path as AxumPath, State};
 use oort_lsp::LspNav;
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::api::ApiError;
-
 use super::definition_heuristic::{is_searchable_symbol, trim_preview, walk_code_files};
 use super::lsp_target::{DefinitionLocation, DefinitionResponse, NavRequest, NavTarget};
-use super::{ApiResult, AppState, GIT_TIMEOUT, git_for};
+use super::{GIT_TIMEOUT, Workbench, WorkbenchError, git_for};
 
 /// Well above definitions: a common function easily has a hundred callers.
-pub(super) const MAX_REFERENCES: usize = 300;
+pub(crate) const MAX_REFERENCES: usize = 300;
 
 /// Asks the document's language server. `None` when there is none or it cannot answer.
-pub(super) async fn query_lsp(
-    mgr: &AppState,
+pub(crate) async fn query_lsp(
+    ws: &Workbench,
     target: NavTarget,
     nav: LspNav,
     req: &NavRequest,
     max: usize,
-) -> Result<(NavTarget, Option<DefinitionResponse>), ApiError> {
-    let Some(server) = target.server(mgr) else {
+) -> Result<(NavTarget, Option<DefinitionResponse>), WorkbenchError> {
+    let Some(server) = target.server(ws) else {
         return Ok((target, None));
     };
     let answer = async {
-        let doc = target.open(mgr, &server).await?;
+        let doc = target.open(ws, &server).await?;
         let locs = doc.navigate(nav, req.line, req.col).await?;
         Ok::<_, oort_lsp::LspError>((doc.project_root().to_path_buf(), locs))
     };
@@ -53,7 +50,7 @@ pub(super) async fn query_lsp(
             ))
         });
     }
-    let (target, locations, truncated) = target.map_locations(mgr, project_root, locs, max).await?;
+    let (target, locations, truncated) = target.map_locations(ws, project_root, locs, max).await?;
     let found = DefinitionResponse {
         source: if locations.is_empty() { "none" } else { "lsp" },
         locations,
@@ -63,21 +60,20 @@ pub(super) async fn query_lsp(
     Ok((target, Some(found)))
 }
 
-pub(super) async fn find_references(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<NavRequest>,
-) -> ApiResult<DefinitionResponse> {
-    let target = NavTarget::resolve(&mgr, &id, &mut req).await?;
-    let (target, found) = query_lsp(&mgr, target, LspNav::References, &req, MAX_REFERENCES).await?;
+pub async fn find_references(
+    ws: &Workbench,
+    mut req: NavRequest,
+) -> Result<DefinitionResponse, WorkbenchError> {
+    let target = NavTarget::resolve(ws, &mut req).await?;
+    let (target, found) = query_lsp(ws, target, LspNav::References, &req, MAX_REFERENCES).await?;
     if let Some(found) = found
         && !found.locations.is_empty()
     {
-        return Ok(Json(found));
+        return Ok(found);
     }
     let symbol = req.symbol.as_deref().map(str::trim).unwrap_or("");
     if target.external || !is_searchable_symbol(symbol) {
-        return Ok(Json(DefinitionResponse::none()));
+        return Ok(DefinitionResponse::none());
     }
 
     let mut locations = if target.root.ssh.is_some() {
@@ -86,11 +82,11 @@ pub(super) async fn find_references(
         let symbol = symbol.to_string();
         tokio::task::spawn_blocking(move || search_local_references(&target, &symbol))
             .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?
+            .map_err(|e| WorkbenchError::Internal(e.to_string()))?
     };
     let truncated = locations.len() > MAX_REFERENCES;
     locations.truncate(MAX_REFERENCES);
-    Ok(Json(DefinitionResponse {
+    Ok(DefinitionResponse {
         source: if locations.is_empty() {
             "none"
         } else {
@@ -99,7 +95,7 @@ pub(super) async fn find_references(
         locations,
         server: None,
         truncated,
-    }))
+    })
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -112,26 +108,25 @@ enum NavKind {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct NavigateRequest {
+pub struct NavigateRequest {
     kind: NavKind,
     #[serde(flatten)]
     at: NavRequest,
 }
 
-pub(super) async fn navigate(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(NavigateRequest { kind, mut at }): Json<NavigateRequest>,
-) -> ApiResult<DefinitionResponse> {
-    let target = NavTarget::resolve(&mgr, &id, &mut at).await?;
+pub async fn navigate(
+    ws: &Workbench,
+    NavigateRequest { kind, mut at }: NavigateRequest,
+) -> Result<DefinitionResponse, WorkbenchError> {
+    let target = NavTarget::resolve(ws, &mut at).await?;
     let nav = match kind {
         NavKind::Implementation => LspNav::Implementation,
         NavKind::TypeDefinition => LspNav::TypeDefinition,
         NavKind::IncomingCalls => LspNav::IncomingCalls,
         NavKind::OutgoingCalls => LspNav::OutgoingCalls,
     };
-    let (_, found) = query_lsp(&mgr, target, nav, &at, MAX_REFERENCES).await?;
-    Ok(Json(found.unwrap_or_else(DefinitionResponse::none)))
+    let (_, found) = query_lsp(ws, target, nav, &at, MAX_REFERENCES).await?;
+    Ok(found.unwrap_or_else(DefinitionResponse::none))
 }
 
 /// Matches `symbol` as a whole identifier (`$` belongs to identifiers, unlike in `\b`).

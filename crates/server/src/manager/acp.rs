@@ -245,7 +245,7 @@ impl SessionManager {
                 .iter()
                 .filter(|_| workspace_ssh_host_id.is_none())
                 .map(|r| {
-                    crate::mentions::NamedLocalRoot::local(String::new(), r.into(), true, false)
+                    oort_workbench::NamedLocalRoot::local(String::new(), r.into(), true, false)
                 })
                 .collect()
         } else {

@@ -4,15 +4,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use axum::extract::{Json, Path as AxumPath, State};
 use oort_lsp::{LspDiagnostic, LspDocument, LspError, LspFeatures, apply_text_edits};
 use serde::{Deserialize, Serialize};
 
-use crate::api::ApiError;
-
-use super::lsp_target::{NavRequest, NavTarget, PluginLsp, files_changed};
+use super::lsp_target::{NavRequest, NavTarget, PluginLsp};
 use super::{
-    ApiResult, AppState, MAX_EDITOR_BYTES, check_writable, etag_hex, resolve_local_existing,
+    MAX_EDITOR_BYTES, Workbench, WorkbenchError, check_writable, etag_hex, resolve_local_existing,
 };
 
 /// How long a first look waits for the diagnostics of new content.
@@ -21,36 +18,35 @@ const FRESH_WAIT: Duration = Duration::from_millis(1_500);
 const FOLLOW_WAIT: Duration = Duration::from_secs(20);
 const MAX_WORKSPACE_SYMBOLS: usize = 200;
 
-fn lsp_error(err: LspError) -> ApiError {
+fn lsp_error(err: LspError) -> WorkbenchError {
     match err {
-        LspError::Rejected(m) => ApiError::BadRequest(m),
-        LspError::Unsupported(_) => ApiError::BadRequest(err.to_string()),
-        _ => ApiError::BadGateway(err.to_string()),
+        LspError::Rejected(m) => WorkbenchError::BadRequest(m),
+        LspError::Unsupported(_) => WorkbenchError::BadRequest(err.to_string()),
+        _ => WorkbenchError::BadGateway(err.to_string()),
     }
 }
 
 /// Resolves the document and opens it in its language server.
 async fn open_document(
-    mgr: &AppState,
-    id: &str,
+    ws: &Workbench,
     req: &mut NavRequest,
-) -> Result<(NavTarget, LspDocument), ApiError> {
-    let target = NavTarget::resolve(mgr, id, req).await?;
-    let doc = open_target(mgr, &target).await?;
+) -> Result<(NavTarget, LspDocument), WorkbenchError> {
+    let target = NavTarget::resolve(ws, req).await?;
+    let doc = open_target(ws, &target).await?;
     Ok((target, doc))
 }
 
-async fn open_target(mgr: &AppState, target: &NavTarget) -> Result<LspDocument, ApiError> {
-    let server = target.server(mgr).ok_or_else(|| {
-        ApiError::BadRequest("no language server is available for this file".into())
+async fn open_target(ws: &Workbench, target: &NavTarget) -> Result<LspDocument, WorkbenchError> {
+    let server = target.server(ws).ok_or_else(|| {
+        WorkbenchError::BadRequest("no language server is available for this file".into())
     })?;
-    target.open(mgr, &server).await.map_err(lsp_error)
+    target.open(ws, &server).await.map_err(lsp_error)
 }
 
 // ----- status and diagnostics ------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub(super) struct SyncRequest {
+pub struct SyncRequest {
     #[serde(flatten)]
     at: NavRequest,
     /// Token of the last answer: wait for something else to report.
@@ -62,7 +58,7 @@ pub(super) struct SyncRequest {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct SyncResponse {
+pub struct SyncResponse {
     /// `none` (heuristics only) | `failed` | `busy` (e.g. indexing) | `ready`
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,12 +72,13 @@ pub(super) struct SyncResponse {
 }
 
 /// Sends the editor's buffer to the language server and reports its status and diagnostics.
-pub(super) async fn sync(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<SyncRequest>,
-) -> ApiResult<SyncResponse> {
-    let target = NavTarget::resolve(&mgr, &id, &mut req.at).await?;
+/// Gives up waiting for news when `closing` resolves.
+pub async fn sync(
+    ws: &Workbench,
+    mut req: SyncRequest,
+    closing: impl Future<Output = ()>,
+) -> Result<SyncResponse, WorkbenchError> {
+    let target = NavTarget::resolve(ws, &mut req.at).await?;
     let none = |status, server: Option<PluginLsp>, message| SyncResponse {
         status,
         server: server.map(|s| s.name),
@@ -90,28 +87,27 @@ pub(super) async fn sync(
         features: LspFeatures::default(),
         diagnostics: Vec::new(),
     };
-    let Some(server) = target.server(&mgr) else {
-        return Ok(Json(none("none", None, None)));
+    let Some(server) = target.server(ws) else {
+        return Ok(none("none", None, None));
     };
     if req.refresh {
-        files_changed(&mgr, &target.root).await;
+        ws.files_changed(&target.root).await;
     }
-    let doc = match target.open(&mgr, &server).await {
+    let doc = match target.open(ws, &server).await {
         Ok(doc) => doc,
-        Err(err) => return Ok(Json(none("failed", Some(server), Some(err.to_string())))),
+        Err(err) => return Ok(none("failed", Some(server), Some(err.to_string()))),
     };
     let wait = match req.since {
         Some(_) => FOLLOW_WAIT,
         None => FRESH_WAIT,
     };
-    let closing = mgr.closing();
     let state = tokio::select! {
         state = doc.state(req.since.as_deref(), wait) => state,
-        () = closing.cancelled() => {
-            return Err(ApiError::BadGateway("the server is shutting down".into()));
+        () = closing => {
+            return Err(WorkbenchError::BadGateway("the server is shutting down".into()));
         }
     };
-    Ok(Json(SyncResponse {
+    Ok(SyncResponse {
         status: if state.progress.is_some() {
             "busy"
         } else {
@@ -122,50 +118,42 @@ pub(super) async fn sync(
         token: state.token,
         features: state.features,
         diagnostics: state.diagnostics,
-    }))
+    })
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct ClosedResponse {
+pub struct ClosedResponse {
     ok: bool,
 }
 
 /// The editor closed a tab.
-pub(super) async fn close(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<NavRequest>,
-) -> ApiResult<ClosedResponse> {
-    let target = NavTarget::resolve(&mgr, &id, &mut req).await?;
+pub async fn close(ws: &Workbench, mut req: NavRequest) -> Result<ClosedResponse, WorkbenchError> {
+    let target = NavTarget::resolve(ws, &mut req).await?;
     if let Some((_, file)) = &target.local {
-        mgr.lsp_pool().close(file).await;
+        ws.lsp.close(file).await;
     }
-    Ok(Json(ClosedResponse { ok: true }))
+    Ok(ClosedResponse { ok: true })
 }
 
 // ----- hover -----------------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
-pub(super) struct HoverResponse {
+pub struct HoverResponse {
     /// Markdown.
     #[serde(skip_serializing_if = "Option::is_none")]
     contents: Option<String>,
 }
 
-pub(super) async fn hover(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<NavRequest>,
-) -> ApiResult<HoverResponse> {
-    let (_, doc) = open_document(&mgr, &id, &mut req).await?;
+pub async fn hover(ws: &Workbench, mut req: NavRequest) -> Result<HoverResponse, WorkbenchError> {
+    let (_, doc) = open_document(ws, &mut req).await?;
     let contents = doc.hover(req.line, req.col).await.map_err(lsp_error)?;
-    Ok(Json(HoverResponse { contents }))
+    Ok(HoverResponse { contents })
 }
 
 // ----- symbols ---------------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub(super) struct SymbolsRequest {
+pub struct SymbolsRequest {
     /// The open document; it also selects the project whose symbols are searched.
     #[serde(flatten)]
     at: NavRequest,
@@ -175,7 +163,7 @@ pub(super) struct SymbolsRequest {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct SymbolEntry {
+pub struct SymbolEntry {
     name: String,
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -188,18 +176,17 @@ pub(super) struct SymbolEntry {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct SymbolsResponse {
+pub struct SymbolsResponse {
     symbols: Vec<SymbolEntry>,
 }
 
-pub(super) async fn symbols(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<SymbolsRequest>,
-) -> ApiResult<SymbolsResponse> {
+pub async fn symbols(
+    ws: &Workbench,
+    mut req: SymbolsRequest,
+) -> Result<SymbolsResponse, WorkbenchError> {
     // The path the client knows the document by.
     let here = (req.at.root.clone().unwrap_or_default(), req.at.path.clone());
-    let (target, doc) = open_document(&mgr, &id, &mut req.at).await?;
+    let (target, doc) = open_document(ws, &mut req.at).await?;
     let found = match &req.query {
         Some(query) => {
             doc.workspace_symbols(query.trim(), MAX_WORKSPACE_SYMBOLS)
@@ -213,7 +200,7 @@ pub(super) async fn symbols(
         .into_iter()
         .filter_map(|s| {
             let (root, path) = match &s.path {
-                Some(p) => target.address(&mgr, &project_root, p)?,
+                Some(p) => target.address(ws, &project_root, p)?,
                 None => here.clone(),
             };
             Some(SymbolEntry {
@@ -228,13 +215,13 @@ pub(super) async fn symbols(
             })
         })
         .collect();
-    Ok(Json(SymbolsResponse { symbols }))
+    Ok(SymbolsResponse { symbols })
 }
 
 // ----- formatting ------------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
-pub(super) struct FormatResponse {
+pub struct FormatResponse {
     /// The formatted buffer. Nothing is written to disk.
     content: String,
     changed: bool,
@@ -256,12 +243,11 @@ fn indentation(text: &str) -> (u32, bool) {
     (if smallest == Some(2) { 2 } else { 4 }, true)
 }
 
-pub(super) async fn format_document(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<NavRequest>,
-) -> ApiResult<FormatResponse> {
-    let (target, doc) = open_document(&mgr, &id, &mut req).await?;
+pub async fn format_document(
+    ws: &Workbench,
+    mut req: NavRequest,
+) -> Result<FormatResponse, WorkbenchError> {
+    let (target, doc) = open_document(ws, &mut req).await?;
     let text = target.text.unwrap_or_default();
     let (tab_size, insert_spaces) = indentation(&text);
     let edits = doc
@@ -269,16 +255,16 @@ pub(super) async fn format_document(
         .await
         .map_err(lsp_error)?;
     let content = apply_text_edits(&text, &edits).map_err(lsp_error)?;
-    Ok(Json(FormatResponse {
+    Ok(FormatResponse {
         changed: content != text,
         content,
-    }))
+    })
 }
 
 // ----- rename ----------------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub(super) struct RenameSymbolRequest {
+pub struct RenameSymbolRequest {
     #[serde(flatten)]
     at: NavRequest,
     /// Without it, only checks that the symbol can be renamed.
@@ -287,7 +273,7 @@ pub(super) struct RenameSymbolRequest {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct RenamedFile {
+pub struct RenamedFile {
     root: String,
     path: String,
     etag: String,
@@ -295,7 +281,7 @@ pub(super) struct RenamedFile {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct RenameSymbolResponse {
+pub struct RenameSymbolResponse {
     ok: bool,
     files: Vec<RenamedFile>,
 }
@@ -308,30 +294,29 @@ struct PlannedWrite {
 
 /// Renames a symbol everywhere and writes the files. All of them are checked before the first is
 /// written: a file with unsaved edits, outside the workspace or in a read-only root stops it.
-pub(super) async fn rename_symbol(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(mut req): Json<RenameSymbolRequest>,
-) -> ApiResult<RenameSymbolResponse> {
-    let target = NavTarget::resolve(&mgr, &id, &mut req.at).await?;
+pub async fn rename_symbol(
+    ws: &Workbench,
+    mut req: RenameSymbolRequest,
+) -> Result<RenameSymbolResponse, WorkbenchError> {
+    let target = NavTarget::resolve(ws, &mut req.at).await?;
     let (line, col) = (req.at.line, req.at.col);
     if target.external {
-        return Err(ApiError::Forbidden(
+        return Err(WorkbenchError::Forbidden(
             "symbols of external files cannot be renamed".into(),
         ));
     }
     check_writable(&target.root)?;
     // Agent edits a moment ago must be part of what is renamed.
-    files_changed(&mgr, &target.root).await;
-    let doc = open_target(&mgr, &target).await?;
+    ws.files_changed(&target.root).await;
+    let doc = open_target(ws, &target).await?;
     let Some(new_name) = req.new_name.as_deref().map(str::trim) else {
-        return Ok(Json(RenameSymbolResponse {
+        return Ok(RenameSymbolResponse {
             ok: doc.can_rename(line, col).await.map_err(lsp_error)?,
             files: Vec::new(),
-        }));
+        });
     };
     if new_name.is_empty() {
-        return Err(ApiError::BadRequest("a new name is required".into()));
+        return Err(WorkbenchError::BadRequest("a new name is required".into()));
     }
 
     let edits = doc.rename(line, col, new_name).await.map_err(lsp_error)?;
@@ -342,9 +327,9 @@ pub(super) async fn rename_symbol(
         let file = f
             .path
             .canonicalize()
-            .map_err(|e| ApiError::BadRequest(format!("{shown}: {e}")))?;
+            .map_err(|e| WorkbenchError::BadRequest(format!("{shown}: {e}")))?;
         let (root, rel) = target.locate(&file).ok_or_else(|| {
-            ApiError::Forbidden(format!(
+            WorkbenchError::Forbidden(format!(
                 "`{shown}` is outside the workspace; nothing was renamed"
             ))
         })?;
@@ -353,15 +338,15 @@ pub(super) async fn rename_symbol(
         let (_, file) = resolve_local_existing(&root.path, rel.as_ref())?;
         let before = tokio::fs::read_to_string(&file)
             .await
-            .map_err(|e| ApiError::BadRequest(format!("{shown}: {e}")))?;
+            .map_err(|e| WorkbenchError::BadRequest(format!("{shown}: {e}")))?;
         if !doc.server_sees(&f.path, &before).await {
-            return Err(ApiError::Conflict(format!(
+            return Err(WorkbenchError::Conflict(format!(
                 "`{rel}` has unsaved or newer changes; save it and rename again"
             )));
         }
         let after = apply_text_edits(&before, &f.edits).map_err(lsp_error)?;
         if after.len() > MAX_EDITOR_BYTES.max(before.len()) {
-            return Err(ApiError::BadRequest(format!(
+            return Err(WorkbenchError::BadRequest(format!(
                 "`{rel}` would become too large"
             )));
         }
@@ -386,19 +371,19 @@ pub(super) async fn rename_symbol(
                     tracing::warn!(file = %done.file.display(), %err, "could not undo a rename");
                 }
             }
-            return Err(ApiError::Internal(format!(
+            return Err(WorkbenchError::Internal(format!(
                 "{}: {err}; nothing was renamed",
                 write.file.display()
             )));
         }
     }
     for write in &plan {
-        mgr.lsp_pool().file_saved(&write.file, &write.after).await;
+        ws.lsp.file_saved(&write.file, &write.after).await;
     }
-    Ok(Json(RenameSymbolResponse {
+    Ok(RenameSymbolResponse {
         ok: !files.is_empty(),
         files,
-    }))
+    })
 }
 
 #[cfg(test)]

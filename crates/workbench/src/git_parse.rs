@@ -11,7 +11,7 @@ pub struct GitStatusEntry {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct GitStatusParsed {
+pub struct GitStatusParsed {
     pub branch: Option<String>,
     pub upstream: Option<String>,
     pub head_sha: Option<String>,
@@ -22,7 +22,7 @@ pub(super) struct GitStatusParsed {
     pub untracked: Vec<GitStatusEntry>,
 }
 
-pub(super) fn parse_porcelain_v2(raw: &str) -> GitStatusParsed {
+pub(crate) fn parse_porcelain_v2(raw: &str) -> GitStatusParsed {
     let mut out = GitStatusParsed::default();
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("# branch.head ") {
@@ -189,7 +189,7 @@ fn parse_hunk_range(token: &str) -> (usize, usize) {
     }
 }
 
-pub(super) fn parse_diff_hunks(raw_diff: &str) -> Vec<DiffHunk> {
+pub(crate) fn parse_diff_hunks(raw_diff: &str) -> Vec<DiffHunk> {
     let mut header_lines: Vec<&str> = Vec::new();
     let mut hunks: Vec<DiffHunk> = Vec::new();
     let mut current: Option<HunkBuilder<'_>> = None;
