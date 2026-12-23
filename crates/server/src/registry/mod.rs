@@ -212,6 +212,8 @@ pub struct Registry {
     pub automation: Arc<dyn SessionAutomationStore>,
     /// Web Notification Center and IM channels (#98).
     pub channels: Arc<crate::channels::ChannelHub>,
+    /// Proactive outreach (#293): what bots sent by themselves.
+    pub proactive: Arc<dyn oort_storage::proactive::ProactiveStore>,
     /// Limits of the autonomous runs going on now.
     pub unattended: Arc<crate::automation::guard::Guards>,
     /// `--public-url`, when given.
@@ -264,6 +266,7 @@ pub trait Stores:
     + oort_storage::notifications::NotificationStore
     + oort_storage::notifications::ChannelStore
     + oort_storage::mcp_skills::McpSkillApprovalStore
+    + oort_storage::proactive::ProactiveStore
     + 'static
 {
 }
@@ -296,6 +299,7 @@ impl<
         + oort_storage::notifications::NotificationStore
         + oort_storage::notifications::ChannelStore
         + oort_storage::mcp_skills::McpSkillApprovalStore
+        + oort_storage::proactive::ProactiveStore
         + 'static,
 > Stores for T
 {
@@ -480,6 +484,7 @@ impl Registry {
             triggers: store.clone(),
             trigger_queue: Default::default(),
             automation: store.clone(),
+            proactive: store.clone(),
             unattended: Arc::new(crate::automation::guard::Guards::new(store.clone())),
             channels: Arc::new(crate::channels::ChannelHub::new(
                 store.clone(),

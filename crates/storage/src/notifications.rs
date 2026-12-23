@@ -97,6 +97,10 @@ pub struct ChannelBinding {
     pub external_thread_id: String,
     pub session_id: String,
     pub last_message_id: Option<String>,
+    /// A direct chat rather than a group; `None`: not known until its next message.
+    pub is_direct: Option<bool>,
+    /// The chat's last message that was not a command.
+    pub last_inbound_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -163,6 +167,16 @@ pub trait ChannelStore: Send + Sync {
         session_id: &str,
     ) -> Result<ChannelBinding, StoreError>;
     async fn touch_binding(&self, id: &str, last_message_id: &str) -> Result<(), StoreError>;
+    /// Notes what kind of chat a message came from, and with `spoke` that the user wrote
+    /// something other than a command. Nothing while the chat is not bound.
+    async fn note_inbound(
+        &self,
+        channel_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        is_direct: bool,
+        spoke: bool,
+    ) -> Result<(), StoreError>;
     async fn delete_binding(&self, channel_id: &str, id: &str) -> Result<(), StoreError>;
     /// Remembers what a channel called the message it sent for a notification.
     async fn remember_sent(&self, s: &SentMessage) -> Result<(), StoreError>;
@@ -514,6 +528,30 @@ impl ChannelStore for SqliteSessionStore {
         .bind(last_message_id)
         .bind(now_ms())
         .bind(id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)
+        .map(|_| ())
+    }
+
+    async fn note_inbound(
+        &self,
+        channel_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        is_direct: bool,
+        spoke: bool,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE channel_session_bindings SET is_direct = ?, \
+             last_inbound_at = COALESCE(?, last_inbound_at) \
+             WHERE channel_id = ? AND external_chat_id = ? AND external_thread_id = ?",
+        )
+        .bind(is_direct)
+        .bind(spoke.then(now_ms))
+        .bind(channel_id)
+        .bind(chat_id)
+        .bind(thread_id)
         .execute(&self.write_pool)
         .await
         .map_err(classify)

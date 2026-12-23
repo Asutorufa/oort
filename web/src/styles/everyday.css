@@ -83,6 +83,7 @@
 /* A bot's reply: its face in the gutter (a soft ring turns while it works), its name over the text. */
 .avatar.bot-face { position: relative; margin-top: -3px; }
 .msg-bot-name { margin-bottom: -8px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-secondary); }
+.outreach-label { align-self: flex-start; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11px; line-height: 16px; }
 .row-assistant.live .avatar.bot-face::after {
   content: ""; position: absolute; inset: -3px; border-radius: 999px;
   border: 1.5px solid transparent; border-top-color: var(--accent); border-right-color: color-mix(in srgb, var(--accent) 40%, transparent);

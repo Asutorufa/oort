@@ -56,7 +56,7 @@ async fn known(
 }
 
 /// Adds a note without starting a turn; a running turn sees it at its next step.
-async fn note(m: &SessionManager, session: &str, text: String) -> Result<(), ApiError> {
+pub(super) async fn note(m: &SessionManager, session: &str, text: String) -> Result<(), ApiError> {
     match m.append_idle(session, &Message::user(text.clone())).await {
         Err(ApiError::Conflict(_)) => steer(m, session, text, vec![]).await,
         r => r,

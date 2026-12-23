@@ -151,6 +151,8 @@ fn binding(channel: &str, chat: &str) -> ChannelBinding {
         last_message_id: Some("m1".into()),
         created_at: 0,
         updated_at: 0,
+        is_direct: None,
+        last_inbound_at: None,
     }
 }
 

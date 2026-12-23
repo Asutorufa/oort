@@ -111,11 +111,22 @@ async fn channels_and_bindings() {
     let other = session(&s).await;
     let b = s.bind_chat(&ch.id, "room", "42", &sid).await.unwrap();
     s.touch_binding(&b.id, "m1").await.unwrap();
+    // Not known until a message says so; a command is no conversation.
+    assert_eq!((b.is_direct, b.last_inbound_at), (None, None));
+    s.note_inbound(&ch.id, "room", "42", true, false)
+        .await
+        .unwrap();
+    let b = s.find_binding(&ch.id, "room", "42").await.unwrap().unwrap();
+    assert_eq!((b.is_direct, b.last_inbound_at), (Some(true), None));
+    s.note_inbound(&ch.id, "room", "42", true, true)
+        .await
+        .unwrap();
     // Binding the same thread again moves it.
     let moved = s.bind_chat(&ch.id, "room", "42", &other).await.unwrap();
     assert_eq!(moved.id, b.id);
     assert_eq!(moved.session_id, other);
     assert_eq!(moved.last_message_id, None);
+    assert!(moved.is_direct == Some(true) && moved.last_inbound_at.is_some());
     assert_eq!(s.list_bindings(&ch.id).await.unwrap().len(), 1);
     assert!(s.session_bindings(&sid).await.unwrap().is_empty());
     assert!(

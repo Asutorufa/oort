@@ -12,7 +12,7 @@ use oort_llm::{ContentPart, DocumentSource, Message};
 use crate::api::{
     ApiError, HistoryWindow, MessagePage, SessionBot, SessionDetail, SessionGroupTotal,
     SessionGroupsResponse, SessionPageResponse, SessionSearchResult, SessionSummary, call_usage,
-    raw_messages,
+    raw_messages, tag_messages,
 };
 use crate::config::SessionConfig;
 use oort_agent::Lineage;
@@ -247,6 +247,8 @@ impl SessionManager {
             &calls,
             window_from,
         );
+        let tags = self.registry.proactive.message_tags(id).await?;
+        tag_messages(&mut detail.raw, tags);
         detail.context_breakdown = breakdown;
         detail.notices = self.store.list_notices(id).await?;
         detail.bot = bot;
@@ -348,8 +350,10 @@ impl SessionManager {
         );
         let (per_turn, _) =
             call_usage(&policy, messages, &stored.message_usage, &calls, start..end);
+        let mut page = raw_messages(messages, &stored.message_usage, &calls, start, end);
+        tag_messages(&mut page, self.registry.proactive.message_tags(id).await?);
         Ok(MessagePage {
-            messages: raw_messages(messages, &stored.message_usage, &calls, start, end),
+            messages: page,
             per_turn,
             window: HistoryWindow::new(start, messages.len()),
         })

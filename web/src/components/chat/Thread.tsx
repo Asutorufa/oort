@@ -25,6 +25,7 @@ import type { CanvasDocument, CanvasVersion } from "../canvas/model";
 import { groupHistory, groupKey, lastEventAnswer, seqsOf, textOf, UserBubble, useStable, withLive, type Group } from "./ThreadUserBubble";
 import { AssistantTurn, type LiveTail, type TurnEnv } from "./AssistantTurn";
 import { NoticeRow } from "./NoticeRow";
+import { OutreachTurn } from "./OutreachTurn";
 import { placeNotices, type PlacedRow } from "./notices";
 
 const RENDER_WIDGET = "render_widget";
@@ -83,7 +84,9 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
           {t("ctx.compactDone")}
         </div>
       ) : null}
-      {group.kind === "user" ? (
+      {group.kind === "user" && group.msg.tag ? (
+        <OutreachTurn msg={group.msg} bot={env.bot} highlighted={flash} onQuote={env.onQuote} />
+      ) : group.kind === "user" ? (
         <UserBubble
           msg={group.msg}
           sessionId={env.sessionId}

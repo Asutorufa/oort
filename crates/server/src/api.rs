@@ -1,5 +1,6 @@
 //! JSON contract of the HTTP API (mirrored by `web/src/types.ts`).
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use oort_agent::compact::CompactionPolicy;
@@ -8,6 +9,7 @@ use oort_agent::{
     Phase, RequestSummary, SessionMeta, SessionStatus, ToolDecision, UsageLedger,
 };
 use oort_llm::{ContentPart, Message, Role, ToolCall, ToolDefinition, Usage};
+use oort_storage::proactive::MessageTag;
 use serde::{Deserialize, Serialize};
 
 use crate::config::SessionConfig;
@@ -412,6 +414,18 @@ pub struct RawMessage {
     /// Reasoning time of the call that produced this message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_ms: Option<u64>,
+    /// A note of something the bot sent by itself (#293), which has the user role.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<MessageTag>,
+}
+
+/// Marks the messages that have a tag.
+pub(crate) fn tag_messages(raw: &mut [RawMessage], mut tags: BTreeMap<usize, MessageTag>) {
+    if !tags.is_empty() {
+        for m in raw {
+            m.tag = tags.remove(&m.seq);
+        }
+    }
 }
 
 /// Which part of the history a response carries.
@@ -467,6 +481,7 @@ pub fn raw_messages(
                 .iter()
                 .find(|s| s.seq == seq)
                 .and_then(|s| s.thinking_ms),
+            tag: None,
         })
         .collect()
 }
