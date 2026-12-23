@@ -6,12 +6,13 @@ Groups/supergroups â€” or any chat/server where `sendMessageDraft` is rejected â
 automatically fall back to `sendMessage` + `editMessageText`.
 """
 
+import random
 import threading
 
 from tg_format import TELEGRAM_MAX_LEN, clip_plain, format_message
 
 _draft_lock = threading.Lock()
-_draft_seq = 1
+_draft_seq = random.randint(1, 1_000_000_000)
 _draft_meta = {}
 _edit_streams = {}
 
@@ -111,14 +112,19 @@ def _can_fallback_from_draft(err):
     )
 
 
-def _build_common(chat_id, thread_id, disable_notification, parse_int_id):
+def _build_draft_common(chat_id, thread_id, parse_int_id):
     common = {"chat_id": chat_id}
-    if disable_notification:
-        common["disable_notification"] = True
     if thread_id:
         tid = parse_int_id(thread_id)
         if tid is not None:
             common["message_thread_id"] = tid
+    return common
+
+
+def _build_common(chat_id, thread_id, disable_notification, parse_int_id):
+    common = _build_draft_common(chat_id, thread_id, parse_int_id)
+    if disable_notification:
+        common["disable_notification"] = True
     return common
 
 
@@ -210,20 +216,21 @@ def stream_start(req, state, resolve_chat_and_thread, parse_int_id, tg_call, api
     reply_to_id = target.get("reply_to_message_id")
     parse_mode = state["parse_mode"]
     disable_notif = state["disable_notification"]
-    common = _build_common(chat_id, thread_id, disable_notif, parse_int_id)
 
     if is_private_chat(chat_id):
         draft_id = next_draft_id()
+        draft_thread = (target.get("thread_id") or "").strip() or None
+        draft_common = _build_draft_common(chat_id, draft_thread, parse_int_id)
         try:
-            _send_draft(common, draft_id, msg, parse_mode, tg_call, api_error)
+            _send_draft(draft_common, draft_id, msg, parse_mode, tg_call, api_error)
             with _draft_lock:
                 _draft_meta[draft_id] = {
                     "chat_id": chat_id,
-                    "thread_id": thread_id,
+                    "thread_id": draft_thread,
                     "reply_to_message_id": reply_to_id,
                     "failed": False,
                 }
-            return {"ref": _ref("draft:%d" % draft_id, chat_id, thread_id)}
+            return {"ref": _ref("draft:%d" % draft_id, chat_id, draft_thread or thread_id)}
         except api_error as e:
             if not _can_fallback_from_draft(e):
                 raise
@@ -255,9 +262,9 @@ def stream_delta(req, state, parse_int_id, tg_call, api_error):
             meta = _draft_meta.get(draft_id) or {}
         if meta.get("failed"):
             return {}
-        common = _build_common(chat_id, thread_id or meta.get("thread_id"), disable_notif, parse_int_id)
+        draft_common = _build_draft_common(chat_id, thread_id or meta.get("thread_id"), parse_int_id)
         try:
-            _send_draft(common, draft_id, msg, parse_mode, tg_call, api_error)
+            _send_draft(draft_common, draft_id, msg, parse_mode, tg_call, api_error)
         except api_error as e:
             if getattr(e, "error_code", None) == 429:
                 raise
