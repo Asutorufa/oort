@@ -678,3 +678,40 @@ pub async fn project_doc_entries(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use oort_project_docs::{Ingested, Upload, ingest};
+    use oort_storage::SqliteSessionStore;
+    use oort_storage::projects::{NewProject, ProjectStore};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn project_documents_are_doc_candidates() {
+        let store = std::sync::Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        let project = store
+            .create_project(NewProject {
+                name: "Core".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let upload = Upload {
+            filename: "auth-spec.md".into(),
+            bytes: b"# Auth\n\nTokens rotate.\n".to_vec(),
+            note_title: None,
+        };
+        let Ingested::Started(_, task) = ingest(store.clone(), &project.id, upload).await.unwrap()
+        else {
+            panic!("a new document");
+        };
+        task.await.unwrap();
+
+        let found = project_doc_entries(store.as_ref(), &project.id, "@doc:auth", 10).await;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "doc:auth-spec.md");
+        assert_eq!(found[0].kind, "project_doc");
+        assert!(found[0].chunk_count.is_some_and(|n| n > 0));
+    }
+}

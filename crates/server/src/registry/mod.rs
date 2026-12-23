@@ -32,11 +32,11 @@ use crate::api::ApiError;
 use crate::approval::DynamicApproval;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::DeliveryOptions;
-use crate::mcp_proxy::{self};
 use crate::oauth::OAuthFlows;
-use crate::pool::McpPool;
 use crate::subagent::{SubagentLimits, SubagentRuntime};
 use oort_agent::{Lineage, MemoryStore};
+use oort_mcp::pool::McpPool;
+use oort_mcp::proxy as mcp_proxy;
 use oort_tools::builtin::utilities::WebFetchOptions;
 use oort_tools::{BuiltinContext, Group, PlanSink};
 
@@ -131,7 +131,7 @@ pub struct Registry {
     pub memories: Arc<dyn MemoryStore>,
     pub output_blobs: Arc<dyn oort_agent::ToolOutputBlobStore>,
     pub output_limits: OutputLimits,
-    /// New sessions fold MCP servers with more tools than this (see [`crate::mcp_proxy`]).
+    /// New sessions fold MCP servers with more tools than this (see [`oort_mcp::proxy`]).
     pub mcp_fold_threshold: usize,
     /// Uploads and delivered files.
     pub attachments: Arc<dyn AttachmentStore>,

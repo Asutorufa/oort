@@ -16,16 +16,15 @@ use crate::api::ApiError;
 use crate::approval::ApprovalHandle;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::DeliveringExecutor;
-use crate::lazy_mcp::{LazyMcpExecutor, McpHandle};
-use crate::mcp_proxy::{
-    self, FoldedServer, LiveServers, McpProxy, McpResourceProxy, ResourceServer,
-};
 use crate::metering::MeteredExecutor;
 use crate::save_attachment::{AttachmentSource, SaveAttachment};
 use crate::session_tools;
 use crate::subagent::{SpawnSubagent, SubagentRuntime};
 use crate::title::TitleHook;
 use oort_agent::Lineage;
+use oort_mcp::lazy::{LazyMcpExecutor, McpHandle};
+use oort_mcp::proxy as mcp_proxy;
+use oort_mcp::proxy::{FoldedServer, LiveServers, McpProxy, McpResourceProxy, ResourceServer};
 use oort_tools::Group;
 
 impl Registry {

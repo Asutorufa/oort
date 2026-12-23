@@ -400,7 +400,7 @@ pub async fn run_subagent(
             let mut prompt = profile.prompt.clone();
             if defs.iter().any(|d| d.name == CALL_MCP_TOOL)
                 && let Some(section) =
-                    crate::mcp_proxy::section_of(parent_stored.state.system_prompt())
+                    oort_mcp::proxy::section_of(parent_stored.state.system_prompt())
             {
                 prompt.push_str("\n\n");
                 prompt.push_str(section);

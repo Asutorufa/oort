@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 
+use crate::{McpError, McpToolExecutor, TransportError};
 use async_trait::async_trait;
 use oort_agent::composite::{Namespace, exposed_name};
 use oort_agent::{
@@ -16,7 +17,6 @@ use oort_agent::{
     ToolOutput, WaitingInfo, WaitingKind,
 };
 use oort_llm::{ToolCall, ToolDefinition};
-use oort_mcp::{McpError, McpToolExecutor, TransportError};
 use tokio::sync::mpsc;
 
 use crate::pool::McpPool;
@@ -251,8 +251,8 @@ impl ToolExecutor for LazyMcpExecutor {
 mod tests {
     use std::collections::BTreeMap;
 
+    use crate::ClientOptions;
     use oort_agent::{McpAuth, McpTransportKind};
-    use oort_mcp::ClientOptions;
     use serde_json::json;
     use tokio_util::sync::CancellationToken;
 

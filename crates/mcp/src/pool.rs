@@ -18,12 +18,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 
-use oort_agent::{McpAuth, McpServerRecord, OAuthTokenStore};
-use oort_mcp::oauth::OAuthTokenProvider;
-use oort_mcp::{
+use crate::oauth::OAuthTokenProvider;
+use crate::{
     ClientOptions, McpError, McpRoot, McpToolExecutor, TokenProvider, TransportError,
     connect_record,
 };
+use oort_agent::{McpAuth, McpServerRecord, OAuthTokenStore};
 use tokio::sync::Mutex;
 
 /// How long a failed connection is remembered before the next attempt.
@@ -372,7 +372,7 @@ impl McpPool {
     }
 }
 
-async fn notify_roots(client: &oort_mcp::McpClient, roots: Vec<McpRoot>) {
+async fn notify_roots(client: &crate::McpClient, roots: Vec<McpRoot>) {
     if let Err(e) = client.set_roots(roots).await {
         tracing::debug!(
             server = %client.name(),
