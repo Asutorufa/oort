@@ -27,6 +27,7 @@ class MockTelegramServer:
         self.updates = queue.Queue()
         self.not_modified = False
         self.delete_missing = False
+        self.draft_unsupported = False
         self.next_error = None
         self.files = {"voice/file_1.ogg": b"OGG_BYTES", "photos/pic.jpg": b"JPG_BYTES", "docs/notes.txt": b"NOTE"}
         self.msg_seq = 100
@@ -113,6 +114,11 @@ class MockTelegramServer:
                             400,
                             {"ok": False, "error_code": 400, "description": "Bad Request: message to delete not found"},
                         )
+                    else:
+                        self._reply(200, {"ok": True, "result": True})
+                elif method == "sendMessageDraft":
+                    if server_ref.draft_unsupported:
+                        self._reply(404, {"ok": False, "error_code": 404, "description": "Not Found: method not found"})
                     else:
                         self._reply(200, {"ok": True, "result": True})
                 elif method in ("sendChatAction", "setMessageReaction", "setMyCommands", "setWebhook", "answerCallbackQuery"):
@@ -583,6 +589,82 @@ class ProtocolTests(unittest.TestCase):
         # Polling mode rejects webhook calls.
         wh = self._call("webhook", request={"method": "POST", "headers": {}, "body": "{}"})
         self.assertEqual(wh["status"], 404)
+
+    def test_stream_private_draft_group_edit_and_fallback(self):
+        config = {"bot_token": self.tg.expected_token, "chat_id": "777", "api_base": self.tg.base_url}
+        self.assertTrue(self._call("init", channel_id="ch-st", kind="telegram", mode="bidirectional", name="ST", config=config)["ok"])
+
+        # Private chat uses sendMessageDraft, then finalizes with sendMessage (preserving reply_to_message_id).
+        s1 = self._call(
+            "stream_start",
+            message={"target": {"chat_id": "777", "reply_to_message_id": "55"}, "text": "Hello", "format": "markdown"},
+        )
+        self.assertTrue(s1["ok"], s1)
+        ref1 = s1["ref"]
+        self.assertTrue(ref1["platform_message_id"].startswith("draft:"), ref1)
+
+        d1 = self._call(
+            "stream_delta",
+            target=ref1,
+            delta=" world",
+            message={"target": {"chat_id": "777"}, "text": "Hello **world**", "format": "markdown"},
+        )
+        self.assertTrue(d1["ok"], d1)
+
+        long_final = ("Paragraph line\n\n" * 350).strip()
+        e1 = self._call(
+            "stream_end",
+            target=ref1,
+            message={"target": {"chat_id": "777"}, "text": long_final, "format": "markdown"},
+        )
+        self.assertTrue(e1["ok"], e1)
+
+        draft_calls = [b for m, b in self.tg.calls if m == "sendMessageDraft"]
+        self.assertEqual(len(draft_calls), 2)
+        self.assertEqual(draft_calls[0]["draft_id"], draft_calls[1]["draft_id"])
+        self.assertGreater(draft_calls[0]["draft_id"], 0)
+        self.assertIn("<b>world</b>", draft_calls[1]["text"])
+        send_calls = [b for m, b in self.tg.calls if m == "sendMessage"]
+        self.assertGreaterEqual(len(send_calls), 2)
+        self.assertEqual(send_calls[0]["reply_parameters"]["message_id"], 55)
+        self.assertNotIn("reply_parameters", send_calls[1])
+
+        # Group chat automatically uses sendMessage + editMessageText instead of sendMessageDraft.
+        self.tg.calls.clear()
+        s2 = self._call(
+            "stream_start",
+            message={"target": {"chat_id": "-100123", "thread_id": "9"}, "text": "Part 1", "format": "markdown"},
+        )
+        self.assertTrue(s2["ok"], s2)
+        ref2 = s2["ref"]
+        self.assertFalse(ref2["platform_message_id"].startswith("draft:"))
+        self.assertTrue(
+            self._call(
+                "stream_delta",
+                target=ref2,
+                delta=" more",
+                message={"target": {"chat_id": "-100123"}, "text": "Part 1 more", "format": "markdown"},
+            )["ok"]
+        )
+        self.assertTrue(
+            self._call(
+                "stream_end",
+                target=ref2,
+                message={"target": {"chat_id": "-100123"}, "text": "Part 1 done", "format": "markdown"},
+            )["ok"]
+        )
+        self.assertEqual([m for m, _ in self.tg.calls], ["sendMessage", "editMessageText", "editMessageText"])
+
+        # Private chat falls back to edit streaming when sendMessageDraft is unavailable (404).
+        self.tg.calls.clear()
+        self.tg.draft_unsupported = True
+        s3 = self._call(
+            "stream_start",
+            message={"target": {"chat_id": "777"}, "text": "Fallback start", "format": "plain"},
+        )
+        self.assertTrue(s3["ok"], s3)
+        self.assertFalse(s3["ref"]["platform_message_id"].startswith("draft:"))
+        self.assertEqual([m for m, _ in self.tg.calls], ["sendMessageDraft", "sendMessage"])
 
     def test_outbound_attachments_and_voice(self):
         config = {"bot_token": self.tg.expected_token, "chat_id": "-1001", "api_base": self.tg.base_url}

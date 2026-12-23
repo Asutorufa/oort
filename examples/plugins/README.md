@@ -5,7 +5,7 @@
 | [`oort-github-plugin`](oort-github-plugin) | Webhook for issues (label `oort-auto`), pull requests, `@oort` comments and failed workflow runs; posts the result as a comment |
 | [`oort-jira-plugin`](oort-jira-plugin) | JQL polling for tickets behind a firewall, or a webhook; posts a comment and can move the ticket on |
 | [`oort-file-channel`](oort-file-channel) | A `[[channels]]` reference: delivers notifications into a folder and reads chat messages from it (duplex NDJSON, schema-driven config) |
-| [`oort-telegram-channel`](oort-telegram-channel) | Connects Oort to a Telegram bot via the Bot API (Markdown HTML formatting, inline buttons, edits/deletes, files & voice, typing, reactions, bot commands, stickers, polling or webhooks, bidirectional chat) |
+| [`oort-telegram-channel`](oort-telegram-channel) | Connects Oort to a Telegram bot via the Bot API (native streaming drafts with edit fallback, Markdown HTML formatting, inline buttons, edits/deletes, files & voice, typing, reactions, bot commands, stickers, polling or webhooks, bidirectional chat) |
 
 They need only Python 3.8+. The trigger plugins' settings are environment variables of the Oort server, listed at
 the top of each script.

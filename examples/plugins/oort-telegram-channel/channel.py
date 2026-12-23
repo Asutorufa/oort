@@ -45,6 +45,7 @@ from tg_media import (
     send_attachment,
     send_sticker,
 )
+import tg_stream
 
 OUTBOUND_TIMEOUT = 7.0
 INIT_TIMEOUT = 10.0
@@ -743,6 +744,20 @@ def webhook(req):
     return {"status": 200, "body": "ok"}
 
 
+def stream_start(req):
+    return tg_stream.stream_start(
+        req, state, resolve_chat_and_thread, parse_int_id, tg_call, TelegramApiError, log_err
+    )
+
+
+def stream_delta(req):
+    return tg_stream.stream_delta(req, state, parse_int_id, tg_call, TelegramApiError)
+
+
+def stream_end(req):
+    return tg_stream.stream_end(req, state, parse_int_id, tg_call, TelegramApiError)
+
+
 def health_check(_req):
     tg_call("getMe", timeout=OUTBOUND_TIMEOUT)
     return {}
@@ -755,6 +770,9 @@ METHODS = {
     "delete": delete,
     "typing": typing,
     "react": react,
+    "stream_start": stream_start,
+    "stream_delta": stream_delta,
+    "stream_end": stream_end,
     "set_commands": set_commands,
     "webhook": webhook,
     "health_check": health_check,

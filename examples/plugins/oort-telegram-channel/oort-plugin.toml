@@ -1,13 +1,13 @@
 [plugin]
 id = "oort-telegram-channel"
 name = "Telegram Channel"
-version = "0.2.0"
-description = "Connects Oort to a Telegram bot via the Bot API: notifications, Markdown formatting, inline buttons, in-place edits, deletes, typing, reactions, files, voice, bot commands, forum topics, stickers, webhooks, and bidirectional chat."
+version = "0.2.1"
+description = "Connects Oort to a Telegram bot via the Bot API: notifications, native streaming drafts, Markdown formatting, inline buttons, in-place edits, deletes, typing, reactions, files, voice, bot commands, forum topics, stickers, webhooks, and bidirectional chat."
 
 [[channels]]
 kind = "telegram"
 name = "Telegram Bot"
 command = "python3 channel.py"
-capabilities = ["edit", "inbound", "stickers", "attachments", "voice", "typing", "delete", "reactions", "webhook", "commands"]
+capabilities = ["edit", "inbound", "stickers", "stream", "attachments", "voice", "typing", "delete", "reactions", "webhook", "commands"]
 media_timeout_secs = 60
 config_schema = "schema.json"
