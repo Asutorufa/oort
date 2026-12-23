@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET};
-use crate::stickers::SEARCH_STICKERS;
+use oort_stickers::SEARCH_STICKERS;
 
 /// Updates that are the agent working (as opposed to state and info changes): while no turn
 /// runs, they start an unprompted one.

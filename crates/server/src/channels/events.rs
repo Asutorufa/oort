@@ -3,57 +3,17 @@
 
 use std::sync::Arc;
 
+use oort_channels::event::{InboundMessage, MessageDeleted, MessageEdited, Reaction};
+use oort_channels::files;
+use oort_channels::recent::Recent;
+use oort_channels::rules::ChatPolicy;
 use oort_llm::Message;
 use oort_storage::notifications::ChannelRecord;
-use serde::{Deserialize, Serialize};
 
-use super::inbound::{Chat, InboundMessage, InboundOutcome, rejected, steer};
-use super::media::{self, ChannelAttachment};
-use super::recent::Recent;
-use super::rules::ChatPolicy;
+use super::inbound::{Chat, InboundOutcome, rejected, steer};
+use super::media;
 use crate::api::ApiError;
 use crate::manager::SessionManager;
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MessageEdited {
-    pub message_id: String,
-    pub chat_id: String,
-    #[serde(default)]
-    pub thread_id: Option<String>,
-    pub sender_id: String,
-    /// The whole new text.
-    #[serde(default)]
-    pub text: String,
-    /// Files that are new or replaced.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<ChannelAttachment>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MessageDeleted {
-    pub message_id: String,
-    pub chat_id: String,
-    #[serde(default)]
-    pub thread_id: Option<String>,
-    /// Who deleted it, when the platform says.
-    #[serde(default)]
-    pub sender_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Reaction {
-    pub sender_id: String,
-    pub chat_id: String,
-    #[serde(default)]
-    pub thread_id: Option<String>,
-    pub message_id: String,
-    pub emoji: String,
-    /// `false`: taken off again.
-    pub added: bool,
-}
 
 fn accepted(session: String) -> InboundOutcome {
     InboundOutcome {
@@ -111,7 +71,7 @@ pub(super) async fn edited(
 ) -> Result<InboundOutcome, ApiError> {
     let staging = media::staging_dir(m, &ch.id);
     let refuse = |out: InboundOutcome| {
-        media::discard(Some(&staging), &e.attachments);
+        files::discard(Some(&staging), &e.attachments);
         Ok(out)
     };
     if !policy.allows_sender(&e.sender_id) {

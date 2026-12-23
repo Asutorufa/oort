@@ -478,9 +478,9 @@ mod tests {
 
     #[test]
     fn every_widget_has_a_valid_sample() {
-        for kind in crate::widgets::WIDGET_TYPES {
+        for kind in oort_widgets::WIDGET_TYPES {
             let sample = sample_widget(kind);
-            let checked = crate::widgets::validate(&sample);
+            let checked = oort_widgets::validate(&sample);
             assert!(checked.is_ok(), "{kind}: {checked:?}");
         }
     }

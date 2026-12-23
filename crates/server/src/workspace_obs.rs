@@ -20,7 +20,7 @@ use tokio::process::Command;
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
-use crate::mentions::NamedLocalRoot;
+use oort_workbench::NamedLocalRoot;
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;

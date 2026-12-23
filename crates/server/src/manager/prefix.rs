@@ -7,9 +7,9 @@ use oort_tools::Group;
 use crate::api::ApiError;
 use crate::bots::{Cap, MemoryPolicy};
 use crate::config::{McpBinding, PrefixSource, SessionConfig, SkillBinding};
-use crate::mentions::NamedLocalRoot;
 use crate::registry::{ToolSelection, parse_groups};
 use crate::session_tools::RENDER_WIDGET;
+use oort_workbench::NamedLocalRoot;
 
 use super::SessionManager;
 
@@ -56,7 +56,7 @@ pub(super) struct Prefix {
     pub frozen: FrozenToolset,
     pub cfg: SessionConfig,
     pub local_roots: Vec<NamedLocalRoot>,
-    pub project_docs_scope: Option<crate::project_docs::ProjectDocsScope>,
+    pub project_docs_scope: Option<oort_project_docs::ProjectDocsScope>,
 }
 
 impl PrefixSource {
@@ -260,7 +260,7 @@ impl SessionManager {
             choices.builtin || !skills.is_empty() || !groups.is_empty() || !bindings.is_empty();
         let sticker_search = (has_tools
             && (sticker_total > palette.len() || groups.contains(&Group::SelfConfig)))
-        .then(|| crate::stickers::StickerScope {
+        .then(|| oort_stickers::StickerScope {
             packs: sticker_packs.clone(),
             choice: sticker_choice.clone(),
         });
@@ -277,7 +277,7 @@ impl SessionManager {
         };
         let project_docs_scope = project
             .filter(|_| has_tools && project_documents.iter().any(|d| d.is_ready()))
-            .map(|p| crate::project_docs::ProjectDocsScope {
+            .map(|p| oort_project_docs::ProjectDocsScope {
                 store: self.registry.project_docs.clone(),
                 project_id: p.id.clone(),
             });
@@ -361,7 +361,7 @@ impl SessionManager {
                 .map_err(|e| ApiError::Internal(e.to_string()))?;
                 let manifest = project_docs_scope
                     .as_ref()
-                    .and_then(|_| crate::project_docs::manifest_section(&project_documents));
+                    .and_then(|_| oort_project_docs::manifest_section(&project_documents));
                 Some(format_project_prompt(proj, &report, manifest.as_deref()))
             }
             None => None,
@@ -386,7 +386,7 @@ impl SessionManager {
         let offers_widgets = frozen.definitions().iter().any(|d| d.name == RENDER_WIDGET);
         let system_prompt = append(
             system_prompt,
-            crate::widgets::policy(choices.visuals)
+            oort_widgets::policy(choices.visuals)
                 .filter(|_| offers_widgets)
                 .map(str::to_string),
         );
@@ -421,7 +421,7 @@ impl SessionManager {
         );
         let system_prompt = append(
             system_prompt,
-            crate::stickers::prompt_section(&palette, sticker_total, sticker_search.is_some()),
+            oort_stickers::prompt_section(&palette, sticker_total, sticker_search.is_some()),
         );
         // Progressive disclosure: only the sorted name/description index is frozen into the
         // prefix; bodies come later through `load_skill` or `/name`.

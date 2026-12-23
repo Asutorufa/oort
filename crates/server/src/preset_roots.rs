@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use oort_agent::{PresetRecord, WorkspaceRootSpec};
 
 use crate::api::ApiError;
-use crate::mentions::NamedLocalRoot;
+use oort_workbench::NamedLocalRoot;
 
 /// What `PresetInput` says about folders: the list, the legacy single root, or neither.
 pub fn apply(

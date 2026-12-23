@@ -32,11 +32,11 @@ use crate::api::ApiError;
 use crate::approval::DynamicApproval;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::DeliveryOptions;
-use crate::mcp_proxy::{self};
 use crate::oauth::OAuthFlows;
-use crate::pool::McpPool;
 use crate::subagent::{SubagentLimits, SubagentRuntime};
 use oort_agent::{Lineage, MemoryStore};
+use oort_mcp::pool::McpPool;
+use oort_mcp::proxy as mcp_proxy;
 use oort_tools::builtin::utilities::WebFetchOptions;
 use oort_tools::{BuiltinContext, Group, PlanSink};
 
@@ -131,7 +131,7 @@ pub struct Registry {
     pub memories: Arc<dyn MemoryStore>,
     pub output_blobs: Arc<dyn oort_agent::ToolOutputBlobStore>,
     pub output_limits: OutputLimits,
-    /// New sessions fold MCP servers with more tools than this (see [`crate::mcp_proxy`]).
+    /// New sessions fold MCP servers with more tools than this (see [`oort_mcp::proxy`]).
     pub mcp_fold_threshold: usize,
     /// Uploads and delivered files.
     pub attachments: Arc<dyn AttachmentStore>,
@@ -150,7 +150,7 @@ pub struct Registry {
     pub local_reviewer_cache: std::sync::Mutex<
         Option<(
             std::path::PathBuf,
-            Arc<crate::local_reviewer::OnnxLocalReviewer>,
+            Arc<oort_reviewer::local::OnnxLocalReviewer>,
         )>,
     >,
     /// Recently used and starred workspace folders.
@@ -189,7 +189,7 @@ pub struct Registry {
     /// The resolved command sandbox every session's `run_command` uses.
     pub sandbox: oort_sandbox::SandboxHandle,
     /// Sticker packs (#45): catalog, context expansion, palettes and search.
-    pub stickers: Arc<crate::stickers::StickerService>,
+    pub stickers: Arc<oort_stickers::StickerService>,
     pub(super) bg_tasks: std::sync::Mutex<
         std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
     >,
@@ -346,7 +346,7 @@ pub fn effective_workspace_root(lineage: &Lineage) -> Option<String> {
 }
 
 /// Serves the root the session's worktree (#106) isolates from the worktree directory.
-pub fn apply_worktree(lineage: &Lineage, roots: &mut [crate::mentions::NamedLocalRoot]) {
+pub fn apply_worktree(lineage: &Lineage, roots: &mut [oort_workbench::NamedLocalRoot]) {
     let Some(w) = &lineage.worktree else { return };
     if let Some(r) = roots.iter_mut().find(|r| {
         r.ssh.is_none() && r.alias == w.root_alias && r.path == std::path::Path::new(&w.source_path)
@@ -357,7 +357,7 @@ pub fn apply_worktree(lineage: &Lineage, roots: &mut [crate::mentions::NamedLoca
 
 /// The tool dispatcher over `roots` (`None` without roots).
 pub fn workspace_set_from(
-    roots: &[crate::mentions::NamedLocalRoot],
+    roots: &[oort_workbench::NamedLocalRoot],
 ) -> Option<Arc<oort_tools::WorkspaceSet>> {
     if roots.is_empty() {
         return None;
@@ -399,11 +399,11 @@ pub struct ToolSelection<'a> {
     /// a tool of theirs is called (see [`LazyMcpExecutor`]).
     pub frozen: Option<&'a [ToolDefinition]>,
     /// Offer `search_stickers` over these packs (#45).
-    pub stickers: Option<crate::stickers::StickerScope>,
+    pub stickers: Option<oort_stickers::StickerScope>,
     /// Per-session tracker for lazy nested-directory `AGENTS.md` / `CLAUDE.md` injection (#207).
     pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
     /// Offer `search_project_docs` / `read_project_doc` over this project's documents (#109).
-    pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
+    pub project_docs: Option<oort_project_docs::ProjectDocsScope>,
     /// The Named Bot memory policy (#256); `None` hides every bot's private notebook.
     pub memory: Option<crate::bots::MemoryPolicy>,
     /// A private chat (#278): memory is read-only, and tools that would carry the conversation
@@ -455,10 +455,10 @@ impl Registry {
             desktop_settings: store.clone(),
             desktop_runtime: std::sync::RwLock::default(),
             ssh_hosts: store.clone(),
-            stickers: Arc::new(crate::stickers::StickerService::new(store.clone())),
+            stickers: Arc::new(oort_stickers::StickerService::new(store.clone())),
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
-            workspace_upload_max_bytes: crate::workspace_wb::DEFAULT_UPLOAD_MAX_BYTES,
+            workspace_upload_max_bytes: oort_workbench::DEFAULT_UPLOAD_MAX_BYTES,
             acp_agents: store.clone(),
             acp_runtime: Arc::new(crate::acp::runtime::new_runtime()),
             loopback_url: "http://127.0.0.1:3000".into(),
@@ -549,8 +549,8 @@ impl Registry {
     pub fn get_or_build_local_reviewer(
         &self,
         settings: &ApprovalReviewerSettings,
-    ) -> Arc<crate::local_reviewer::OnnxLocalReviewer> {
-        let dir = crate::local_reviewer::effective_model_dir(
+    ) -> Arc<oort_reviewer::local::OnnxLocalReviewer> {
+        let dir = oort_reviewer::local::effective_model_dir(
             settings.endpoint_url.as_deref(),
             self.reviewer_model_dir.as_deref(),
         );
@@ -560,7 +560,7 @@ impl Registry {
         {
             Arc::clone(cached)
         } else {
-            let fresh = Arc::new(crate::local_reviewer::OnnxLocalReviewer::new(Some(
+            let fresh = Arc::new(oort_reviewer::local::OnnxLocalReviewer::new(Some(
                 dir.clone(),
             )));
             if let Ok(mut guard) = self.local_reviewer_cache.lock() {
@@ -586,7 +586,7 @@ impl Registry {
             .await
             .unwrap_or_default();
         let dir = model_dir.unwrap_or_else(|| {
-            crate::local_reviewer::effective_model_dir(
+            oort_reviewer::local::effective_model_dir(
                 settings.endpoint_url.as_deref(),
                 self.reviewer_model_dir.as_deref(),
             )
@@ -602,7 +602,7 @@ impl Registry {
         if let Some(reviewer) = cached {
             reviewer.reload().await?;
         } else {
-            let fresh = crate::local_reviewer::OnnxLocalReviewer::new(Some(dir.clone()));
+            let fresh = oort_reviewer::local::OnnxLocalReviewer::new(Some(dir.clone()));
             fresh.reload().await?;
             if let Ok(mut guard) = self.local_reviewer_cache.lock() {
                 *guard = Some((dir.clone(), Arc::new(fresh)));
@@ -749,14 +749,14 @@ impl Registry {
     pub async fn named_roots_for_project(
         &self,
         project: &oort_storage::projects::Project,
-    ) -> Vec<crate::mentions::NamedLocalRoot> {
+    ) -> Vec<oort_workbench::NamedLocalRoot> {
         let mut targets: std::collections::HashMap<String, Option<Arc<oort_tools::SshTarget>>> =
             Default::default();
         let mut out = Vec::with_capacity(project.roots.len());
         for r in &project.roots {
             let path = std::path::PathBuf::from(&r.path);
             let Some(host_id) = &r.ssh_host_id else {
-                out.push(crate::mentions::NamedLocalRoot::local(
+                out.push(oort_workbench::NamedLocalRoot::local(
                     r.alias.clone(),
                     path,
                     r.is_primary,
@@ -775,7 +775,7 @@ impl Registry {
                 targets.insert(host_id.clone(), t);
             }
             if let Some(Some(target)) = targets.get(host_id) {
-                out.push(crate::mentions::NamedLocalRoot {
+                out.push(oort_workbench::NamedLocalRoot {
                     alias: r.alias.clone(),
                     path,
                     is_primary: r.is_primary,
@@ -795,7 +795,7 @@ impl Registry {
     pub async fn named_roots_for_lineage(
         &self,
         lineage: &Lineage,
-    ) -> Vec<crate::mentions::NamedLocalRoot> {
+    ) -> Vec<oort_workbench::NamedLocalRoot> {
         if let Some(pid) = lineage.project_id.as_deref()
             && let Ok(project) = self.projects.get_project(pid).await
         {
@@ -816,14 +816,14 @@ impl Registry {
         };
         let root = &root;
         match lineage.workspace_ssh_host_id.as_deref() {
-            None => vec![crate::mentions::NamedLocalRoot::local(
+            None => vec![oort_workbench::NamedLocalRoot::local(
                 String::new(),
                 root.into(),
                 true,
                 false,
             )],
             Some(host_id) => match self.ssh_target(host_id).await {
-                Ok(target) => vec![crate::mentions::NamedLocalRoot {
+                Ok(target) => vec![oort_workbench::NamedLocalRoot {
                     alias: String::new(),
                     path: root.into(),
                     is_primary: true,

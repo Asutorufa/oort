@@ -16,16 +16,15 @@ use crate::api::ApiError;
 use crate::approval::ApprovalHandle;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::DeliveringExecutor;
-use crate::lazy_mcp::{LazyMcpExecutor, McpHandle};
-use crate::mcp_proxy::{
-    self, FoldedServer, LiveServers, McpProxy, McpResourceProxy, ResourceServer,
-};
 use crate::metering::MeteredExecutor;
 use crate::save_attachment::{AttachmentSource, SaveAttachment};
 use crate::session_tools;
 use crate::subagent::{SpawnSubagent, SubagentRuntime};
 use crate::title::TitleHook;
 use oort_agent::Lineage;
+use oort_mcp::lazy::{LazyMcpExecutor, McpHandle};
+use oort_mcp::proxy as mcp_proxy;
+use oort_mcp::proxy::{FoldedServer, LiveServers, McpProxy, McpResourceProxy, ResourceServer};
 use oort_tools::Group;
 
 impl Registry {
@@ -212,14 +211,14 @@ impl Registry {
         if let Some(scope) = &sel.project_docs {
             b = b.add(
                 Namespace::None,
-                Arc::new(crate::project_docs::tools::executor(Some(scope.clone()))),
+                Arc::new(oort_project_docs::tools::executor(Some(scope.clone()))),
             );
         }
         if let Some(scope) = &sel.stickers {
             b = b.add(
                 Namespace::None,
                 Arc::new(LocalToolExecutor::new().with_tool(Arc::new(
-                    crate::stickers::SearchStickers {
+                    oort_stickers::SearchStickers {
                         service: Some(self.stickers.clone()),
                         scope: scope.clone(),
                     },
@@ -230,9 +229,9 @@ impl Registry {
         if sel.groups.contains(&Group::SelfConfig) {
             b = b.add(
                 Namespace::None,
-                Arc::new(crate::stickers::tools::executor(
+                Arc::new(oort_stickers::tools::executor(
                     self.stickers.clone(),
-                    sticker_root,
+                    crate::stickers::workspace_files(sticker_root),
                 )),
             );
             // So do plugins (#43) and Named Bots (#256).
@@ -603,10 +602,8 @@ impl Registry {
                     // Only sessions that froze it have it; the pinned catalog hides it otherwise.
                     stickers: state
                         .tool_snapshot()
-                        .is_some_and(|t| {
-                            t.iter().any(|d| d.name == crate::stickers::SEARCH_STICKERS)
-                        })
-                        .then(|| crate::stickers::StickerScope {
+                        .is_some_and(|t| t.iter().any(|d| d.name == oort_stickers::SEARCH_STICKERS))
+                        .then(|| oort_stickers::StickerScope {
                             packs: cfg.sticker_packs.clone(),
                             choice: cfg.sticker_choice.clone(),
                         }),
@@ -618,11 +615,11 @@ impl Registry {
                         .filter(|_| {
                             state.tool_snapshot().is_some_and(|t| {
                                 t.iter().any(|d| {
-                                    d.name == crate::project_docs::tools::SEARCH_PROJECT_DOCS
+                                    d.name == oort_project_docs::tools::SEARCH_PROJECT_DOCS
                                 })
                             })
                         })
-                        .map(|project_id| crate::project_docs::ProjectDocsScope {
+                        .map(|project_id| oort_project_docs::ProjectDocsScope {
                             store: self.project_docs.clone(),
                             project_id,
                         }),

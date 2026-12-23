@@ -14,12 +14,11 @@
 //! - [`questions`] puts what running tools ask into chats, [`webhook`] hands HTTP requests to
 //!   channel processes.
 //!
+//! The protocol itself (messages, events, adapters, rules) is the `oort-channels` crate.
 //! Concrete platforms (Telegram, Slack, webhooks …) are not built in: they are plugins. The
 //! `loopback` adapter stands in for them in tests and development.
 
-pub mod adapter;
 mod api;
-mod chunk;
 mod commands;
 mod delivery;
 pub mod dispatch;
@@ -28,10 +27,7 @@ pub mod inbound;
 pub mod media;
 mod presence;
 mod questions;
-mod recent;
-pub mod rules;
 pub mod runtime;
-pub mod scope;
 mod stickers;
 mod stream;
 mod voice;
@@ -44,6 +40,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use oort_channels::adapter::{
+    self, ChannelAdapter, LoopbackOutbox, OutboundMessage, SentMessageRef,
+};
+use oort_channels::recent;
 use oort_storage::notifications::{
     ChannelRecord, ChannelStore, Notification, NotificationCounts, NotificationStore, SentMessage,
 };
@@ -51,7 +51,6 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::broadcast;
 
-pub use adapter::{ChannelAdapter, LoopbackOutbox, OutboundMessage, SentMessageRef};
 pub use api::routes;
 pub use dispatch::{Notice, notify};
 
@@ -59,6 +58,11 @@ pub use dispatch::{Notice, notify};
 pub fn start(m: &Arc<crate::manager::SessionManager>) {
     dispatch::start(m);
     runtime::start(m);
+}
+
+/// The plugins whose `[[channels]]` count.
+fn active(all: &[Arc<crate::plugins::Installed>]) -> impl Iterator<Item = &oort_plugins::Plugin> {
+    all.iter().filter(|p| p.active()).map(|p| &p.plugin)
 }
 
 /// How long a tab counts as looking at a session after it last said so.

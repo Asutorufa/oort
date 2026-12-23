@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use oort_agent::{ApprovalDecision, ProjectFilter, ProviderKind, SessionListQuery};
+use oort_channels::clip;
+use oort_channels::rules::ChatPolicy;
 use oort_storage::notifications::{ChannelBinding, ChatSettings};
 use serde_json::{Value, json};
 
-use super::dispatch::{call_summary, clip};
+use super::dispatch::call_summary;
 use super::inbound::{Chat, InboundOutcome, decide};
 use super::questions::{self, Reply};
-use super::rules::ChatPolicy;
 use crate::api::{
     ApiError, CreateSessionRequest, InputRequest, PatchSessionRequest, PendingApproval, SessionBot,
 };

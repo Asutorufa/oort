@@ -97,7 +97,7 @@ pub struct SessionManager {
     /// Sessions whose title is being generated.
     titling: title::InFlight,
     /// User-opened PTY terminals (#107).
-    terminals: Arc<crate::terminal::TerminalManager>,
+    terminals: Arc<oort_terminal::TerminalManager>,
     /// Lazy per-workspace LSP client pool (#240).
     lsp: Arc<oort_lsp::LspPool>,
     /// Live connections of sessions driven by external ACP agents (#118).
@@ -147,7 +147,7 @@ impl SessionManager {
         &self.registry
     }
 
-    pub fn terminals(&self) -> &Arc<crate::terminal::TerminalManager> {
+    pub fn terminals(&self) -> &Arc<oort_terminal::TerminalManager> {
         &self.terminals
     }
 

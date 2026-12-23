@@ -10,9 +10,17 @@ Oort is a Rust workspace (Edition 2024, Rust 1.88+) with a React/TypeScript fron
 - `crates/llm` (`oort-llm`): Pure-HTTP LLM API clients (OpenAI Chat/Responses, Anthropic, Gemini, etc.), SSE streaming, and canonical JSON serialization.
 - `crates/agent` (`oort-agent`): Provider- and UI-agnostic agent loop, tool execution, approval flow, and epoch-based compaction.
 - `crates/storage` (`oort-storage`): SQLite (`sqlx`) persistence with append-only message triggers and migrations (`crates/storage/migrations`).
-- `crates/mcp` (`oort-mcp`): MCP client (stdio, Streamable HTTP, OAuth 2.0).
+- `crates/mcp` (`oort-mcp`): MCP client (stdio, Streamable HTTP, OAuth 2.0), shared connections and on-demand tools.
 - `crates/skills` (`oort-skills`): `SKILL.md` parser and `SkillRegistry`.
 - `crates/plugins` (`oort-plugins`): `oort-plugin.toml` bundles, hook processes and confined installs.
+- `crates/channels` (`oort-channels`): IM channel protocol: messages and events, adapters, rules (routing to sessions is in `crates/server/src/channels`).
+- `crates/reviewer` (`oort-reviewer`): Model and local ONNX reviewers of tool calls.
+- `crates/approval-rules` (`oort-approval-rules`): Deterministic approval rules.
+- `crates/widgets` (`oort-widgets`): `render_widget` contracts and validation.
+- `crates/terminal` (`oort-terminal`): PTY terminals.
+- `crates/workbench` (`oort-workbench`): Workspace pane: files, search, git, language servers.
+- `crates/stickers` (`oort-stickers`): Sticker packs, markers, tagging and tools.
+- `crates/project-docs` (`oort-project-docs`): Project knowledge base: extraction, chunking, tools.
 - `crates/tools` (`oort-tools`): Built-in tool groups (workspace, memory, utilities, etc.).
 - `crates/sandbox` (`oort-sandbox`): Process/command sandboxing.
 - `crates/acp` (`oort-acp`): Agent Client Protocol v1 client.

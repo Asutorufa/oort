@@ -9,6 +9,11 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{delete, get, post, put};
 use futures_util::Stream;
+use oort_channels::adapter::{
+    self, ChannelError, ChannelTarget, KindInfo, LOOPBACK, LoopbackRecord, WEB,
+};
+use oort_channels::event::InboundEvent;
+use oort_channels::rules::{ChatPolicy, Rules, mask_config, merge_config};
 use oort_storage::notifications::{
     ChannelBinding, ChannelInput, ChannelRecord, NotificationCounts, NotificationFilter,
 };
@@ -16,9 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::adapter::{self, ChannelError, ChannelTarget, KindInfo, LOOPBACK, LoopbackRecord, WEB};
-use super::inbound::{self, InboundEvent, InboundOutcome};
-use super::rules::{ChatPolicy, Rules, mask_config, merge_config};
+use super::inbound::{self, InboundOutcome};
 use super::runtime::RuntimeView;
 use super::{CenterEvent, NotificationView, OutboundMessage};
 use crate::api::ApiError;
@@ -252,7 +255,7 @@ struct ChannelView {
 }
 
 fn all_kinds(m: &SessionManager) -> Vec<KindInfo> {
-    adapter::kinds(&m.registry().plugins.installed())
+    adapter::kinds(super::active(&m.registry().plugins.installed()))
 }
 
 fn schema_of(kinds: &[KindInfo], kind: &str) -> Value {
@@ -475,7 +478,7 @@ async fn delete_channel(
     hub.store.delete_channel(&id).await?;
     hub.outbox.forget(&id);
     super::runtime::reconcile(&m).await;
-    super::media::remove_staging(&super::media::staging_dir(&m, &id));
+    oort_channels::files::remove_staging(&super::media::staging_dir(&m, &id));
     Ok(StatusCode::NO_CONTENT)
 }
 

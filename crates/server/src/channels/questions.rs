@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use oort_agent::{ElicitationKind, ElicitationRequest, ElicitationResponse};
+use oort_channels::adapter::MessageAction;
+use oort_channels::clip;
 use serde_json::{Map, Number, Value, json};
 
-use super::adapter::MessageAction;
 use super::delivery::{Card, update_card};
-use super::dispatch::{Notice, clip, notify};
+use super::dispatch::{Notice, notify};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 

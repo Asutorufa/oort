@@ -11,13 +11,14 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use oort_agent::secret;
+use oort_storage::analytics::CallPurpose;
 use oort_storage::stickers::{Sticker, StickerEdit, StickerPack};
 use serde::{Deserialize, Serialize};
 
-use super::pack::{self, Entry, MAX_UPLOAD_BYTES};
-use super::tagging;
 use crate::api::ApiError;
 use crate::manager::SessionManager;
+use oort_stickers::pack::{self, Entry, MAX_UPLOAD_BYTES};
+use oort_stickers::tagging;
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -297,7 +298,18 @@ async fn tag(
 ) -> ApiResult<Vec<Sticker>> {
     let req: tagging::TagRequest = serde_json::from_slice(&body)
         .map_err(|e| ApiError::BadRequest(format!("invalid JSON: {e}")))?;
-    Ok(Json(tagging::tag(m.registry(), &pack_id, req).await?))
+    let registry = m.registry();
+    let (provider, model) = (req.provider_id.clone(), req.model.clone());
+    let job = tagging::prepare(&registry.stickers, &pack_id, req).await?;
+    let (model, model_id, mock) = registry
+        .standalone_model(
+            provider.as_deref(),
+            model.as_deref(),
+            CallPurpose::StickerTagging,
+        )
+        .await?;
+    let model = (!mock).then_some((model, model_id));
+    Ok(Json(tagging::tag(&registry.stickers, job, model).await?))
 }
 
 #[derive(Serialize)]

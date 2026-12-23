@@ -2,19 +2,20 @@
 
 use std::ops::Range;
 
-use axum::Json;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use oort_agent::compact::CompactionPolicy;
 use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, ContextBreakdown, LlmCallStats,
-    Phase, RequestSummary, SessionMeta, SessionStatus, StoreError, ToolDecision, UsageLedger,
+    Phase, RequestSummary, SessionMeta, SessionStatus, ToolDecision, UsageLedger,
 };
 use oort_llm::{ContentPart, Message, Role, ToolCall, ToolDefinition, Usage};
 use serde::{Deserialize, Serialize};
 
 use crate::config::SessionConfig;
 use crate::hub::LiveTurn;
+
+mod error;
+
+pub use error::ApiError;
 
 // ----- requests ------------------------------------------------------------------------------
 
@@ -839,7 +840,7 @@ pub enum Envelope {
     /// A terminal in this session was created, updated (takeover/exit), or removed (#127).
     TerminalUpdated {
         seq: u64,
-        terminal: crate::terminal::TerminalInfo,
+        terminal: oort_terminal::TerminalInfo,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         removed: bool,
     },
@@ -904,53 +905,4 @@ pub struct ToolOutputView {
     pub content: String,
     pub total_chars: usize,
     pub total_lines: usize,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum ApiError {
-    #[error("not found: {0}")]
-    NotFound(String),
-    #[error("{0}")]
-    BadRequest(String),
-    #[error("{0}")]
-    Conflict(String),
-    /// A request without (valid) credentials, on endpoints that ask for them.
-    #[error("{0}")]
-    Unauthorized(String),
-    #[error("{0}")]
-    Forbidden(String),
-    /// An upstream (LLM provider or MCP server) failed.
-    #[error("{0}")]
-    BadGateway(String),
-    #[error("{0}")]
-    Internal(String),
-}
-
-impl From<StoreError> for ApiError {
-    fn from(e: StoreError) -> Self {
-        match e {
-            StoreError::NotFound(id) => Self::NotFound(id),
-            StoreError::Conflict(m) => Self::Conflict(m),
-            other => Self::Internal(other.to_string()),
-        }
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let status = match self {
-            Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
-            Self::Forbidden(_) => StatusCode::FORBIDDEN,
-            Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
-            Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        (
-            status,
-            Json(serde_json::json!({ "error": self.to_string() })),
-        )
-            .into_response()
-    }
 }

@@ -18,6 +18,14 @@ oort-storage        → oort-agent, oort-llm
 oort-mcp            → oort-agent, oort-llm
 oort-skills         → oort-agent
 oort-tools          → oort-agent, oort-llm, oort-mcp, oort-sandbox
+oort-channels       → oort-agent, oort-plugins, oort-storage
+oort-reviewer       → oort-agent, oort-llm, oort-storage
+oort-approval-rules → oort-storage
+oort-widgets        → oort-agent
+oort-terminal       → oort-agent, oort-tools
+oort-workbench      → oort-lsp, oort-tools
+oort-stickers       → oort-agent, oort-llm, oort-plugins, oort-storage
+oort-project-docs   → oort-agent, oort-llm, oort-storage, oort-tools
 oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray   (stand alone)
 ```
 
@@ -56,6 +64,16 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
   - `CompositeToolExecutor` (in `oort-agent`) combines servers and local tools with `{server}__{tool}` namespaces
 - [`crates/skills`](../../crates/skills) (`oort-skills`): `SKILL.md` parsing and a `SkillRegistry` over skill directories and the database
 - [`crates/plugins`](../../crates/plugins) (`oort-plugins`): `oort-plugin.toml` bundles (#43): manifest, install and link, confined writes, command digests and the hook processes (see [below](plugins.md#plugins-43))
+- [`crates/channels`](../../crates/channels) (`oort-channels`): how Oort talks to IM channels: messages and inbound events, the adapter contract with the loopback and plugin-process adapters, the staging folder, message splitting, and the rules and policies a channel is stored with. It knows nothing about running sessions: routing, commands and delivery are in `crates/server/src/channels` (see [Notifications and IM channels](notifications.md))
+- [`crates/reviewer`](../../crates/reviewer) (`oort-reviewer`): The model reviewer of tool calls and the local ONNX classifier (feature `local-reviewer`, turned on by the server feature of the same name)
+- [`crates/approval-rules`](../../crates/approval-rules) (`oort-approval-rules`): Deterministic approval rules: matching commands, paths and hosts
+- [`crates/widgets`](../../crates/widgets) (`oort-widgets`): The `render_widget` contracts: schemas, validation and the prompt section
+- [`crates/terminal`](../../crates/terminal) (`oort-terminal`): PTY terminals, local and over SSH, with scrollback and attach
+- [`crates/workbench`](../../crates/workbench) (`oort-workbench`): What the workspace pane does: file edits, search, git and language servers over a session's folders
+- [`crates/stickers`](../../crates/stickers) (`oort-stickers`): Sticker catalog, packs (the built-in one included), markers, tagging, Telegram import and the sticker tools
+- [`crates/project-docs`](../../crates/project-docs) (`oort-project-docs`): Project knowledge base: text extraction (PDF included), chunking, ingestion and its tools
+
+These crates have their own error type, which `crates/server/src/api/error.rs` turns into an HTTP answer. HTTP handlers and everything that needs the `SessionManager` or the `Registry` stay in the server. SSH and Git worktrees stay in `oort-tools`: its workspace tools and sandbox use both, so separate crates would depend on each other.
 - [`crates/lsp`](../../crates/lsp) (`oort-lsp`): Language Server Protocol client (stdio) behind the workspace editor (#268): one process per server and project root, started on demand and stopped after 10 minutes idle, documents kept in step with the unsaved buffer, cached diagnostics (see [Code navigation](ui.md#code-navigation-and-language-servers-268))
 - [`crates/tools`](../../crates/tools) (`oort-tools`): builtin tool groups (self-config, plan/ask, memory, utilities, local workspace)
 - [`crates/sandbox`](../../crates/sandbox) (`oort-sandbox`): OS-level isolation for shell commands by command transformation: a `SandboxDriver` rewrites a `CommandSpec` to run inside the platform's sandbox (Settings → Sandbox shows each driver's probe)
@@ -97,17 +115,17 @@ for; this table is a map, not a substitute for those comments.
 | `hub.rs` | Per-session event hub: sequence numbers, replay buffer and the live part of the current turn |
 | `registry/` | Turns stored configuration into runtime objects: provider records → `ModelClient`, MCP records and built-in tools → `ToolExecutor` |
 | `config.rs`, `config_api.rs`, `api.rs` | Server and per-session configuration; the JSON contract of the API (mirrored by `web/src/types`) |
-| `approval*.rs`, `approval_rules/`, `local_reviewer*.rs` | The approval policy, deterministic rules, reviewers and the local ONNX classifier |
-| `pool.rs`, `lazy_mcp.rs`, `mcp_proxy/`, `oauth.rs`, `mcp_relay.rs` | MCP connections, lazy and on-demand servers, OAuth and the stdio relay |
-| `tools.rs`, `session_tools.rs`, `widgets.rs`, `canvas.rs`, `deliverables.rs`, `attachments.rs`, `mentions.rs` | Built-in and per-session tools, Intelligent UI contracts, files in and out of the chat |
+| `approval*.rs` | The approval policy and its state (rules are in `oort-approval-rules`, reviewers and the local ONNX classifier in `oort-reviewer`) |
+| `oauth.rs`, `mcp_relay.rs` | Browser side of MCP OAuth and the stdio relay (the pool, lazy and on-demand servers are in `oort-mcp`) |
+| `tools.rs`, `session_tools.rs`, `canvas.rs`, `deliverables.rs`, `attachments.rs`, `mentions.rs` | Built-in and per-session tools, the canvas contract (widgets are in `oort-widgets`), files in and out of the chat |
 | `subagent.rs`, `title.rs`, `side_ask.rs`, `commands.rs`, `plan_mode/` | Subagents, titles, side questions, `/` commands, Plan and Act |
 | `external_agent/`, `acp/`, `codex_app_server/`, `handoff/` | External agents (protocol-neutral layer and the two protocols) and handoff between agents |
-| `project_docs/` | Project knowledge base (#109): document ingestion, chunking, REST API, knowledge tools and `@doc` mentions |
+| `project_docs_api.rs` | REST API of the project knowledge base (#109); the rest is in `oort-project-docs` |
 | `bots.rs`, `bots/` | Named Bots (#256): tool/app caps, persona prompt, memory scope, `list_bots` / `get_bot` / `save_bot` |
-| `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, stickers, Mission Control |
+| `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, a session's stickers and their REST API, Mission Control |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
-| `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal/` | HTTP/HTTPS listener, certificates, the web UI, the tray and PTY terminals |
-| `projects_api.rs`, `worktree_api.rs`, `workspace_wb/`, `workspace_obs.rs`, `fs_api.rs`, `ssh_api.rs`, `sandbox_api.rs` | Projects, worktrees, workspace views, folder browsing, SSH hosts and the sandbox settings |
+| `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal_api.rs` | HTTP/HTTPS listener, certificates, the web UI, the tray and the endpoints of PTY terminals |
+| `projects_api.rs`, `worktree_api.rs`, `workspace_wb.rs`, `workspace_obs.rs`, `fs_api.rs`, `ssh_api.rs`, `sandbox_api.rs` | Projects, worktrees, workspace views, folder browsing, SSH hosts and the sandbox settings |
 
 ## From a message to the screen
 

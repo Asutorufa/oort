@@ -14,22 +14,26 @@ sessions and answer approvals. Stickers travel both ways (see "Stickers" under
 
 | Path | What it does |
 |---|---|
+| `crates/channels/src/adapter.rs`, `process.rs` | Outbound messages, the adapter contract, kinds and the loopback channel; the adapter of plugin processes |
+| `crates/channels/src/event.rs`, `files.rs` | What channels report; attachments and the staging folder |
+| `crates/channels/src/rules.rs`, `scope.rs` | `rules_json` and `chat_policy_json`; whose sessions a channel hears about |
+| `crates/channels/src/chunk.rs`, `recent.rs` | Splits long answers without breaking their Markdown; the messages Oort knows |
 | `crates/server/src/channels/mod.rs` | `ChannelHub`: adapters, sent-message references, focus tracking |
 | `crates/server/src/channels/dispatch.rs` | Events → inbox and channel deliveries, replies to bound chats |
 | `crates/server/src/channels/delivery.rs` | One message to one channel: split, sent with retries, then its files |
-| `crates/server/src/channels/chunk.rs` | Splits long answers without breaking their Markdown |
 | `crates/server/src/channels/inbound.rs` | What a channel receives, guarded by its chat policy |
 | `crates/server/src/channels/commands.rs` | Chat commands, and the list for `set_commands` |
-| `crates/server/src/channels/events.rs`, `recent.rs` | Edits, deletions and reactions of messages Oort knows |
+| `crates/server/src/channels/events.rs` | Edits, deletions and reactions of messages Oort knows |
 | `crates/server/src/channels/questions.rs` | Questions of tools (MCP elicitation) as cards |
-| `crates/server/src/channels/media.rs`, `voice.rs` | Files through the staging folder; speech both ways |
+| `crates/server/src/channels/media.rs`, `voice.rs` | Files between the staging folder and the attachment store; speech both ways |
 | `crates/server/src/channels/presence.rs` | `typing` and status reactions while a turn runs |
 | `crates/server/src/channels/webhook.rs` | `/api/channels/{id}/webhook` |
-| `crates/server/src/channels/rules.rs` | `rules_json` and `chat_policy_json` |
-| `crates/server/src/channels/adapter.rs` | The adapter contract, kinds and the loopback channel |
 | `crates/server/src/channels/runtime.rs` | One supervised process per plugin channel |
 | `crates/server/src/channels/stickers.rs` | Stickers in messages to and from channels |
 | `crates/server/src/channels/api.rs` | `/api/notifications*` and `/api/channels*` |
+
+The protocol is a crate of its own, `oort-channels`; what needs running sessions stays in the
+server.
 
 ## How it fits together
 
@@ -59,7 +63,7 @@ session, the inbox or another channel.
 
 `crates/server/src/channels/` turns session lifecycle events into notifications. The dispatcher follows every session hub through Mission Control's tap and makes `turn_completed` (not for subagents or unattended runs), `needs_approval` (one per call), `elicitation_required` (a tool asks a question), `session_halted`, and `scheduled_run_completed` (when a schedule's run ends, ok or not). Each one is stored in the inbox (`notifications`, the newest 500 are kept) when the `web` channel's rules want it, and sent to every enabled channel whose rules match, in a detached task with a 10 s timeout and three attempts. An approval request is settled (`resolved_at`) as soon as its call runs or is refused, whoever answered it; the messages channels got for it are then edited.
 
-Rules (`rules_json`): `events`, `min_turn_duration_secs` (for `turn_completed`), `quiet_hours` (`HH:MM-HH:MM` in the server's local time, may wrap midnight; text after the second time is ignored), `only_when_unattended` (default `true`: nothing about a session that a browser tab shows in the foreground). `scope` (`auto` | `bound` | `all`, absent = `auto`) says whose sessions a channel hears about: `bound` only sessions bound to this channel, or talking to the Named Bot its `chat_policy.default_preset_id` names (that one needs a configured `chat_id`); `all` every session; `auto` is `bound` for a `bidirectional` channel and `all` for a `notify_only` one, so Bot A's approvals never reach Bot B's chat. A two-way channel with no bound chat and no `chat_id` sends nothing (no `default` chat); one-way sinks keep their placeholder (`channels/scope.rs`). Each tab says what it shows with `PUT /api/notifications/focus` (`{client_id, session_id, visible}`), again every 30 s; the server forgets it after 75 s without news, and when the tab's event stream (`?client_id=`) ends. Opening a chat, or coming back to its tab or window, calls `POST /api/sessions/:id/read`, which also reads the session's notifications (open approvals stay in the Approval tab) and tells every tab through the stream. Browser popups come from the inbox's SSE stream on each device (`desktopNotify.ts`), no longer from the session list.
+Rules (`rules_json`): `events`, `min_turn_duration_secs` (for `turn_completed`), `quiet_hours` (`HH:MM-HH:MM` in the server's local time, may wrap midnight; text after the second time is ignored), `only_when_unattended` (default `true`: nothing about a session that a browser tab shows in the foreground). `scope` (`auto` | `bound` | `all`, absent = `auto`) says whose sessions a channel hears about: `bound` only sessions bound to this channel, or talking to the Named Bot its `chat_policy.default_preset_id` names (that one needs a configured `chat_id`); `all` every session; `auto` is `bound` for a `bidirectional` channel and `all` for a `notify_only` one, so Bot A's approvals never reach Bot B's chat. A two-way channel with no bound chat and no `chat_id` sends nothing (no `default` chat); one-way sinks keep their placeholder (`crates/channels/src/scope.rs`). Each tab says what it shows with `PUT /api/notifications/focus` (`{client_id, session_id, visible}`), again every 30 s; the server forgets it after 75 s without news, and when the tab's event stream (`?client_id=`) ends. Opening a chat, or coming back to its tab or window, calls `POST /api/sessions/:id/read`, which also reads the session's notifications (open approvals stay in the Approval tab) and tells every tab through the stream. Browser popups come from the inbox's SSE stream on each device (`desktopNotify.ts`), no longer from the session list.
 
 Channels (`notification_channels`) have a `kind` from the registry (`GET /api/channels/kinds`): the built-in `web` (the inbox itself, one row that cannot be deleted) and `loopback`, a dev adapter that keeps what it delivers in memory (`GET /api/channels/:id/outbox`) and takes inbound events through `POST /api/channels/:id/inbound`. Every other kind comes from an active plugin's `[[channels]]` (below); a channel whose plugin is off or gone delivers nothing and says so, but can still be paused or deleted. `config_json` values marked `x-secret` in the kind's schema, or named like secrets (`*token*`, `*key*`, `*_ref` …), are always returned as `••••••••`, also `env:NAME` references; sent back unchanged they keep the stored value.
 
@@ -81,7 +85,7 @@ config_schema = "channels/schema.json"
 
 `config_schema` is a JSON Schema file inside the plugin, checked when the plugin loads (an object schema whose `properties` are schemas). Settings draws the channel's form from it: `string` (text), `number` / `integer`, `boolean` (a switch), `enum` (a choice), and `"x-secret": true` (a masked field). `title`, `description`, `default` and `required` are used; `additionalProperties: false` makes unknown keys an error. Without `properties` the form is a JSON editor. Any string value may be `env:NAME`; it is resolved on the server when the process starts and a missing variable stops the channel with a message naming it.
 
-Each enabled channel of a plugin kind runs one process of `command` in the plugin's directory (`crates/server/src/channels/runtime.rs`, over `oort_plugins::DuplexProcess`). It is started when the server starts and started again, stopped or replaced whenever the channel is created, changed, paused or deleted, or its plugin is switched on or off, reloaded or removed; a process whose plugin, command, mode or configuration changed gets a new `init`. It speaks NDJSON both ways, one JSON object per line:
+Each enabled channel of a plugin kind runs one process of `command` in the plugin's directory (`crates/server/src/channels/runtime.rs`, through `oort_channels::process` over `oort_plugins::DuplexProcess`). It is started when the server starts and started again, stopped or replaced whenever the channel is created, changed, paused or deleted, or its plugin is switched on or off, reloaded or removed; a process whose plugin, command, mode or configuration changed gets a new `init`. It speaks NDJSON both ways, one JSON object per line:
 
 | Oort → process (stdin) | The process answers (stdout) |
 |---|---|

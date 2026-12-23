@@ -4,12 +4,13 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use oort_channels::adapter::{ChannelAdapter, ChannelTarget};
+use oort_channels::files;
+use oort_channels::rules::{ChatPolicy, VoiceReplies};
 use oort_storage::notifications::ChannelRecord;
 
-use super::adapter::{ChannelAdapter, ChannelTarget};
 use super::delivery::{busy, send_media};
-use super::media::{self, Clip};
-use super::rules::{ChatPolicy, VoiceReplies};
+use super::media::Clip;
 use crate::audio_api::{MAX_AUDIO_BYTES, synthesize_saved, transcribe_saved};
 use crate::manager::SessionManager;
 use crate::tts::MAX_TTS_CHARS;
@@ -119,7 +120,7 @@ pub(super) async fn reply(
             return;
         }
     };
-    match media::hand_over_speech(&staging, &bytes).await {
+    match files::hand_over_speech(&staging, &bytes).await {
         Ok((a, _guard)) => {
             send_media(m, ch, adapter, target, vec![a], Some(session)).await;
         }
