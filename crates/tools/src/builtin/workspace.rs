@@ -487,7 +487,7 @@ pub struct RunCommand {
 }
 
 tool_def!(RunCommand, "run_command", false,
-"Run a shell command in the workspace root (defaults to the primary root in multi-root projects; pass `root` alias or `cwd` inside any attached root) and return its exit code, stdout and stderr. Set `background: true` for long-running servers or builds. When an OS sandbox is configured the command runs confined (writes only inside writable workspace roots and the temp dir, credential directories hidden, network off by default); the first output line says how it ran. Set `network: true` only when the command needs the network, and `sandbox: false` only when it cannot work sandboxed — both make the user approve it. Usually asks the user first.",
+"Run a shell command in the workspace root (defaults to the primary root in multi-root projects; pass `root` alias or `cwd` inside any attached root) and return its exit code, stdout and stderr. Set `background: true` for long-running servers or builds. Foreground commands close stdin (`/dev/null`) by default so accidental stdin reads return EOF instead of hanging; set `interactive: true` only when manual input via Terminal takeover is needed. When an OS sandbox is configured the command runs confined (writes only inside writable workspace roots and the temp dir, credential directories hidden, network off by default); the first output line says how it ran. Set `network: true` only when the command needs the network, and `sandbox: false` only when it cannot work sandboxed — both make the user approve it. Usually asks the user first.",
 {
     "type": "object",
     "properties": {
@@ -496,6 +496,7 @@ tool_def!(RunCommand, "run_command", false,
         "cwd": { "type": "string", "description": "Optional working directory relative to the selected root (or `<root>/<subpath>`)" },
         "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Execution timeout in seconds for foreground commands (default 120, max 600)" },
         "background": { "type": "boolean", "description": "Run detached in the background and return a task_id immediately (default false)" },
+        "interactive": { "type": "boolean", "description": "Keep stdin attached to the PTY for interactive input via Terminal takeover (default false; stdin reads EOF from /dev/null)" },
         "network": { "type": "boolean", "description": "Allow network access inside the sandbox (default false; needs the user's approval)" },
         "sandbox": { "type": "boolean", "description": "Set false to run outside the OS sandbox (default true; needs the user's approval)" }
     },
@@ -551,6 +552,10 @@ impl LocalTool for RunCommand {
             ));
         }
         let timeout = self.timeout(&args);
+        let interactive = args
+            .get("interactive")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if let (Some(local_root), Some(backend), Some(session_id)) = (
             target.backend.local_path(),
             self.ctx.command_terminal.as_ref(),
@@ -575,6 +580,7 @@ impl LocalTool for RunCommand {
                 command,
                 &dir,
                 timeout,
+                interactive,
                 self.ctx.commands.max_output_bytes,
                 sandbox.as_ref(),
                 &ctx,
@@ -599,6 +605,18 @@ impl LocalTool for RunCommand {
     }
 }
 
+/// Builds the shell script run inside a managed command PTY.
+/// Non-interactive calls redirect fd 0 from `/dev/null` so accidental stdin reads
+/// (e.g. `sed -n 1,120p` without a filename) get EOF immediately instead of blocking until timeout,
+/// while stdout/stderr stay attached to the PTY for live output and ANSI colors.
+fn pty_shell_command(command: &str, interactive: bool) -> String {
+    if interactive || cfg!(windows) {
+        command.to_string()
+    } else {
+        format!("exec </dev/null\n{command}")
+    }
+}
+
 /// Runs a local foreground `run_command` via the managed Command PTY backend (#127).
 /// Returns `Ok(None)` if PTY allocation fails so the caller can fall back to pipe execution.
 #[allow(clippy::too_many_arguments)]
@@ -609,11 +627,13 @@ async fn run_command_via_pty(
     command: &str,
     dir: &Path,
     timeout: Duration,
+    interactive: bool,
     max_output_bytes: usize,
     sandbox: Option<&crate::PreparedSandbox>,
     ctx: &ToolContext,
 ) -> Result<Option<ToolOutput>, ToolError> {
-    let base_spec = oort_sandbox::CommandSpec::shell(command, dir);
+    let pty_command = pty_shell_command(command, interactive);
+    let base_spec = oort_sandbox::CommandSpec::shell(&pty_command, dir);
     let wrapped = crate::sandboxing::wrap_spec(base_spec, sandbox)?;
     let pty_spec = crate::CommandPtySpec {
         session_id: session_id.to_string(),
@@ -789,4 +809,155 @@ pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecu
         .with_tool(Arc::new(WriteFile { ctx: ctx.clone() }))
         .with_tool(Arc::new(EditFile { ctx: ctx.clone() }))
         .with_tool(Arc::new(RunCommand { ctx: ctx.clone() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct RecordingHandle;
+
+    #[async_trait]
+    impl crate::ManagedCommandHandle for RecordingHandle {
+        fn term_id(&self) -> &str {
+            "term_test"
+        }
+
+        fn subscribe_chunks(&self) -> tokio::sync::broadcast::Receiver<Vec<u8>> {
+            let (_tx, rx) = tokio::sync::broadcast::channel(1);
+            rx
+        }
+
+        fn output(
+            &self,
+            _byte_limit: Option<usize>,
+        ) -> (String, bool, Option<crate::CommandExitStatus>) {
+            (
+                String::new(),
+                false,
+                Some(crate::CommandExitStatus {
+                    exit_code: Some(0),
+                    signal: None,
+                    aborted_by_user: false,
+                }),
+            )
+        }
+
+        async fn wait_for_exit(&self) -> crate::CommandExitStatus {
+            crate::CommandExitStatus {
+                exit_code: Some(0),
+                signal: None,
+                aborted_by_user: false,
+            }
+        }
+
+        fn kill(&self) {}
+
+        fn release(&self) {}
+    }
+
+    struct RecordingBackend {
+        specs: Mutex<Vec<crate::CommandPtySpec>>,
+    }
+
+    #[async_trait]
+    impl crate::CommandTerminalBackend for RecordingBackend {
+        async fn spawn_command(
+            &self,
+            spec: crate::CommandPtySpec,
+        ) -> Result<Arc<dyn crate::ManagedCommandHandle>, ToolError> {
+            self.specs.lock().unwrap().push(spec);
+            Ok(Arc::new(RecordingHandle))
+        }
+    }
+
+    #[test]
+    fn pty_shell_command_closes_stdin_unless_interactive() {
+        assert_eq!(pty_shell_command("sed -n 1,120p", true), "sed -n 1,120p");
+        #[cfg(not(windows))]
+        assert_eq!(
+            pty_shell_command("sed -n 1,120p", false),
+            "exec </dev/null\nsed -n 1,120p"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_command_via_pty_keeps_display_clean_and_wraps_non_interactive() {
+        let backend = RecordingBackend {
+            specs: Mutex::new(Vec::new()),
+        };
+        let dir = std::env::temp_dir();
+        let ctx = ToolContext::new("c1", tokio_util::sync::CancellationToken::new());
+
+        let _ = run_command_via_pty(
+            &backend,
+            "s1",
+            "",
+            "sed -n 1,120p",
+            &dir,
+            Duration::from_secs(5),
+            false,
+            1024,
+            None,
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+        let _ = run_command_via_pty(
+            &backend,
+            "s1",
+            "",
+            "sed -n 1,120p",
+            &dir,
+            Duration::from_secs(5),
+            true,
+            1024,
+            None,
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+        let specs = backend.specs.lock().unwrap();
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].command_display, "sed -n 1,120p");
+        assert_eq!(specs[1].command_display, "sed -n 1,120p");
+        #[cfg(not(windows))]
+        assert_eq!(specs[0].args, vec!["-c", "exec </dev/null\nsed -n 1,120p"]);
+        #[cfg(not(windows))]
+        assert_eq!(specs[1].args, vec!["-c", "sed -n 1,120p"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn non_interactive_wrapper_returns_eof_and_preserves_pipes_and_heredocs() {
+        let sed_eof = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::process::Command::new("sh")
+                .args(["-c", &pty_shell_command("sed -n 1,120p", false)])
+                .stdin(std::process::Stdio::piped())
+                .output(),
+        )
+        .await
+        .expect("sed must not block waiting for stdin")
+        .unwrap();
+        assert!(sed_eof.status.success());
+        assert!(sed_eof.stdout.is_empty());
+
+        for (script, expected) in [
+            ("echo hi | sed -n 1p", "hi\n"),
+            ("# leading comment\necho ok", "ok\n"),
+            ("cat <<'EOF'\nheredoc\nEOF", "heredoc\n"),
+        ] {
+            let out = tokio::process::Command::new("sh")
+                .args(["-c", &pty_shell_command(script, false)])
+                .output()
+                .await
+                .unwrap();
+            assert!(out.status.success(), "{script}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{script}");
+        }
+    }
 }
