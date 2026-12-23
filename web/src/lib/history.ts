@@ -1,5 +1,5 @@
 /** Merging the windowed history: a latest window from snapshots, older pages in front of it. */
-import type { MessagePage, SessionDetail } from "../api/types";
+import type { MessagePage, RawMessage, SessionDetail, ToolResult } from "../api/types";
 
 /** Messages asked for on opening a session, and per older page. */
 export const PAGE_SIZE = 50;
@@ -32,4 +32,25 @@ export function prependPage(detail: SessionDetail, page: MessagePage): SessionDe
     history: { ...detail.history, oldest_seq: page.oldest_seq, has_more: page.has_more },
     usage: { ...detail.usage, per_turn: [...page.per_turn, ...detail.usage.per_turn] },
   };
+}
+
+/** Drops live `tool_finished` results once the committed snapshot includes them. */
+export function pruneFinishedTools(
+  finished: Record<string, ToolResult>,
+  raw: readonly RawMessage[],
+): Record<string, ToolResult> {
+  const keys = Object.keys(finished);
+  if (keys.length === 0) return finished;
+  const committed = new Set<string>();
+  for (const msg of raw) {
+    for (const part of msg.content) {
+      if (part.kind === "tool_result") committed.add(part.tool_call_id);
+    }
+  }
+  if (!keys.some((k) => committed.has(k))) return finished;
+  const next: Record<string, ToolResult> = {};
+  for (const k of keys) {
+    if (!committed.has(k)) next[k] = finished[k];
+  }
+  return next;
 }

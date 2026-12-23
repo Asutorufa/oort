@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MessagePage, SessionDetail } from "../api/types";
-import { mergeSnapshot, prependPage } from "./history.ts";
+import type { MessagePage, RawMessage, SessionDetail, ToolResult } from "../api/types";
+import { mergeSnapshot, prependPage, pruneFinishedTools } from "./history.ts";
 
 const messages = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ seq: from + i }));
 const window = (from: number, total: number) => ({ oldest_seq: from, total_count: total, has_more: from > 0 });
@@ -39,4 +39,21 @@ test("older pages are prepended once", () => {
   assert.deepEqual(callSeqs(once), [1, 3, 5, 7]);
   assert.equal(once.usage.total.calls, 4);
   assert.equal(prependPage(once, page), once);
+});
+
+test("pruneFinishedTools keeps uncommitted results and drops committed ones", () => {
+  const r1: ToolResult = { kind: "tool_result", tool_call_id: "c1", name: "run_command", content: "ok", is_error: false };
+  const r2: ToolResult = { kind: "tool_result", tool_call_id: "c2", name: "run_command", content: "err", is_error: true };
+  const finished = { c1: r1, c2: r2 };
+  const noneRaw = [{ seq: 0, role: "assistant", content: [] }] as unknown as RawMessage[];
+  assert.equal(pruneFinishedTools(finished, noneRaw), finished);
+
+  const partialRaw = [{ seq: 1, role: "tool", content: [r1] }] as unknown as RawMessage[];
+  assert.deepEqual(pruneFinishedTools(finished, partialRaw), { c2: r2 });
+
+  const allRaw = [{ seq: 1, role: "tool", content: [r1, r2] }] as unknown as RawMessage[];
+  assert.deepEqual(pruneFinishedTools(finished, allRaw), {});
+
+  const empty = {};
+  assert.equal(pruneFinishedTools(empty, allRaw), empty);
 });

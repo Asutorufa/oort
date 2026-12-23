@@ -126,6 +126,7 @@ export function GenericToolCard({
   call,
   result,
   state,
+  awaitingApproval,
   ms,
   writtenBytes,
   liveOutput,
@@ -136,6 +137,7 @@ export function GenericToolCard({
   call: ToolCall;
   result?: ToolResult;
   state: ToolStatus;
+  awaitingApproval?: boolean;
   ms?: number;
   /** Arguments written so far while the model is still writing the call. */
   writtenBytes?: number;
@@ -155,7 +157,7 @@ export function GenericToolCard({
 
   let body: ReactNode;
   if (bg) body = bg.output ? <AnsiOutput className="tl-out primary" text={bg.output.replace(/\n+$/, "")} /> : <div className="tl-empty">{t("cmd.noOutput")}</div>;
-  else if (!result) body = <div className="tl-empty">{state === "pending" ? t("cmd.awaiting") : t("thread.toolRunning")}</div>;
+  else if (!result) body = <div className="tl-empty">{state === "pending" ? t(awaitingApproval ? "cmd.awaiting" : "thread.toolPending") : t("thread.toolRunning")}</div>;
   else {
     const r = readableResult(attachments.length > 0 ? stripReferences(content) : content);
     body = r.text.trim() ? <pre className={`tl-out ${result.is_error ? "error-text" : "primary"} ${r.json ? "json" : ""}`}>{r.text}</pre> : <div className="tl-empty">{t("cmd.noOutput")}</div>;

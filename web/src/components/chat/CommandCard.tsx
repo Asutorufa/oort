@@ -29,6 +29,7 @@ export function CommandCard({
   call,
   result,
   running,
+  awaitingApproval,
   ms,
   liveOutput,
   termId,
@@ -40,6 +41,7 @@ export function CommandCard({
   call: ToolCall;
   result?: ToolResult;
   running: boolean;
+  awaitingApproval?: boolean;
   ms?: number;
   liveOutput?: string;
   termId?: string | null;
@@ -67,7 +69,7 @@ export function CommandCard({
   const retry = sbx?.blocked && result?.is_error && command && onPrompt;
 
   let body;
-  if (!result) body = <div className="tl-empty">{state === "pending" ? t("cmd.awaiting") : t("cmd.noOutput")}</div>;
+  if (!result) body = <div className="tl-empty">{state === "pending" ? t(awaitingApproval ? "cmd.awaiting" : "thread.toolPending") : t("cmd.noOutput")}</div>;
   else if (!parsed) body = <AnsiOutput className="tl-out" text={content.trim() || t("cmd.noOutput")} />;
   else if (!parsed.stdout && !parsed.stderr) body = <div className="tl-empty">{t("cmd.noOutput")}</div>;
   else

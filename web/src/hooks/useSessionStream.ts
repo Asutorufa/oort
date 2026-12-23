@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions, terminals } from "../api";
-import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
+import { mergeSnapshot, PAGE_SIZE, prependPage, pruneFinishedTools } from "../lib/history";
 import type { AcpSessionView } from "../api/acp";
-import type { AgentEvent, Citation, ContentPart, Envelope, LiveElicitation, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, WaitingInfo } from "../api/types";
+import type { AgentEvent, Citation, ContentPart, Envelope, LiveElicitation, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, ToolResult, WaitingInfo } from "../api/types";
 import { ApiError } from "../api/client";
 import { isPrivateSession } from "../lib/privateChat";
 import { computePlanDeltaIds } from "../lib/sessionGoal";
@@ -57,6 +57,8 @@ export interface Live {
   turn: number | null;
   steps: LiveStep[];
   runningTools: ToolCall[];
+  /** Results received via `tool_finished` before their batch commits to the snapshot. */
+  finishedTools: Record<string, ToolResult>;
   toolOutputs: Record<string, string>;
   /** A compaction summary is being written. */
   compacting: boolean;
@@ -68,7 +70,7 @@ export interface Live {
   elicitations: LiveElicitation[];
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compactions: [], waiting: null, elicitations: [] };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], finishedTools: {}, toolOutputs: {}, compacting: false, compactions: [], waiting: null, elicitations: [] };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -135,6 +137,7 @@ function fromWire(l: LiveTurnWire): Live {
     turn: l.turn,
     steps: step ? [step] : [],
     runningTools: l.running_tools,
+    finishedTools: {},
     toolOutputs: l.tool_outputs ?? {},
     compacting: !!l.compacting,
     compactions: [],
@@ -246,6 +249,10 @@ export function useSessionStream(
       const next = await sessions.getTail(id, PAGE_SIZE, held);
       if (seq !== refreshSeq.current) return;
       setDetail((prev) => mergeSnapshot(prev, next));
+      setLive((l) => {
+        const finishedTools = pruneFinishedTools(l.finishedTools, next.raw);
+        return finishedTools === l.finishedTools ? l : { ...l, finishedTools };
+      });
       if (seedQueued.current) {
         seedQueued.current = false;
         setAnnounced(next.queued ?? []);
@@ -453,6 +460,7 @@ export function useSessionStream(
             return {
               ...l,
               runningTools: l.runningTools.filter((c) => c.id !== ev.result.tool_call_id),
+              finishedTools: { ...l.finishedTools, [ev.result.tool_call_id]: ev.result },
               toolOutputs: rest,
               elicitations: l.elicitations.filter((e) => e.call_id !== ev.result.tool_call_id),
             };

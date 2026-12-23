@@ -340,7 +340,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
               id={seg.id}
               items={seg.items}
               active={active}
-              tools={{ sessionId: env.sessionId, results, running, draftBytes: tail?.draftBytes, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
+              tools={{ sessionId: env.sessionId, results, running, awaitingApproval: env.pending, draftBytes: tail?.draftBytes, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
               folds={env.folds}
             />
             <PluginCallCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
@@ -505,9 +505,10 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   const [openedAt] = useState(total);
   const results = useMemo(() => {
     const m = new Map<string, ToolResult>();
+    for (const [id, r] of Object.entries(live.finishedTools)) m.set(id, r);
     for (const msg of detail.raw) for (const p of msg.content) if (p.kind === "tool_result") m.set(p.tool_call_id, p);
     return m;
-  }, [detail.raw]);
+  }, [detail.raw, live.finishedTools]);
   const responses = useMemo(() => responsesById(detail.raw), [detail.raw]);
   const widgetsById = useMemo(() => {
     const m = new Map<string, ReturnType<typeof asWidget>>();
