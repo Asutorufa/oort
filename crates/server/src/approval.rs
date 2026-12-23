@@ -13,9 +13,9 @@ use oort_storage::approval_rules::{
 };
 use tokio::sync::mpsc;
 
-use crate::approval_rules::{StaticEvalOutcome, evaluate_rules, extract_target};
 pub use crate::approval_state::ApprovalHandle;
 use crate::config::SessionConfig;
+use oort_approval_rules::{StaticEvalOutcome, evaluate_rules, extract_target};
 use oort_reviewer::{
     ApprovalReviewRequest, JudgementApiReviewer, NoopReviewer, ReviewVerdict, ToolApprovalReviewer,
 };
@@ -262,7 +262,7 @@ impl LoopHook for DynamicApproval {
                 ApprovalPolicyKind::AutoReadonly if read_only => {
                     // Read-only is not unguarded: secret paths and anything
                     // outside the workspace must never ride the fast path.
-                    if let Some(reason) = crate::approval_rules::builtin_readonly_guard(
+                    if let Some(reason) = oort_approval_rules::builtin_readonly_guard(
                         &call.name,
                         &call.arguments,
                         self.workspace_root.as_deref(),

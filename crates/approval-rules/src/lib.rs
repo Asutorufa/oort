@@ -260,7 +260,7 @@ pub fn normalize_tool_path(raw: &str, workspace_root: Option<&str>) -> String {
     normalized
 }
 
-pub(super) fn lexical_normalize(raw: &str) -> String {
+fn lexical_normalize(raw: &str) -> String {
     let path = Path::new(raw);
     let mut parts: Vec<String> = Vec::new();
     let mut is_abs = false;
@@ -299,7 +299,7 @@ pub(super) fn lexical_normalize(raw: &str) -> String {
 }
 
 /// Path-bearing argument keys scanned by `builtin_readonly_guard`.
-pub(super) const READONLY_PATH_KEYS: &[&str] = &["path", "file_path", "target", "cwd", "directory"];
+const READONLY_PATH_KEYS: &[&str] = &["path", "file_path", "target", "cwd", "directory"];
 
 /// Deterministic guard applied to read-only tools before the `AutoReadonly`
 /// fast path approves them. Mirrors the sensitive-path rules the reviewer
@@ -372,7 +372,7 @@ pub fn builtin_readonly_guard(
 /// material. Component-wise matching mirrors `_SENSITIVE_PATH_PATTERNS` in the
 /// reviewer serializer (`.env` with a single-component suffix, SSH key names,
 /// credential stores, sensitive home subdirectories, `/etc` credentials).
-pub(super) fn sensitive_path_reason(candidate: &str) -> Option<&'static str> {
+fn sensitive_path_reason(candidate: &str) -> Option<&'static str> {
     let lower = candidate.to_ascii_lowercase();
     let parts: Vec<&str> = lower.split('/').filter(|p| !p.is_empty()).collect();
     let last = *parts.last().unwrap_or(&"");
@@ -417,7 +417,7 @@ pub(super) fn sensitive_path_reason(candidate: &str) -> Option<&'static str> {
 }
 
 /// Compiles a glob pattern (`**`, `*`, `?`) into an anchored regex.
-pub(super) fn compile_glob(pattern: &str) -> Result<Regex, regex::Error> {
+fn compile_glob(pattern: &str) -> Result<Regex, regex::Error> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut re = String::from("^");
     let mut i = 0;
@@ -494,7 +494,7 @@ pub fn pattern_matches(match_type: ApprovalMatchType, pattern: &str, target: &st
     }
 }
 
-pub(super) fn rule_applies_to_workspace(rule: &ApprovalRule, normalized_ws: Option<&str>) -> bool {
+fn rule_applies_to_workspace(rule: &ApprovalRule, normalized_ws: Option<&str>) -> bool {
     match rule.scope {
         ApprovalRuleScope::Global | ApprovalRuleScope::Session => true,
         ApprovalRuleScope::Workspace => match (rule.workspace_root.as_deref(), normalized_ws) {
@@ -504,7 +504,7 @@ pub(super) fn rule_applies_to_workspace(rule: &ApprovalRule, normalized_ws: Opti
     }
 }
 
-pub(super) fn find_matching_rule<'a>(
+fn find_matching_rule<'a>(
     rules: &'a [ApprovalRule],
     scope: ApprovalRuleScope,
     action: ApprovalRuleAction,

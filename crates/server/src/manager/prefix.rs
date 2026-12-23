@@ -386,7 +386,7 @@ impl SessionManager {
         let offers_widgets = frozen.definitions().iter().any(|d| d.name == RENDER_WIDGET);
         let system_prompt = append(
             system_prompt,
-            crate::widgets::policy(choices.visuals)
+            oort_widgets::policy(choices.visuals)
                 .filter(|_| offers_widgets)
                 .map(str::to_string),
         );

@@ -3061,6 +3061,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oort-approval-rules"
+version = "0.1.0"
+dependencies = [
+ "oort-storage",
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "oort-channels"
 version = "0.1.0"
 dependencies = [
@@ -3219,6 +3228,7 @@ dependencies = [
  "mime_guess",
  "oort-acp",
  "oort-agent",
+ "oort-approval-rules",
  "oort-channels",
  "oort-codex-app-server",
  "oort-llm",
@@ -3231,6 +3241,7 @@ dependencies = [
  "oort-storage",
  "oort-tools",
  "oort-tray",
+ "oort-widgets",
  "pdf-extract",
  "portable-pty",
  "rcgen",
@@ -3329,6 +3340,15 @@ dependencies = [
  "tracing",
  "tray-icon",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "oort-widgets"
+version = "0.1.0"
+dependencies = [
+ "oort-agent",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

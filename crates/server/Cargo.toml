@@ -24,6 +24,7 @@ local-reviewer = ["oort-reviewer/local-reviewer"]
 
 [dependencies]
 oort-acp = { path = "../acp" }
+oort-approval-rules = { path = "../approval-rules" }
 oort-channels = { path = "../channels" }
 oort-codex-app-server = { path = "../codex-app-server" }
 oort-agent = { path = "../agent" }
@@ -37,6 +38,7 @@ oort-skills = { path = "../skills" }
 oort-tools = { path = "../tools" }
 oort-sandbox = { path = "../sandbox" }
 oort-tray = { path = "../tray" }
+oort-widgets = { path = "../widgets" }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["multipart", "ws"] }
 base64 = "0.22"

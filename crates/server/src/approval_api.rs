@@ -16,10 +16,10 @@ use serde_json::Value;
 
 use crate::api::ApiError;
 use crate::approval::ReviewerFactory;
-use crate::approval_rules::{
+use crate::manager::SessionManager;
+use oort_approval_rules::{
     StaticEvalOutcome, evaluate_rules, extract_target, suggest_rule_pattern, validate_rule_pattern,
 };
-use crate::manager::SessionManager;
 use oort_reviewer::{ApprovalReviewRequest, ReviewVerdict};
 
 type AppState = Arc<SessionManager>;

@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::canvas;
 use crate::deliverables::{Delivered, DeliveryOptions, read_workspace_file};
-use crate::widgets;
+use oort_widgets as widgets;
 
 pub const RENDER_WIDGET: &str = "render_widget";
 pub const RENDER_CANVAS: &str = "render_canvas";
