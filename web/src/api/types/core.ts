@@ -620,9 +620,9 @@ export interface LoopError {
 }
 
 /** Provider-neutral thinking level (`default`: leave it to the provider / model). */
-export type ReasoningEffort = "default" | "off" | "low" | "medium" | "high";
+export type ReasoningEffort = "default" | "off" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export const REASONING_LEVELS: { value: ReasoningEffort; label: Key; description: Key }[] = (["default", "off", "low", "medium", "high"] as const).map((v) => ({
+export const REASONING_LEVELS: { value: ReasoningEffort; label: Key; description: Key }[] = (["default", "off", "low", "medium", "high", "xhigh", "max"] as const).map((v) => ({
   value: v,
   label: `reasoning.${v}` as const,
   description: `reasoning.${v}.desc` as const,

@@ -167,3 +167,50 @@ fn gemini_uses_budgets_for_2x_and_levels_for_later_models() {
         "LOW"
     );
 }
+
+#[test]
+fn newer_claude_models_get_an_effort_level_instead_of_a_budget() {
+    let build = |model: &str, thinking| {
+        let mut r = req(Some(thinking));
+        r.top_p = Some(0.99);
+        let c = AnthropicClient::new("k", model);
+        body(c.build_request_body(&r, false).unwrap())
+    };
+    let level = ThinkingConfig::with_effort;
+    let b = build("claude-opus-5-6", level(ReasoningEffort::XHigh));
+    assert_eq!(
+        b["thinking"],
+        json!({ "type": "adaptive", "display": "summarized" })
+    );
+    assert_eq!(b["output_config"], json!({ "effort": "xhigh" }));
+    assert!(b["max_tokens"].as_u64().unwrap() > 32_768);
+    for gone in ["temperature", "top_p", "top_k"] {
+        assert!(b.get(gone).is_none(), "{b}");
+    }
+    let b = build("claude-opus-4-6", level(ReasoningEffort::Max));
+    assert_eq!(b["output_config"], json!({ "effort": "max" }));
+    let b = build("claude-opus-4-6", level(ReasoningEffort::XHigh));
+    assert_eq!(b["output_config"], json!({ "effort": "high" }));
+
+    // Off: the least there is for those that always think.
+    let b = build("claude-opus-5-6", ThinkingConfig::default());
+    assert_eq!(b["thinking"]["type"], "adaptive");
+    assert_eq!(b["output_config"], json!({ "effort": "low" }));
+    let b = build("claude-haiku-5-5", ThinkingConfig::default());
+    assert_eq!(b["thinking"], json!({ "type": "disabled" }));
+    assert!(b.get("output_config").is_none());
+}
+
+#[test]
+fn only_gpt_6_on_the_responses_api_gets_max() {
+    let max = || req(Some(ThinkingConfig::with_effort(ReasoningEffort::Max)));
+    let responses = |model: &str| {
+        let c = OpenAIResponsesClient::new("k", model).with_vendor(Vendor::Openai);
+        body(c.build_request_body(&max(), false).unwrap())["reasoning"]["effort"].clone()
+    };
+    assert_eq!(responses("gpt-6.2-sol"), "max");
+    assert_eq!(responses("gpt-5.4"), "xhigh");
+    let c = OpenAIClient::new("k", "gpt-6.2-sol");
+    let b = body(c.build_request_body(&max(), false).unwrap());
+    assert_eq!(b["reasoning_effort"], "xhigh");
+}

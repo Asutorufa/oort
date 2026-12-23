@@ -308,8 +308,11 @@ impl AnthropicClient {
         };
 
         let minimax = self.vendor == Vendor::Minimax;
-        let forced = forces_thinking(self.vendor, &model);
+        let claude = Adaptive::of(&model);
+        let forced = forces_thinking(self.vendor, &model) || claude.is_some_and(|c| c.always);
         let mut output_config = None;
+        // Thinking counts towards `max_tokens`.
+        let mut headroom = None;
         let thinking = request.thinking.as_ref().map(|t| {
             let enabled = t.enabled || forced;
             let effort = if t.enabled {
@@ -321,9 +324,16 @@ impl AnthropicClient {
                 AnthropicThinkingConfig::Disabled
             } else if minimax {
                 output_config = effort.map(|e| json!({ "effort": effort_str(Vendor::Minimax, e) }));
-                AnthropicThinkingConfig::Adaptive
+                AnthropicThinkingConfig::Adaptive { display: None }
             } else if self.vendor == Vendor::Deepseek {
                 AnthropicThinkingConfig::EnabledNoBudget
+            } else if let Some(claude) = claude {
+                output_config = effort.map(|e| json!({ "effort": claude.effort(e) }));
+                headroom = effort.map(anthropic_budget);
+                AnthropicThinkingConfig::Adaptive {
+                    // Left out by default from 4.7 on.
+                    display: Some("summarized"),
+                }
             } else {
                 AnthropicThinkingConfig::Enabled {
                     budget_tokens: t
@@ -338,7 +348,7 @@ impl AnthropicClient {
             Some(
                 AnthropicThinkingConfig::Enabled { .. }
                     | AnthropicThinkingConfig::EnabledNoBudget
-                    | AnthropicThinkingConfig::Adaptive
+                    | AnthropicThinkingConfig::Adaptive { .. }
             )
         );
 
@@ -353,7 +363,10 @@ impl AnthropicClient {
             (None, Some(AnthropicThinkingConfig::Enabled { budget_tokens })) => (*budget_tokens)
                 .saturating_add(DEFAULT_MAX_TOKENS)
                 .max(16384),
-            (None, _) => DEFAULT_MAX_TOKENS,
+            (None, _) => match headroom {
+                Some(h) => DEFAULT_MAX_TOKENS.saturating_add(h).max(16384),
+                None => DEFAULT_MAX_TOKENS,
+            },
         };
 
         let stop_sequences = if request.stop_sequences.is_empty() {
@@ -368,7 +381,8 @@ impl AnthropicClient {
         let top_p = if minimax {
             minimax_top_p(request.top_p)
         } else {
-            request.top_p.filter(|p| !thinking_on || *p >= 0.95)
+            // The adaptive ones do not take it at all.
+            (request.top_p).filter(|p| !thinking_on || (claude.is_none() && *p >= 0.95))
         };
         let service_tier = self
             .options
@@ -531,10 +545,12 @@ pub(crate) struct AnthropicMessagesRequest {
     stream: Option<bool>,
 }
 
+mod claude;
 mod codec;
 mod stream;
 #[cfg(test)]
 mod tests;
 
+use claude::Adaptive;
 use codec::*;
 use stream::*;

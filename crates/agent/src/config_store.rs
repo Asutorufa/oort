@@ -204,6 +204,9 @@ pub enum ReasoningEffort {
     Low,
     Medium,
     High,
+    /// This and `Max`: the closest level the model has.
+    XHigh,
+    Max,
 }
 
 impl ReasoningEffort {
@@ -214,6 +217,8 @@ impl ReasoningEffort {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
         }
     }
 
@@ -240,6 +245,8 @@ impl ReasoningEffort {
             Self::Low => Some(ThinkingConfig::with_effort(E::Low)),
             Self::Medium => Some(ThinkingConfig::with_effort(E::Medium)),
             Self::High => Some(ThinkingConfig::with_effort(E::High)),
+            Self::XHigh => Some(ThinkingConfig::with_effort(E::XHigh)),
+            Self::Max => Some(ThinkingConfig::with_effort(E::Max)),
         }
     }
 }

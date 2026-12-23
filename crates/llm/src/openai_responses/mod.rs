@@ -20,7 +20,7 @@ use crate::types::{
     Message, Role, ServerToolConfig, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition,
     Usage, Vendor, apply_title_request, extract_domain, parse_tool_arguments, title_of,
 };
-use crate::vendor::{ProviderOptions, effort_str, split_query, with_query};
+use crate::vendor::{ProviderOptions, responses_effort, split_query, with_query};
 
 /// HTTP client for the OpenAI Responses API (`/v1/responses`).
 #[derive(Debug, Clone)]
@@ -183,7 +183,7 @@ impl OpenAIResponsesClient {
         // DeepSeek thinks unless told not to; elsewhere "off" sends nothing.
         let reasoning = match thinking {
             Some(t) if t.enabled => Some(ResponsesReasoningConfig {
-                effort: t.effort.map(|e| effort_str(self.vendor, e)),
+                effort: t.effort.map(|e| responses_effort(self.vendor, &model, e)),
                 summary: Some("auto"),
             }),
             Some(_) if self.vendor == Vendor::Deepseek => Some(ResponsesReasoningConfig {

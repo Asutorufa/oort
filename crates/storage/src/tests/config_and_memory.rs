@@ -46,11 +46,9 @@ async fn config_crud_and_reference_checks() {
     assert_eq!(p, provider("p1", "Gemini"));
     p.default_model = "gemini-2.5-pro".into();
     p.updated_at = 2;
+    p.defaults.reasoning_effort = oort_agent::ReasoningEffort::Max;
     s.update_provider(&p).await.unwrap();
-    assert_eq!(
-        s.get_provider("p1").await.unwrap().default_model,
-        "gemini-2.5-pro"
-    );
+    assert_eq!(s.get_provider("p1").await.unwrap(), p);
     assert_eq!(s.list_providers().await.unwrap().len(), 2);
 
     let mcp = McpServerRecord {
@@ -84,7 +82,7 @@ async fn config_crud_and_reference_checks() {
         skill_ids: vec!["file:review".into()],
         builtin_groups: vec!["memory".into()],
         workspace_root: None,
-        reasoning_effort: oort_agent::ReasoningEffort::High,
+        reasoning_effort: oort_agent::ReasoningEffort::XHigh,
         visuals: oort_agent::Visuals::Minimal,
         enabled_server_tools: None,
         sticker_packs: Some(vec!["oort-basic".into()]),

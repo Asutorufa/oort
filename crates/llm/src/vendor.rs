@@ -327,3 +327,18 @@ pub(crate) fn effort_str(vendor: Vendor, effort: ReasoningEffort) -> &'static st
         },
     }
 }
+
+/// [`effort_str`] for the Responses API, where GPT-6 models have a level above `xhigh`; Chat
+/// Completions rejects it.
+pub(crate) fn responses_effort(
+    vendor: Vendor,
+    model: &str,
+    effort: ReasoningEffort,
+) -> &'static str {
+    let gpt6 =
+        matches!(vendor, Vendor::Openai | Vendor::Azure) && model_name(model).starts_with("gpt-6");
+    match effort {
+        ReasoningEffort::Max if gpt6 => "max",
+        e => effort_str(vendor, e),
+    }
+}
