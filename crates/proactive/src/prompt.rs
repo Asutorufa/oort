@@ -49,13 +49,13 @@ fn data(s: &str) -> String {
     s.replace('<', "&lt;")
 }
 
-fn block(out: &mut String, name: &str, body: &str) {
+pub(crate) fn block(out: &mut String, name: &str, body: &str) {
     if !body.trim().is_empty() {
         out.push_str(&format!("\n<{name}>\n{}\n</{name}>\n", data(body.trim())));
     }
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", s[..i].trim_end()),
         None => s.to_string(),
@@ -72,26 +72,27 @@ fn ago(d: Duration) -> String {
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
-impl Bundle {
-    fn talk(&self) -> String {
-        let (mut lines, mut left) = (vec![], MAX_TALK);
-        // The newest are the ones to keep.
-        for (who, text) in self.talk.iter().rev() {
-            let who = match who {
-                Who::User => "user",
-                Who::Bot => "you",
-            };
-            let line = format!("[{who}] {}", clip(text.trim(), MAX_LINE));
-            let Some(rest) = left.checked_sub(line.chars().count()) else {
-                break;
-            };
-            left = rest;
-            lines.push(line);
-        }
-        lines.reverse();
-        lines.join("\n")
+/// A conversation as lines, oldest first, cut to `max` characters in all: the newest are the ones
+/// to keep.
+pub(crate) fn talk(said: &[(Who, String)], max_line: usize, max: usize) -> String {
+    let (mut lines, mut left) = (vec![], max);
+    for (who, text) in said.iter().rev() {
+        let who = match who {
+            Who::User => "user",
+            Who::Bot => "you",
+        };
+        let line = format!("[{who}] {}", clip(text.trim(), max_line));
+        let Some(rest) = left.checked_sub(line.chars().count()) else {
+            break;
+        };
+        left = rest;
+        lines.push(line);
     }
+    lines.reverse();
+    lines.join("\n")
+}
 
+impl Bundle {
     /// The only message of the session it is decided in. `tool` sends to the chat.
     pub fn prompt(&self, tool: &str) -> String {
         let local = |t: DateTime<Utc>| t.with_timezone(&self.tz);
@@ -138,7 +139,11 @@ impl Bundle {
             Why::FollowUp { intent, .. } => block(&mut out, "followup_note", intent),
             Why::Heartbeat => {}
         }
-        block(&mut out, "recent_conversation", &self.talk());
+        block(
+            &mut out,
+            "recent_conversation",
+            &talk(&self.talk, MAX_LINE, MAX_TALK),
+        );
         let sent: Vec<String> = self
             .sent
             .iter()

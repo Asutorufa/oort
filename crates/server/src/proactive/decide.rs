@@ -1,26 +1,22 @@
 //! Deciding whether to write, in a session of its own.
 //!
-//! The session has the bot's persona, memory and read-only tools, and one more tool that sends
-//! ([`super::tools::SEND`]). It is archived from the start. Whatever goes wrong in it stays in it:
+//! The session ([`super::apart`]) has the bot's persona, memory and read-only tools, and one more
+//! tool that sends ([`super::tools::SEND`]). Whatever goes wrong in it stays in it:
 //! the chat only ever gets what that tool was given.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
-use oort_agent::SessionMode;
-use oort_llm::Role;
-use oort_proactive::prompt::{Bundle, Who, Why};
-use oort_storage::automation::AutomationStart;
+use oort_proactive::prompt::{Bundle, Why};
 use oort_storage::notifications::ChannelBinding;
 use oort_storage::proactive::{ChatKey, NewRun, RunEnd};
-use oort_tools::Group;
 
+use super::apart::{Apart, prune, said};
+use super::dream::Notes;
 use super::gate::{self, Bot, Seen, Standing};
 use super::tools::{Offer, SEND};
-use crate::api::{ApiError, CreateSessionRequest, PatchSessionRequest};
-use crate::automation::RunRequest;
-use crate::automation::guard::{Limits, ToolPolicy};
+use crate::api::ApiError;
 use crate::manager::SessionManager;
 
 /// Model calls to look things up and make up its mind.
@@ -29,12 +25,6 @@ const MAX_TURNS: u32 = 8;
 const TALK: usize = 16;
 /// Its own latest messages it is shown.
 const SENT: i64 = 5;
-/// Sessions kept per bot; older ones are deleted.
-const KEPT_SESSIONS: usize = 30;
-
-/// Groups with something to look up. The others change things or wait for a person.
-const GROUPS: [Group; 2] = [Group::Memory, Group::Utilities];
-
 /// What came of asking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decided {
@@ -85,6 +75,7 @@ impl Decision {
 #[derive(Default)]
 pub struct Decisions {
     sessions: Mutex<BTreeMap<String, Arc<Decision>>>,
+    nights: Mutex<BTreeMap<String, Notes>>,
     bots: Mutex<BTreeSet<String>>,
 }
 
@@ -95,6 +86,17 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Decisions {
     pub fn get(&self, session: &str) -> Option<Arc<Decision>> {
         lock(&self.sessions).get(session).cloned()
+    }
+
+    /// The notes a session may write now.
+    pub fn notes(&self, session: &str) -> Option<Notes> {
+        lock(&self.nights).get(session).cloned()
+    }
+
+    /// While the result lives, the session may write `notes`.
+    pub(super) fn dream(self: &Arc<Self>, session: &str, notes: Notes) -> Open {
+        lock(&self.nights).insert(session.to_string(), notes);
+        Open(self.clone(), session.to_string())
     }
 
     /// One thing at a time per bot; `None` while it is at something.
@@ -119,12 +121,13 @@ impl Drop for BotTurn {
     }
 }
 
-/// While this lives, the session's send tool works.
-struct Open(Arc<Decisions>, String);
+/// While this lives, the session's own tool works.
+pub(super) struct Open(Arc<Decisions>, String);
 
 impl Drop for Open {
     fn drop(&mut self) {
         lock(&self.0.sessions).remove(&self.1);
+        lock(&self.0.nights).remove(&self.1);
     }
 }
 
@@ -181,46 +184,22 @@ async fn in_session(
     why: Why,
     decision: &Arc<Decision>,
 ) -> Result<(Decided, Option<f64>), ApiError> {
-    let reg = m.registry();
     let now = Utc::now();
     let prompt = bundle(m, bot, standing, why, &decision.chat, now)
         .await?
         .prompt(SEND);
-    let session = create(m, bot, kind).await?;
-    reg.outreach
-        .set_outreach_session(&decision.run, &session)
-        .await?;
-    let left = (bot.settings.daily_budget_usd).map(|b| b - standing.facts.spent_today_usd);
-    let open = reg.decisions.enter(&session, decision.clone());
-    let ran = m
-        .run_unattended(RunRequest {
-            start: AutomationStart {
-                session_id: session.clone(),
-                source: "schedule",
-                source_id: bot.id.clone(),
-                source_name: bot.name.clone(),
-                label: now.with_timezone(&bot.tz).format("%H:%M %Z").to_string(),
-                run_id: decision.run.clone(),
-                entity_key: None,
-                tool_policy: "none".into(),
-                max_turns: MAX_TURNS.into(),
-            },
-            limits: Limits {
-                policy: ToolPolicy::None,
-                max_turns: MAX_TURNS,
-                max_budget_usd: left,
-            },
-            prompt,
-            model: None,
-            // The bot's own note, but written while it read things from outside.
-            trusted: false,
-        })
-        .await;
+    let apart = Apart {
+        bot,
+        run: &decision.run,
+        kind,
+        offer: Offer::Decide,
+        max_turns: MAX_TURNS,
+        spent_usd: standing.facts.spent_today_usd,
+    };
+    let session = apart.open(m).await?;
+    let open = m.registry().decisions.enter(&session, decision.clone());
+    let ran = apart.ask(m, &session, prompt).await?;
     drop(open);
-    // Its dot in the sidebar would be about something the user has seen in the chat, or that
-    // did not happen.
-    reg.automation.mark_session_read(&session).await?;
-    let ran = ran?;
     let decided = match (&*decision.outcome.lock().await, ran.status) {
         (Outcome::Sent, _) => Decided::Sent,
         (Outcome::Refused(why), _) => Decided::Stopped(why.clone()),
@@ -229,34 +208,6 @@ async fn in_session(
         (Outcome::Open, _) => Decided::Failed(ran.error.unwrap_or_default()),
     };
     Ok((decided, ran.cost_usd))
-}
-
-async fn create(m: &SessionManager, bot: &Bot, kind: &str) -> Result<String, ApiError> {
-    let preset = m.registry().config.get_preset(&bot.id).await?;
-    let groups = GROUPS.map(|g| g.as_str().to_string());
-    let groups = groups
-        .into_iter()
-        .filter(|g| preset.builtin_groups.contains(g));
-    let id = m
-        .create(CreateSessionRequest {
-            title: Some(format!("{} · {}", bot.name, kind.replace('_', "-"))),
-            preset_id: Some(bot.id.clone()),
-            builtin_tools: Some(false),
-            builtin_groups: Some(groups.collect()),
-            widgets: Some(false),
-            visuals: Some(oort_agent::Visuals::Off),
-            session_mode: Some(SessionMode::Act),
-            approval_policy: Some(oort_agent::ApprovalPolicyKind::AutoReadonly),
-            outreach: Offer::Decide,
-            ..Default::default()
-        })
-        .await?;
-    let archive = PatchSessionRequest {
-        archived: Some(true),
-        ..Default::default()
-    };
-    m.patch(&id, archive).await?;
-    Ok(id)
 }
 
 async fn bundle(
@@ -268,15 +219,7 @@ async fn bundle(
     now: DateTime<Utc>,
 ) -> Result<Bundle, ApiError> {
     let state = m.store().load_state(&chat.session_id).await?.state;
-    let said = state.messages().iter().rev().filter_map(|msg| {
-        let who = match msg.role {
-            Role::User => Who::User,
-            Role::Assistant => Who::Bot,
-            _ => return None,
-        };
-        let text = crate::title::without_host_blocks(&msg.text());
-        (!text.is_empty()).then_some((who, text))
-    });
+    let said = state.messages().iter().rev().filter_map(said);
     let mut talk: Vec<_> = said.take(TALK).collect();
     talk.reverse();
     let sent = m
@@ -300,18 +243,4 @@ async fn bundle(
             .collect(),
         scratchpad: m.registry().bot_state.scratchpad(&bot.id).await?,
     })
-}
-
-/// Deletes the sessions of old decisions.
-async fn prune(m: &SessionManager, bot: &str) {
-    let runs = match m.registry().outreach.list_outreach(bot, i64::MAX).await {
-        Ok(r) => r,
-        Err(e) => return tracing::warn!(error = %e, "old outreach not read"),
-    };
-    let sessions = runs.into_iter().filter_map(|r| r.session_id);
-    for id in sessions.skip(KEPT_SESSIONS) {
-        if let Err(e) = m.delete(&id).await {
-            tracing::warn!(session = %id, error = %e, "old outreach session not deleted");
-        }
-    }
 }

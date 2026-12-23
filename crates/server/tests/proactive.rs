@@ -81,6 +81,8 @@ impl Fixture {
             ("proactive_followups", "next_at"),
             ("proactive_followups", "due_at"),
             ("proactive_state", "next_heartbeat_at"),
+            ("proactive_state", "next_dream_at"),
+            ("proactive_state", "dreamt_until"),
         ] {
             let q = format!("UPDATE {table} SET {column} = {column} - ?");
             let q = sqlx::query(&q).bind(minutes * 60_000);
@@ -685,4 +687,112 @@ async fn a_few_times_a_day_it_looks_by_itself() {
         f.s.ok("PUT", &path, Some(json!({ "heartbeats_per_day": 0 })))
             .await;
     assert_eq!(none["next_heartbeat_at"], Value::Null);
+}
+
+#[tokio::test]
+async fn at_night_it_goes_over_the_day() {
+    let f = Fixture::new("proactive-dream").await;
+    // Without writing first.
+    let bot = f.bot(json!({ "enabled": false, "dreaming": true })).await;
+    let id = f.talking(&bot, "c", true).await;
+    f.later(0).await;
+    assert!(f.proactive(&bot).await["next_dream_at"].is_i64());
+    let runs = async || f.proactive(&bot).await["runs"].as_array().unwrap().clone();
+    let day = 24 * 60 + 120;
+
+    // Nothing was said: nothing is spent.
+    f.later(day).await;
+    assert_eq!(runs().await, Vec::<Value>::new());
+
+    // The mock model does what a line of the conversation says.
+    let notes = |args: Value| format!("I like tea\n@save_notes {args}");
+    let first = json!({ "preferences": "Likes tea", "open_threads": "Exam on Friday" });
+    f.says("c", &notes(first), true).await;
+    f.s.wait_for(&id, |d| status(d) == "idle" && common::raw_len(d) == 2)
+        .await;
+    // Others in a group, also after the group went on to another session.
+    let group = f.talking(&bot, "g", false).await;
+    f.says("g", "secret of the group", false).await;
+    f.s.wait_for(&group, |d| status(d) == "idle" && common::raw_len(d) == 2)
+        .await;
+    f.bound("g", false).await;
+    f.later(day).await;
+    let run = runs().await[0].clone();
+    assert_eq!(
+        (&run["kind"], &run["status"]),
+        (&json!("dreaming"), &json!("done")),
+        "{run}"
+    );
+    let own = format!("/sessions/{}", run["session_id"].as_str().unwrap());
+    let d = f.s.get(&own).await;
+    let prompt = text_of(&d["raw"][0]);
+    assert!(prompt.contains("[user] I like tea"), "{prompt}");
+    assert!(!prompt.contains("secret"), "{prompt}");
+    assert_eq!(d["archived"], true);
+    let tools = common::tool_names(&d);
+    assert!(tools.iter().any(|t| t == "save_notes"), "{tools:?}");
+    for t in [
+        "memory_save",
+        "web_fetch",
+        "send_proactive_message",
+        "call_mcp_tool",
+    ] {
+        assert!(!tools.iter().any(|n| n == t), "{t}: {tools:?}");
+    }
+
+    let key = |topic: &str| format!("/memories/dream-{bot}-{topic}");
+    let note = async |topic: &str| {
+        let all = f.s.get("/memories").await;
+        let id = format!("dream-{bot}-{topic}");
+        let mut all = all.as_array().unwrap().iter();
+        all.find(|m| m["id"] == id.as_str()).cloned()
+    };
+    let tea = note("preferences").await.unwrap();
+    assert_eq!(
+        (&tea["content"], &tea["scope_type"]),
+        (&json!("Likes tea"), &json!("bot_only"))
+    );
+    assert_eq!(tea["allowed_bot_ids"], json!([bot]));
+    assert!(note("own_messages").await.is_none());
+
+    // The next night sees them; one the person switched off stays as it is, and an empty text
+    // removes one.
+    f.s.ok(
+        "PUT",
+        &key("preferences"),
+        Some(json!({ "title": "Preferences", "content": "Likes tea", "enabled": false })),
+    )
+    .await;
+    let second = json!({ "preferences": "Hates tea", "open_threads": "" });
+    f.says("c", &notes(second), true).await;
+    f.s.wait_for(&id, |d| status(d) == "idle" && common::raw_len(d) == 4)
+        .await;
+    f.later(day).await;
+    let all = runs().await;
+    assert_eq!(all.len(), 2);
+    let own = format!("/sessions/{}", all[0]["session_id"].as_str().unwrap());
+    let prompt = text_of(&f.s.get(&own).await["raw"][0]);
+    assert!(
+        prompt.contains("<open_threads>\nExam on Friday"),
+        "{prompt}"
+    );
+    assert!(
+        !prompt.contains("<preferences>") && !prompt.contains("Exam on Friday\"}"),
+        "{prompt}"
+    );
+    assert_eq!(note("preferences").await.unwrap()["content"], "Likes tea");
+    assert!(note("open_threads").await.is_none());
+    // Nothing reached a chat, and nothing new was said since.
+    assert_eq!(f.proactive(&bot).await["sent_today"], 0);
+    f.later(day).await;
+    assert_eq!(runs().await.len(), 2);
+
+    // A night that failed is made up for with the next one.
+    f.says("c", "well\n!error 400 no credit", true).await;
+    f.s.wait_for(&id, |d| status(d) != "running" && common::raw_len(d) >= 5)
+        .await;
+    f.later(day).await;
+    assert_eq!(runs().await[0]["status"], "error");
+    f.later(day).await;
+    assert_eq!(runs().await.len(), 4);
 }

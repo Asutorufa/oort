@@ -164,6 +164,7 @@ mod tests {
             max_unanswered: 3,
             daily_budget_usd: Some(0.5),
             heartbeats_per_day: 0,
+            dreaming: false,
         }
     }
 

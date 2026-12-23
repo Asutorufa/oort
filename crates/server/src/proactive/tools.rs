@@ -4,6 +4,7 @@
 //! All of them count as read-only, like an answer in the chat: they reach only the bot's own chat,
 //! under its limits, and nothing outside is changed.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
@@ -11,6 +12,7 @@ use chrono::{DateTime, Utc};
 use oort_agent::{LocalTool, LocalToolExecutor, StoreError, Tool, ToolContext, ToolError};
 use oort_agent::{ToolOutput, is_private_session};
 use oort_llm::ToolDefinition;
+use oort_proactive::dream::{MAX_NOTE, Topic};
 use oort_proactive::when;
 use oort_storage::proactive::{ChatKey, FollowUp, NewFollowUp};
 use serde::{Deserialize, Serialize};
@@ -25,6 +27,7 @@ pub const SCHEDULE: &str = "schedule_followup";
 pub const LIST: &str = "list_followups";
 pub const CANCEL: &str = "cancel_followup";
 pub const SCRATCHPAD: &str = "outreach_scratchpad";
+pub const SAVE_NOTES: &str = "save_notes";
 pub const SEND: &str = "send_proactive_message";
 
 /// Longest note and topic (characters).
@@ -42,6 +45,8 @@ pub enum Offer {
     FollowUps,
     /// Without the follow-up tools: one that made the next would never end.
     Decide,
+    /// Only the tool that saves the notes of the night.
+    Dream,
 }
 
 impl Offer {
@@ -61,9 +66,10 @@ impl Offer {
     /// What a session got when its catalog was frozen.
     pub fn of(frozen: &[ToolDefinition]) -> Self {
         let has = |n: &str| frozen.iter().any(|d| d.name == n);
-        match (has(SEND), has(SCHEDULE)) {
-            (true, _) => Self::Decide,
-            (_, true) => Self::FollowUps,
+        match () {
+            _ if has(SAVE_NOTES) => Self::Dream,
+            _ if has(SEND) => Self::Decide,
+            _ if has(SCHEDULE) => Self::FollowUps,
             _ => Self::Nothing,
         }
     }
@@ -78,6 +84,7 @@ pub fn executor(offer: Offer, reg: &Registry, session: Option<&str>) -> Option<L
     let tools = LocalToolExecutor::new();
     match offer {
         Offer::Nothing => None,
+        Offer::Dream => Some(tools.with_tool(at(Kind::Notes))),
         Offer::Decide => Some(
             tools
                 .with_tool(at(Kind::Send))
@@ -100,6 +107,7 @@ enum Kind {
     Cancel,
     Scratchpad,
     Send,
+    Notes,
 }
 
 struct OutreachTool {
@@ -161,6 +169,22 @@ impl Tool for OutreachTool {
                     }
                 }),
             ),
+            Kind::Notes => {
+                let note = |t: Topic| {
+                    (
+                        t.key().to_string(),
+                        json!({ "type": "string", "description": t.about() }),
+                    )
+                };
+                let notes: serde_json::Map<String, Value> =
+                    Topic::ALL.map(note).into_iter().collect();
+                ToolDefinition::new(
+                    SAVE_NOTES,
+                    "Save your notes. Each one given replaces the whole old text; an empty one \
+                     removes the note.",
+                    json!({ "type": "object", "properties": notes }),
+                )
+            }
             Kind::Send => ToolDefinition::new(
                 SEND,
                 "Send the user one message in your messaging-app chat with them. Only what you \
@@ -318,6 +342,23 @@ async fn scratchpad(m: &SessionManager, session: &str, args: &Value) -> Result<V
     Ok(json!({ "status": "saved" }))
 }
 
+async fn save_notes(m: &SessionManager, session: &str, args: &Value) -> Result<Value, ToolError> {
+    let notes = (m.registry().decisions.notes(session))
+        .ok_or_else(|| failed("the night this session was for is over"))?;
+    let mut texts = BTreeMap::new();
+    for t in Topic::ALL {
+        if args.get(t.key()).is_some_and(|v| !v.is_null()) {
+            let text = text(args, t.key(), MAX_NOTE)?.unwrap_or_default();
+            texts.insert(t.key(), text);
+        }
+    }
+    if texts.is_empty() {
+        return Err(invalid("no note given"));
+    }
+    notes.save(m, &texts).await.map_err(failed)?;
+    Ok(json!({ "status": "saved" }))
+}
+
 async fn send(m: &Arc<SessionManager>, session: &str, args: &Value) -> Result<Value, ToolError> {
     let text = text(args, "text", MAX_MESSAGE)?
         .ok_or_else(|| invalid("missing string argument `text`"))?;
@@ -346,6 +387,7 @@ impl LocalTool for OutreachTool {
             }
             Kind::Cancel => cancel(&m, session, &args).await?,
             Kind::Scratchpad => scratchpad(&m, session, &args).await?,
+            Kind::Notes => save_notes(&m, session, &args).await?,
             Kind::Send => send(&m, session, &args).await?,
         };
         Ok(ToolOutput::ok(out.to_string()))

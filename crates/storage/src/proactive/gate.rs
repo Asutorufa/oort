@@ -29,6 +29,8 @@ pub struct ProactiveSettings {
     pub daily_budget_usd: Option<f64>,
     /// How often a day the bot looks by itself whether there is something to say.
     pub heartbeats_per_day: u32,
+    /// Goes over the day's conversations at night, whether it may write first or not.
+    pub dreaming: bool,
 }
 
 impl Default for ProactiveSettings {
@@ -42,6 +44,7 @@ impl Default for ProactiveSettings {
             max_unanswered: 3,
             daily_budget_usd: None,
             heartbeats_per_day: 0,
+            dreaming: false,
         }
     }
 }
@@ -183,7 +186,7 @@ impl OutreachStore for SqliteSessionStore {
         sqlx::query(
             "INSERT OR REPLACE INTO proactive_settings (bot_id, enabled, timezone, quiet_hours, \
              daily_limit, cooldown_secs, max_unanswered, daily_budget_usd, \
-             heartbeats_per_day, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             heartbeats_per_day, dreaming, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(bot_id)
         .bind(s.enabled)
@@ -194,6 +197,7 @@ impl OutreachStore for SqliteSessionStore {
         .bind(s.max_unanswered)
         .bind(s.daily_budget_usd)
         .bind(s.heartbeats_per_day)
+        .bind(s.dreaming)
         .bind(now_ms())
         .execute(&self.write_pool)
         .await
