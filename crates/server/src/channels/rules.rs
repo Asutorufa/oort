@@ -5,9 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// The lifecycle events notifications are made for.
-pub const EVENTS: [&str; 4] = [
+pub const EVENTS: [&str; 5] = [
     "turn_completed",
     "needs_approval",
+    // A running tool asks something (MCP elicitation, #282).
+    "elicitation_required",
     "session_halted",
     "scheduled_run_completed",
 ];
@@ -179,6 +181,38 @@ pub struct ChatPolicy {
     /// Least time between two updates of a streamed reply; `None`: [`STREAM_INTERVAL_MS`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_interval_ms: Option<u64>,
+    /// Emoji on received messages: seen, done or failed (#282).
+    #[serde(skip_serializing_if = "is_default")]
+    pub ack_reactions: Switch,
+    /// Transcribing received voice messages.
+    #[serde(skip_serializing_if = "is_default")]
+    pub voice_input: Switch,
+    /// Answering with voice messages as well.
+    #[serde(skip_serializing_if = "is_default")]
+    pub voice_replies: VoiceReplies,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Switch {
+    /// Wherever the channel can.
+    #[default]
+    Auto,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceReplies {
+    #[default]
+    Off,
+    /// To voice messages.
+    Voice,
+    Always,
 }
 
 /// The default time between two updates of a streamed reply.

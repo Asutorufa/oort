@@ -217,13 +217,37 @@ pub struct ChannelDecl {
     pub name: Option<String>,
     /// A long-lived process speaking duplex NDJSON (see `process::duplex`).
     pub command: String,
-    /// `edit`, `inbound`; sending is always there.
+    /// Some of [`CHANNEL_CAPABILITIES`]; sending is always there.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// How long one message with files may take (`attachments`, `voice`);
+    /// [`DEFAULT_MEDIA_TIMEOUT_SECS`] when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_timeout_secs: Option<u64>,
     /// A JSON Schema file inside the plugin describing the channel's `config_json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_schema: Option<String>,
 }
+
+/// What a channel can declare it does (#98, #219, #282).
+pub const CHANNEL_CAPABILITIES: [&str; 12] = [
+    "send",
+    "edit",
+    "inbound",
+    "stickers",
+    "stream",
+    "attachments",
+    "typing",
+    "delete",
+    "voice",
+    "reactions",
+    "webhook",
+    "commands",
+];
+
+pub const DEFAULT_MEDIA_TIMEOUT_SECS: u64 = 60;
+/// What `media_timeout_secs` may be.
+const MEDIA_TIMEOUT_RANGE: std::ops::RangeInclusive<u64> = 5..=600;
 
 /// Kinds Oort has itself.
 pub const RESERVED_CHANNEL_KINDS: [&str; 2] = ["web", "loopback"];
@@ -235,6 +259,13 @@ impl ChannelDecl {
 
     pub fn has(&self, capability: &str) -> bool {
         self.capabilities.iter().any(|c| c == capability)
+    }
+
+    pub fn media_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.media_timeout_secs
+                .unwrap_or(DEFAULT_MEDIA_TIMEOUT_SECS),
+        )
     }
 }
 
@@ -505,11 +536,22 @@ impl Manifest {
             if let Some(cap) = c
                 .capabilities
                 .iter()
-                .find(|c| !["send", "edit", "inbound", "stickers", "stream"].contains(&c.as_str()))
+                .find(|c| !CHANNEL_CAPABILITIES.contains(&c.as_str()))
             {
                 return Err(format!(
-                    "channel `{}`: unknown capability `{cap}` (send, edit, inbound, stickers)",
-                    c.kind
+                    "channel `{}`: unknown capability `{cap}` ({})",
+                    c.kind,
+                    CHANNEL_CAPABILITIES.join(", ")
+                ));
+            }
+            if let Some(secs) = c.media_timeout_secs
+                && !MEDIA_TIMEOUT_RANGE.contains(&secs)
+            {
+                return Err(format!(
+                    "channel `{}`: media_timeout_secs must be {}-{}",
+                    c.kind,
+                    MEDIA_TIMEOUT_RANGE.start(),
+                    MEDIA_TIMEOUT_RANGE.end()
                 ));
             }
             check_command("channel", &c.command)?;

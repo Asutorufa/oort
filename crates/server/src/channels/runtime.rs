@@ -7,6 +7,7 @@
 //! process reports as `inbound` goes to [`super::inbound::route`].
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -15,19 +16,23 @@ use oort_plugins::{DuplexProcess, DuplexSpec, DuplexStatus, RunError};
 use oort_storage::notifications::ChannelRecord;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use super::adapter::{
-    ChannelAdapter, ChannelError, InboundTransport, LOOPBACK, OutboundMessage, SentMessageRef, WEB,
+    ATTEMPT_TIMEOUT, Capabilities, ChannelAdapter, ChannelError, ChannelTarget,
+    DEFAULT_MESSAGE_LEN, InboundTransport, LOOPBACK, OutboundMessage, SentMessageRef, WEB,
 };
 use super::inbound::{InboundEvent, route};
+use super::{chunk, commands, media, webhook};
 use crate::manager::SessionManager;
 
 /// Each request to a channel process (a delivery attempt allows 10 s).
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// `init` may connect to the platform first.
 const INIT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Events of one channel handled at the same time (those of one chat wait for each other).
+const MAX_EVENTS: usize = 16;
 
 /// What Settings shows about a channel's process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -44,9 +49,10 @@ pub struct RuntimeView {
 
 struct Running {
     fingerprint: String,
-    can_edit: bool,
-    can_sticker: bool,
-    can_stream: bool,
+    can: Capabilities,
+    media_timeout: Duration,
+    /// Where files are handed over, for kinds that take them.
+    staging: Option<PathBuf>,
     plugin_id: String,
     plugin_name: String,
     process: Arc<DuplexProcess>,
@@ -80,9 +86,9 @@ impl Runtime {
             .get(channel)
             .map(|r| PluginChannelAdapter {
                 process: r.process.clone(),
-                can_edit: r.can_edit,
-                can_sticker: r.can_sticker,
-                can_stream: r.can_stream,
+                can: r.can,
+                media_timeout: r.media_timeout,
+                staging: r.staging.clone(),
             })
     }
 
@@ -174,9 +180,10 @@ pub fn resolve_env(config: &Value) -> Result<Value, String> {
 /// A channel's process, declared by an active plugin, ready to start.
 struct Wanted {
     fingerprint: String,
-    can_edit: bool,
-    can_sticker: bool,
-    can_stream: bool,
+    can: Capabilities,
+    media_timeout: Duration,
+    /// Where files are handed over, for kinds that take them.
+    staging: Option<PathBuf>,
     plugin_id: String,
     plugin_name: String,
     spec: DuplexSpec,
@@ -203,7 +210,9 @@ fn wanted(
         Ok(c) => c,
         Err(e) => return Some(Err((plugin_id, plugin_name, e))),
     };
-    let init = json!({
+    let can = Capabilities::declared(decl);
+    let staging = (can.attachments || can.voice).then(|| media::staging_dir(m, &ch.id));
+    let mut init = json!({
         "channel_id": ch.id,
         "kind": ch.kind,
         "mode": ch.mode,
@@ -211,6 +220,12 @@ fn wanted(
         "config": config,
         "public_url": m.registry().public_base_url(),
     });
+    if let Some(dir) = &staging {
+        init["staging_dir"] = dir.to_string_lossy().into();
+    }
+    if can.webhook {
+        init["webhook_url"] = webhook::url(m, &ch.id).into();
+    }
     // Secrets stay in memory: this is compared, never shown.
     let fingerprint = format!(
         "{}\n{}\n{}\n{init}",
@@ -220,9 +235,9 @@ fn wanted(
     );
     Some(Ok(Wanted {
         fingerprint,
-        can_edit: decl.has("edit"),
-        can_sticker: decl.has("stickers"),
-        can_stream: decl.has("stream"),
+        can,
+        media_timeout: decl.media_timeout(),
+        staging,
         plugin_id: plugin_id.clone(),
         plugin_name,
         spec: DuplexSpec {
@@ -281,15 +296,24 @@ pub async fn reconcile(m: &Arc<SessionManager>) {
         if running.contains_key(&id) {
             continue;
         }
-        let (process, rx) = DuplexProcess::start(w.spec);
+        if let Some(dir) = &w.staging
+            && let Err(e) = media::reset_staging(dir)
+        {
+            tracing::warn!(channel = %id, error = %e, "channel files folder not made");
+        }
+        let setup = match w.can.commands {
+            true => vec![("set_commands".to_string(), commands::registration())],
+            false => vec![],
+        };
+        let (process, rx) = DuplexProcess::start_with(w.spec, setup);
         let forward = tokio::spawn(forward(Arc::downgrade(m), id.clone(), rx));
         running.insert(
             id,
             Running {
                 fingerprint: w.fingerprint,
-                can_edit: w.can_edit,
-                can_sticker: w.can_sticker,
-                can_stream: w.can_stream,
+                can: w.can,
+                media_timeout: w.media_timeout,
+                staging: w.staging,
                 plugin_id: w.plugin_id,
                 plugin_name: w.plugin_name,
                 process: Arc::new(process),
@@ -299,19 +323,43 @@ pub async fn reconcile(m: &Arc<SessionManager>) {
     }
 }
 
-/// What a channel process reports, to the inbound router.
+/// What a channel process reports, to the inbound router. Files and speech take a while: the
+/// events of a chat keep their order, other chats and pressed buttons do not wait for them.
 async fn forward(m: Weak<SessionManager>, channel: String, mut rx: mpsc::Receiver<Value>) {
+    let slots = Arc::new(Semaphore::new(MAX_EVENTS));
+    let mut chats: BTreeMap<String, JoinHandle<()>> = BTreeMap::new();
     while let Some(payload) = rx.recv().await {
-        let Some(m) = m.upgrade() else { return };
-        match serde_json::from_value::<InboundEvent>(payload) {
-            Ok(event) => match route(&m, &channel, event).await {
+        let event = match serde_json::from_value::<InboundEvent>(payload) {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!(%channel, error = %e, "inbound event is not one Oort knows");
+                continue;
+            }
+        };
+        let Ok(slot) = slots.clone().acquire_owned().await else {
+            return;
+        };
+        chats.retain(|_, t| !t.is_finished());
+        let button = matches!(event, InboundEvent::Action(_));
+        let chat = event.chat().to_string();
+        let before = if button { None } else { chats.remove(&chat) };
+        let (m, channel) = (m.clone(), channel.clone());
+        let task = tokio::spawn(async move {
+            let _slot = slot;
+            if let Some(t) = before {
+                let _ = t.await;
+            }
+            let Some(m) = m.upgrade() else { return };
+            match route(&m, &channel, event).await {
                 Ok(o) if !o.accepted => {
                     tracing::debug!(%channel, reason = ?o.reason, "inbound event not accepted");
                 }
                 Ok(_) => {}
                 Err(e) => tracing::warn!(%channel, error = %e, "inbound event failed"),
-            },
-            Err(e) => tracing::warn!(%channel, error = %e, "inbound event is not one Oort knows"),
+            }
+        });
+        if !button {
+            chats.insert(chat, task);
         }
     }
 }
@@ -338,47 +386,105 @@ pub fn start(m: &Arc<SessionManager>) {
 
 /// [`ChannelAdapter`] over a channel process.
 pub struct PluginChannelAdapter {
-    pub process: Arc<DuplexProcess>,
-    pub can_edit: bool,
-    pub can_sticker: bool,
-    pub can_stream: bool,
+    process: Arc<DuplexProcess>,
+    can: Capabilities,
+    media_timeout: Duration,
+    staging: Option<PathBuf>,
 }
 
 fn failed(e: RunError) -> ChannelError {
     match e {
         RunError::Timeout(_) => ChannelError::Timeout,
+        RunError::Retry {
+            message,
+            retryable,
+            retry_after_ms,
+        } => ChannelError::Rejected {
+            message,
+            retryable,
+            retry_after: retry_after_ms.map(Duration::from_millis),
+        },
         other => ChannelError::Delivery(other.to_string()),
+    }
+}
+
+/// The message reference in an answer.
+fn sent(answer: &Value) -> Result<SentMessageRef, ChannelError> {
+    serde_json::from_value(answer.get("ref").cloned().unwrap_or(Value::Null)).map_err(|e| {
+        ChannelError::Delivery(format!(
+            "the plugin's `ref` is not a message reference: {e}"
+        ))
+    })
+}
+
+impl PluginChannelAdapter {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, ChannelError> {
+        self.call_for(method, params, CALL_TIMEOUT).await
+    }
+
+    async fn call_for(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, ChannelError> {
+        self.process
+            .call(method, params, timeout)
+            .await
+            .map_err(failed)
+    }
+
+    /// Nothing is asked of a channel that did not declare it.
+    fn needs(&self, declared: bool, what: &'static str) -> Result<(), ChannelError> {
+        match declared {
+            true => Ok(()),
+            false => Err(ChannelError::Unsupported(what)),
+        }
     }
 }
 
 #[async_trait]
 impl ChannelAdapter for PluginChannelAdapter {
-    fn stickers(&self) -> bool {
-        self.can_sticker
+    fn capabilities(&self) -> Capabilities {
+        self.can
     }
 
-    fn can_edit(&self) -> bool {
-        self.can_edit
+    fn formats(&self) -> Vec<String> {
+        let answer = self.process.init_answer();
+        let list = answer.get("formats").and_then(Value::as_array);
+        list.into_iter()
+            .flatten()
+            .filter_map(|f| f.as_str().map(str::to_string))
+            .collect()
     }
 
-    fn can_stream(&self) -> bool {
-        self.can_stream
+    fn max_message_len(&self) -> usize {
+        self.process
+            .init_answer()
+            .get("max_message_len")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .map_or(DEFAULT_MESSAGE_LEN, |n| {
+                n.clamp(chunk::MIN_LEN, chunk::MAX_LEN)
+            })
+    }
+
+    fn staging_dir(&self) -> Option<PathBuf> {
+        self.staging.clone()
+    }
+
+    fn timeout(&self, msg: &OutboundMessage) -> Duration {
+        match msg.attachments.is_empty() {
+            true => ATTEMPT_TIMEOUT,
+            // The call itself gives up first, and says so.
+            false => self.media_timeout + Duration::from_secs(2),
+        }
     }
 
     async fn stream_start(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {
-        if !self.can_stream {
-            return Err(ChannelError::Unsupported("stream"));
-        }
-        let answer = self
-            .process
-            .call("stream_start", json!({ "message": msg }), CALL_TIMEOUT)
-            .await
-            .map_err(failed)?;
-        serde_json::from_value(answer.get("ref").cloned().unwrap_or(Value::Null)).map_err(|e| {
-            ChannelError::Delivery(format!(
-                "the plugin's `ref` is not a message reference: {e}"
-            ))
-        })
+        self.needs(self.can.stream, "stream")?;
+        sent(&self.call("stream_start", json!({ "message": msg })).await?)
     }
 
     async fn stream_delta(
@@ -387,18 +493,9 @@ impl ChannelAdapter for PluginChannelAdapter {
         delta: &str,
         msg: &OutboundMessage,
     ) -> Result<(), ChannelError> {
-        if !self.can_stream {
-            return Err(ChannelError::Unsupported("stream"));
-        }
-        self.process
-            .call(
-                "stream_delta",
-                json!({ "target": stream, "delta": delta, "message": msg }),
-                CALL_TIMEOUT,
-            )
-            .await
-            .map(|_| ())
-            .map_err(failed)
+        self.needs(self.can.stream, "stream")?;
+        let params = json!({ "target": stream, "delta": delta, "message": msg });
+        self.call("stream_delta", params).await.map(drop)
     }
 
     async fn stream_end(
@@ -406,31 +503,21 @@ impl ChannelAdapter for PluginChannelAdapter {
         stream: &SentMessageRef,
         msg: &OutboundMessage,
     ) -> Result<(), ChannelError> {
-        if !self.can_stream {
-            return Err(ChannelError::Unsupported("stream"));
-        }
-        self.process
-            .call(
-                "stream_end",
-                json!({ "target": stream, "message": msg }),
-                CALL_TIMEOUT,
-            )
-            .await
-            .map(|_| ())
-            .map_err(failed)
+        self.needs(self.can.stream, "stream")?;
+        let params = json!({ "target": stream, "message": msg });
+        self.call("stream_end", params).await.map(drop)
     }
 
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {
-        let answer = self
-            .process
-            .call("send", json!({ "message": msg }), CALL_TIMEOUT)
-            .await
-            .map_err(failed)?;
-        serde_json::from_value(answer.get("ref").cloned().unwrap_or(Value::Null)).map_err(|e| {
-            ChannelError::Delivery(format!(
-                "the plugin's `ref` is not a message reference: {e}"
-            ))
-        })
+        let timeout = match msg.attachments.is_empty() {
+            true => CALL_TIMEOUT,
+            false => self.media_timeout,
+        };
+        sent(
+            &self
+                .call_for("send", json!({ "message": msg }), timeout)
+                .await?,
+        )
     }
 
     async fn edit(
@@ -438,26 +525,45 @@ impl ChannelAdapter for PluginChannelAdapter {
         target: &SentMessageRef,
         msg: &OutboundMessage,
     ) -> Result<(), ChannelError> {
-        if !self.can_edit {
-            return Err(ChannelError::Unsupported("edit messages"));
-        }
-        self.process
-            .call(
-                "edit",
-                json!({ "target": target, "message": msg }),
-                CALL_TIMEOUT,
-            )
+        self.needs(self.can.edit, "edit messages")?;
+        let params = json!({ "target": target, "message": msg });
+        self.call("edit", params).await.map(drop)
+    }
+
+    async fn delete(&self, target: &SentMessageRef) -> Result<(), ChannelError> {
+        self.needs(self.can.delete, "delete messages")?;
+        self.call("delete", json!({ "target": target }))
             .await
-            .map(|_| ())
-            .map_err(failed)
+            .map(drop)
+    }
+
+    async fn typing(&self, target: &ChannelTarget, action: &str) -> Result<(), ChannelError> {
+        self.needs(self.can.typing, "show typing")?;
+        self.call("typing", json!({ "target": target, "action": action }))
+            .await
+            .map(drop)
+    }
+
+    async fn react(
+        &self,
+        target: &SentMessageRef,
+        emoji: &str,
+        remove: bool,
+    ) -> Result<(), ChannelError> {
+        self.needs(self.can.reactions, "react")?;
+        let params = json!({ "target": target, "emoji": emoji, "remove": remove });
+        self.call("react", params).await.map(drop)
+    }
+
+    async fn webhook(&self, request: &Value) -> Result<Value, ChannelError> {
+        self.needs(self.can.webhook, "take webhooks")?;
+        // Nested: `method` at the top is the protocol's own.
+        self.call_for("webhook", json!({ "request": request }), webhook::TIMEOUT)
+            .await
     }
 
     async fn health_check(&self) -> Result<(), ChannelError> {
-        self.process
-            .call("health_check", Value::Null, CALL_TIMEOUT)
-            .await
-            .map(|_| ())
-            .map_err(failed)
+        self.call("health_check", Value::Null).await.map(drop)
     }
 }
 

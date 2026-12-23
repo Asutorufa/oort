@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 use crate::tts::{
-    AudioFormat, MAX_TTS_CHARS, OpenAiCompatTtsProvider, SpeechRequest, TtsBackend, TtsProvider,
-    speech_url,
+    AudioFormat, MAX_TTS_CHARS, OpenAiCompatTtsProvider, SpeechAudio, SpeechRequest, TtsBackend,
+    TtsProvider, speech_url,
 };
 
 /// OpenAI Whisper's standard 25 MB audio upload cap.
@@ -302,20 +302,50 @@ async fn transcribe(
 
     let bytes =
         audio_bytes.ok_or_else(|| ApiError::BadRequest("`file` field is required".into()))?;
+    let input = TranscribeInput {
+        filename: audio_filename,
+        mime: audio_mime,
+        provider_id,
+        base_url,
+        api_key,
+        model,
+        language,
+    };
+    let text = transcribe_audio(&manager, bytes, input).await?;
+    Ok(Json(TranscribeResponse { text }))
+}
+
+/// How a recording is transcribed; what is left out is chosen as for the web client.
+#[derive(Debug, Default)]
+struct TranscribeInput {
+    filename: Option<String>,
+    mime: Option<String>,
+    provider_id: Option<String>,
+    base_url: Option<String>,
+    api_key: Option<String>,
+    model: Option<String>,
+    language: Option<String>,
+}
+
+async fn transcribe_audio(
+    manager: &SessionManager,
+    bytes: Vec<u8>,
+    input: TranscribeInput,
+) -> Result<String, ApiError> {
     if bytes.is_empty() {
         return Err(ApiError::BadRequest("audio file is empty".into()));
     }
-
     let endpoint = resolve_endpoint(
-        &manager,
-        provider_id.as_deref(),
-        base_url.as_deref(),
-        api_key.as_deref(),
+        manager,
+        input.provider_id.as_deref(),
+        input.base_url.as_deref(),
+        input.api_key.as_deref(),
     )
     .await?;
 
-    let (filename, mime) = normalize_audio_meta(audio_filename, audio_mime);
-    let model_name = model
+    let (filename, mime) = normalize_audio_meta(input.filename, input.mime);
+    let model_name = input
+        .model
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -331,7 +361,8 @@ async fn transcribe(
         .part("file", file_part)
         .text("model", model_name);
 
-    if let Some(lang) = language
+    if let Some(lang) = input
+        .language
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
@@ -387,9 +418,76 @@ async fn transcribe(
         .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_owned))
         .unwrap_or(body);
 
-    Ok(Json(TranscribeResponse {
-        text: text.trim().to_owned(),
-    }))
+    Ok(text.trim().to_owned())
+}
+
+/// A saved setting (`voice` or `tts`) that is not blank.
+fn setting(settings: &serde_json::Value, key: &str) -> Option<String> {
+    settings
+        .get(key)?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The provider chosen in the settings, or else the custom endpoint, or else neither.
+fn saved_endpoint(
+    s: &serde_json::Value,
+    keys: [&str; 3],
+) -> (Option<String>, Option<String>, Option<String>) {
+    let [provider, base_url, api_key] = keys.map(|k| setting(s, k));
+    match provider.as_deref() {
+        Some("__custom__") => (None, base_url, api_key),
+        _ => (provider, None, None),
+    }
+}
+
+/// Transcribes a recording with the endpoint saved in Settings → Voice Input (#282).
+pub(crate) async fn transcribe_saved(
+    manager: &SessionManager,
+    bytes: Vec<u8>,
+    filename: Option<String>,
+    mime: String,
+) -> Result<String, ApiError> {
+    let s = manager.registry().audio.get_audio_settings().await?.voice;
+    let (provider_id, base_url, api_key) =
+        saved_endpoint(&s, ["whisperProviderId", "whisperBaseUrl", "whisperApiKey"]);
+    let input = TranscribeInput {
+        filename,
+        mime: Some(mime),
+        provider_id,
+        base_url,
+        api_key,
+        model: setting(&s, "whisperModel"),
+        language: setting(&s, "language"),
+    };
+    transcribe_audio(manager, bytes, input).await
+}
+
+/// Speaks `text` (MP3) with the endpoint saved in Settings → Read Aloud (#282).
+pub(crate) async fn synthesize_saved(
+    manager: &SessionManager,
+    text: String,
+) -> Result<Vec<u8>, ApiError> {
+    let s = manager.registry().audio.get_audio_settings().await?.tts;
+    let (provider_id, base_url, api_key) = saved_endpoint(&s, ["providerId", "baseUrl", "apiKey"]);
+    let input = SynthesizeSpeechInput {
+        text,
+        backend: TtsBackend::default(),
+        provider_id,
+        base_url,
+        api_key,
+        model: setting(&s, "model"),
+        voice: setting(&s, "voice"),
+        speed: s
+            .get("speed")
+            .and_then(serde_json::Value::as_f64)
+            .map(|v| v as f32),
+        format: AudioFormat::Mp3,
+        language: None,
+    };
+    Ok(synthesize(manager, input).await?.bytes.to_vec())
 }
 
 #[derive(Debug, Deserialize)]
@@ -426,7 +524,21 @@ async fn synthesize_speech(
     {
         return Err(ApiError::BadRequest("cross-site request refused".into()));
     }
+    let audio = synthesize(&manager, input).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, audio.content_type),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+        audio.bytes,
+    )
+        .into_response())
+}
 
+async fn synthesize(
+    manager: &SessionManager,
+    input: SynthesizeSpeechInput,
+) -> Result<SpeechAudio, ApiError> {
     let text = input.text.trim();
     if text.is_empty() {
         return Err(ApiError::BadRequest("`text` is required".into()));
@@ -438,7 +550,7 @@ async fn synthesize_speech(
     }
 
     let endpoint = resolve_endpoint(
-        &manager,
+        manager,
         input.provider_id.as_deref(),
         input.base_url.as_deref(),
         input.api_key.as_deref(),
@@ -474,15 +586,7 @@ async fn synthesize_speech(
         }),
     };
 
-    let audio = provider.synthesize(&req).await?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, audio.content_type),
-            (header::CACHE_CONTROL, "no-store".to_owned()),
-        ],
-        audio.bytes,
-    )
-        .into_response())
+    provider.synthesize(&req).await
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]

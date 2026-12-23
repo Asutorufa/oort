@@ -2,12 +2,16 @@
 //! built-in `loopback` adapter used to try channels without any external service.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+
+use super::media::ChannelAttachment;
 
 /// Where an outbound message goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +51,17 @@ pub struct OutboundMessage {
     /// lines are no longer in `text`. Other channels get the sticker's emoji in the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stickers: Vec<OutboundSticker>,
+    /// Files, for channels with the `attachments` (or, for speech, `voice`) capability (#282).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ChannelAttachment>,
+    /// How `text` is written: `markdown` or `plain`. Only for channels whose `init` answer
+    /// listed `formats`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
+
+pub const MARKDOWN: &str = "markdown";
+pub const PLAIN: &str = "plain";
 
 /// A sticker's media, as a channel sends it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +97,15 @@ pub enum ChannelError {
     Config(String),
     #[error("delivery failed: {0}")]
     Delivery(String),
+    /// A failure the channel told more about (#282).
+    #[error("delivery failed: {message}")]
+    Rejected {
+        message: String,
+        /// `Some(false)`: trying again cannot help.
+        retryable: Option<bool>,
+        /// How long the platform asked to wait.
+        retry_after: Option<Duration>,
+    },
     #[error("the channel did not answer in time")]
     Timeout,
     /// A plugin channel whose process does not run (switched off, or its plugin is off).
@@ -93,22 +116,78 @@ pub enum ChannelError {
     Unavailable(String),
 }
 
+/// Longest a `retry_after_ms` is honoured.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+impl ChannelError {
+    /// Whether the same request may work later.
+    pub fn retryable(&self) -> bool {
+        !matches!(
+            self,
+            Self::Unsupported(_)
+                | Self::Config(_)
+                | Self::Unavailable(_)
+                | Self::Rejected {
+                    retryable: Some(false),
+                    ..
+                }
+        )
+    }
+
+    /// How long to wait first, when the channel said (at most a minute).
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Rejected { retry_after, .. } => retry_after.map(|d| d.min(MAX_RETRY_AFTER)),
+            _ => None,
+        }
+    }
+}
+
+/// How long one delivery attempt of a message without files may take.
+pub const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest text of one message when the channel does not say (`max_message_len`).
+pub const DEFAULT_MESSAGE_LEN: usize = 3500;
+
 /// Outbound side of a channel.
 #[async_trait]
 pub trait ChannelAdapter: Send + Sync {
+    /// What the channel does: nothing beyond this is asked of it.
+    fn capabilities(&self) -> Capabilities;
+
     /// Sends [`OutboundMessage::stickers`] (the `stickers` capability).
     fn stickers(&self) -> bool {
-        false
+        self.capabilities().stickers
     }
 
     /// Can update a message in place (the `edit` capability): replies stream by editing.
     fn can_edit(&self) -> bool {
-        false
+        self.capabilities().edit
     }
 
     /// Streams natively (the `stream` capability, #219): `stream_start`, `stream_delta`, `stream_end`.
     fn can_stream(&self) -> bool {
-        false
+        self.capabilities().stream
+    }
+
+    /// The text formats the channel takes; empty when it did not say.
+    fn formats(&self) -> Vec<String> {
+        vec![]
+    }
+
+    /// Characters one message holds.
+    fn max_message_len(&self) -> usize {
+        DEFAULT_MESSAGE_LEN
+    }
+
+    /// The folder files are handed over in; `None`: they go inline.
+    fn staging_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// How long sending `msg` may take.
+    fn timeout(&self, msg: &OutboundMessage) -> Duration {
+        let _ = msg;
+        ATTEMPT_TIMEOUT
     }
 
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError>;
@@ -151,6 +230,37 @@ pub trait ChannelAdapter: Send + Sync {
         Err(ChannelError::Unsupported("edit"))
     }
 
+    /// Takes a message back (the `delete` capability).
+    async fn delete(&self, target: &SentMessageRef) -> Result<(), ChannelError> {
+        let _ = target;
+        Err(ChannelError::Unsupported("delete messages"))
+    }
+
+    /// Shows that Oort is at work for a few seconds (the `typing` capability). `action`:
+    /// `typing`, `upload_file`, `upload_photo` or `record_voice`.
+    async fn typing(&self, target: &ChannelTarget, action: &str) -> Result<(), ChannelError> {
+        let _ = (target, action);
+        Err(ChannelError::Unsupported("show typing"))
+    }
+
+    /// Puts an emoji on a message, or takes it off (the `reactions` capability).
+    async fn react(
+        &self,
+        target: &SentMessageRef,
+        emoji: &str,
+        remove: bool,
+    ) -> Result<(), ChannelError> {
+        let _ = (target, emoji, remove);
+        Err(ChannelError::Unsupported("react"))
+    }
+
+    /// Hands over a request of `/api/channels/{id}/webhook` (the `webhook` capability); the
+    /// answer has `status`, `headers` and `body`.
+    async fn webhook(&self, request: &Value) -> Result<Value, ChannelError> {
+        let _ = request;
+        Err(ChannelError::Unsupported("take webhooks"))
+    }
+
     /// Run by `POST /api/channels/{id}/test` before the test message is sent.
     async fn health_check(&self) -> Result<(), ChannelError> {
         Ok(())
@@ -176,7 +286,64 @@ pub struct Capabilities {
     pub stickers: bool,
     /// Native streaming (#219).
     pub stream: bool,
+    // The rest (#282) is left out of the JSON when absent, as before they existed.
+    /// Files both ways.
+    #[serde(skip_serializing_if = "not")]
+    pub attachments: bool,
+    #[serde(skip_serializing_if = "not")]
+    pub typing: bool,
+    #[serde(skip_serializing_if = "not")]
+    pub delete: bool,
+    /// Voice messages both ways.
+    #[serde(skip_serializing_if = "not")]
+    pub voice: bool,
+    #[serde(skip_serializing_if = "not")]
+    pub reactions: bool,
+    #[serde(skip_serializing_if = "not")]
+    pub webhook: bool,
+    /// Registers Oort's chat commands with the platform.
+    #[serde(skip_serializing_if = "not")]
+    pub commands: bool,
 }
+
+fn not(b: &bool) -> bool {
+    !b
+}
+
+impl Capabilities {
+    /// Of a plugin's `[[channels]]`.
+    pub fn declared(c: &oort_plugins::ChannelDecl) -> Self {
+        Self {
+            send: true,
+            edit: c.has("edit"),
+            inbound: c.has("inbound"),
+            stickers: c.has("stickers"),
+            stream: c.has("stream"),
+            attachments: c.has("attachments"),
+            typing: c.has("typing"),
+            delete: c.has("delete"),
+            voice: c.has("voice"),
+            reactions: c.has("reactions"),
+            webhook: c.has("webhook"),
+            commands: c.has("commands"),
+        }
+    }
+}
+
+const LOOPBACK_CAPABILITIES: Capabilities = Capabilities {
+    send: true,
+    edit: true,
+    inbound: true,
+    stickers: true,
+    stream: false,
+    attachments: true,
+    typing: false,
+    delete: true,
+    voice: false,
+    reactions: true,
+    webhook: false,
+    commands: false,
+};
 
 /// One entry of `GET /api/channels/kinds`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -202,13 +369,7 @@ fn loopback_kind() -> KindInfo {
         kind: LOOPBACK.into(),
         name: "Loopback Bridge (Dev)".into(),
         source: "builtin".into(),
-        capabilities: Capabilities {
-            send: true,
-            edit: true,
-            inbound: true,
-            stickers: true,
-            stream: false,
-        },
+        capabilities: LOOPBACK_CAPABILITIES,
         modes: vec!["notify_only", "bidirectional"],
         config_schema: json!({
             "type": "object",
@@ -236,9 +397,7 @@ fn web_kind() -> KindInfo {
         capabilities: Capabilities {
             send: true,
             edit: true,
-            inbound: false,
-            stickers: false,
-            stream: false,
+            ..Default::default()
         },
         modes: vec!["notify_only"],
         config_schema: json!({ "type": "object", "additionalProperties": false }),
@@ -272,13 +431,7 @@ pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
                 kind: c.kind.clone(),
                 name: c.display_name().to_string(),
                 source: format!("plugin:{}", p.plugin.id()),
-                capabilities: Capabilities {
-                    send: true,
-                    edit: c.has("edit"),
-                    inbound,
-                    stickers: c.has("stickers"),
-                    stream: c.has("stream"),
-                },
+                capabilities: Capabilities::declared(c),
                 modes: if inbound {
                     vec!["notify_only", "bidirectional"]
                 } else {
@@ -304,6 +457,9 @@ pub struct LoopbackRecord {
     pub message: OutboundMessage,
     /// Times the message was edited.
     pub edits: u32,
+    /// The message was taken back.
+    #[serde(skip_serializing_if = "not")]
+    pub deleted: bool,
     pub at: i64,
 }
 
@@ -312,15 +468,33 @@ const OUTBOX: usize = 100;
 
 /// The loopback channels' outboxes, by channel id (in memory only).
 #[derive(Default)]
-pub struct LoopbackOutbox(Mutex<BTreeMap<String, Vec<LoopbackRecord>>>);
+pub struct LoopbackOutbox(
+    Mutex<BTreeMap<String, Vec<LoopbackRecord>>>,
+    /// Emoji on received messages, by channel and message.
+    Mutex<BTreeMap<(String, String), Vec<String>>>,
+);
 
 impl LoopbackOutbox {
     pub fn list(&self, channel_id: &str) -> Vec<LoopbackRecord> {
         self.lock().get(channel_id).cloned().unwrap_or_default()
     }
 
+    /// The reactions Oort put on the messages of a channel, by message id.
+    pub fn reactions(&self, channel_id: &str) -> BTreeMap<String, Vec<String>> {
+        self.lock_reactions()
+            .iter()
+            .filter(|((c, _), _)| c == channel_id)
+            .map(|((_, m), e)| (m.clone(), e.clone()))
+            .collect()
+    }
+
     pub fn forget(&self, channel_id: &str) {
         self.lock().remove(channel_id);
+        self.lock_reactions().retain(|(c, _), _| c != channel_id);
+    }
+
+    fn lock_reactions(&self) -> std::sync::MutexGuard<'_, BTreeMap<(String, String), Vec<String>>> {
+        self.1.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<LoopbackRecord>>> {
@@ -337,12 +511,8 @@ pub struct LoopbackAdapter {
 
 #[async_trait]
 impl ChannelAdapter for LoopbackAdapter {
-    fn stickers(&self) -> bool {
-        true
-    }
-
-    fn can_edit(&self) -> bool {
-        true
+    fn capabilities(&self) -> Capabilities {
+        LOOPBACK_CAPABILITIES
     }
 
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {
@@ -359,6 +529,7 @@ impl ChannelAdapter for LoopbackAdapter {
             message_id: id.clone(),
             message: msg.clone(),
             edits: 0,
+            deleted: false,
             at: crate::now_ms(),
         });
         Ok(SentMessageRef {
@@ -383,6 +554,38 @@ impl ChannelAdapter for LoopbackAdapter {
             .ok_or_else(|| ChannelError::Delivery("no such message".into()))?;
         rec.message = msg.clone();
         rec.edits += 1;
+        Ok(())
+    }
+
+    async fn delete(&self, target: &SentMessageRef) -> Result<(), ChannelError> {
+        let mut all = self.outbox.lock();
+        let rec = all.get_mut(&self.channel_id).and_then(|l| {
+            l.iter_mut()
+                .find(|r| r.message_id == target.platform_message_id)
+        });
+        match rec {
+            Some(rec) => rec.deleted = true,
+            None => return Err(ChannelError::Delivery("no such message".into())),
+        }
+        Ok(())
+    }
+
+    async fn react(
+        &self,
+        target: &SentMessageRef,
+        emoji: &str,
+        remove: bool,
+    ) -> Result<(), ChannelError> {
+        let key = (self.channel_id.clone(), target.platform_message_id.clone());
+        let mut all = self.outbox.lock_reactions();
+        if all.len() >= OUTBOX * 10 && !all.contains_key(&key) {
+            all.pop_first();
+        }
+        let on = all.entry(key).or_default();
+        on.retain(|e| e != emoji);
+        if !remove {
+            on.push(emoji.to_string());
+        }
         Ok(())
     }
 

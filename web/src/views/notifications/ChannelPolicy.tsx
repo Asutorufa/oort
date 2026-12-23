@@ -1,7 +1,7 @@
 /** `chat_policy_json` of a bidirectional channel and the chats bound to sessions (#98). */
 import { useEffect, useState } from "react";
 import { presets as presetsApi, providers as providersApi } from "../../api";
-import { channels as api, type Channel, type ChannelBinding, type ChatPolicy, type DefaultApproval, type GroupPolicy, type StreamMode } from "../../api/notifications";
+import { channels as api, type AutoSwitch, type Channel, type ChannelBinding, type ChannelKind, type ChatPolicy, type DefaultApproval, type GroupPolicy, type StreamMode, type VoiceReplies } from "../../api/notifications";
 import { acp as acpApi } from "../../api/acp";
 import { projects as projectsApi } from "../../api/projects";
 import { useToast } from "../../components/common/Toast";
@@ -84,7 +84,7 @@ function useTargets() {
   return targets;
 }
 
-export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (policy: ChatPolicy) => void }) {
+export function ChannelPolicy({ channel, kind, onSave }: { channel: Channel; kind: ChannelKind | undefined; onSave: (policy: ChatPolicy) => void }) {
   const t = useT();
   const policy = channel.chat_policy;
   const { presets, projects, providers, agents } = useTargets();
@@ -193,6 +193,46 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
           <span className="ch-hint">{t("ch.streamIntervalHint")}</span>
         </label>
       </div>
+      {(kind?.capabilities.reactions || kind?.capabilities.voice) && (
+        <div className="ch-grid three">
+          {kind.capabilities.reactions && (
+            <div className="ch-field">
+              <span className="ch-label">{t("ch.ackReactions")}</span>
+              <Select<AutoSwitch>
+                ariaLabel={t("ch.ackReactions")}
+                value={policy.ack_reactions ?? "auto"}
+                onChange={(ack_reactions) => save({ ack_reactions })}
+                options={(["auto", "off"] as const).map((v) => ({ value: v, label: t(`ch.switch.${v}`) }))}
+              />
+              <span className="ch-hint">{t("ch.ackReactionsHint")}</span>
+            </div>
+          )}
+          {kind.capabilities.voice && (
+            <>
+              <div className="ch-field">
+                <span className="ch-label">{t("ch.voiceInput")}</span>
+                <Select<AutoSwitch>
+                  ariaLabel={t("ch.voiceInput")}
+                  value={policy.voice_input ?? "auto"}
+                  onChange={(voice_input) => save({ voice_input })}
+                  options={(["auto", "off"] as const).map((v) => ({ value: v, label: t(`ch.switch.${v}`) }))}
+                />
+                <span className="ch-hint">{t("ch.voiceInputHint")}</span>
+              </div>
+              <div className="ch-field">
+                <span className="ch-label">{t("ch.voiceReplies")}</span>
+                <Select<VoiceReplies>
+                  ariaLabel={t("ch.voiceReplies")}
+                  value={policy.voice_replies ?? "off"}
+                  onChange={(voice_replies) => save({ voice_replies })}
+                  options={(["off", "voice", "always"] as const).map((v) => ({ value: v, label: t(`ch.voiceReplies.${v}`) }))}
+                />
+                <span className="ch-hint">{t("ch.voiceRepliesHint")}</span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
       <div className="ch-grid two">
         <div className="ch-field">
           <span className="ch-label">{t("ch.defaultPreset")}</span>

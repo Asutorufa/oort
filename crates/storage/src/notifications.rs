@@ -132,6 +132,8 @@ pub trait NotificationStore: Send + Sync {
         session_id: &str,
         call_id: Option<&str>,
     ) -> Result<Vec<Notification>, StoreError>;
+    /// Marks one notification as answered. `None` when it is gone or was answered already.
+    async fn resolve_notification(&self, id: &str) -> Result<Option<Notification>, StoreError>;
 }
 
 #[async_trait]
@@ -171,6 +173,27 @@ pub trait ChannelStore: Send + Sync {
         channel_id: &str,
         platform_message_id: &str,
     ) -> Result<Option<String>, StoreError>;
+    /// What `/preset` and `/project` chose in a chat (nothing by default).
+    async fn chat_settings(
+        &self,
+        channel_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+    ) -> Result<ChatSettings, StoreError>;
+    async fn save_chat_settings(
+        &self,
+        channel_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        s: &ChatSettings,
+    ) -> Result<(), StoreError>;
+}
+
+/// A chat's own defaults for its next `/new` (#282).
+#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
+pub struct ChatSettings {
+    pub preset_id: Option<String>,
+    pub project_id: Option<String>,
 }
 
 /// A message a channel sent for a notification.
@@ -324,6 +347,18 @@ impl NotificationStore for SqliteSessionStore {
         .bind(call_id)
         .bind(call_id)
         .fetch_all(&self.write_pool)
+        .await
+        .map_err(classify)
+    }
+
+    async fn resolve_notification(&self, id: &str) -> Result<Option<Notification>, StoreError> {
+        sqlx::query_as(
+            "UPDATE notifications SET resolved_at = ?, is_read = 1 \
+             WHERE id = ? AND resolved_at IS NULL RETURNING *",
+        )
+        .bind(now_ms())
+        .bind(id)
+        .fetch_optional(&self.write_pool)
         .await
         .map_err(classify)
     }
@@ -547,6 +582,52 @@ impl ChannelStore for SqliteSessionStore {
         .fetch_optional(&self.read_pool)
         .await
         .map_err(classify)
+    }
+
+    async fn chat_settings(
+        &self,
+        channel_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+    ) -> Result<ChatSettings, StoreError> {
+        sqlx::query_as(
+            "SELECT preset_id, project_id FROM channel_chat_settings \
+             WHERE channel_id = ? AND chat_id = ? AND thread_id = ?",
+        )
+        .bind(channel_id)
+        .bind(chat_id)
+        .bind(thread_id)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(classify)
+        .map(Option::unwrap_or_default)
+    }
+
+    async fn save_chat_settings(
+        &self,
+        channel_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        s: &ChatSettings,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO channel_chat_settings \
+             (channel_id, chat_id, thread_id, preset_id, project_id, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (channel_id, chat_id, thread_id) DO UPDATE SET \
+             preset_id = excluded.preset_id, project_id = excluded.project_id, \
+             updated_at = excluded.updated_at",
+        )
+        .bind(channel_id)
+        .bind(chat_id)
+        .bind(thread_id)
+        .bind(&s.preset_id)
+        .bind(&s.project_id)
+        .bind(now_ms())
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)
+        .map(|_| ())
     }
 }
 

@@ -5,8 +5,8 @@
 Every route is under `/api`. Requests and answers are JSON; streams are Server-Sent Events. The
 JSON contract is in `crates/server/src/api.rs` and `config_api.rs` and is mirrored by the types in
 `web/src/types` and the clients in `web/src/api`. The API has no login of its own: put it behind
-a reverse proxy that only forwards `/api/webhooks/` if the server is reachable from the
-internet. Feature pages list their own routes too ([plugins](plugins.md),
+a reverse proxy that only forwards `/api/webhooks/` (and `/api/channels/<id>/webhook` of plugin
+channels that take webhooks) if the server is reachable from the internet. Feature pages list their own routes too ([plugins](plugins.md),
 [automation](automation.md), [notifications](notifications.md), [external agents](external-agents.md)).
 
 ## API
@@ -38,9 +38,10 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `GET /api/notifications/events?client_id=` | SSE: `reset` (with counts, then reload), `created`, `updated`, `removed`; the tab's focus ends with it |
 | `PUT /api/notifications/focus` | `{client_id, session_id, visible}`: the session a tab shows in the foreground (75 s unless said again) |
 | `POST /api/notifications/:id/approve`, `POST /api/notifications/:id/deny` | Answers the approval request of a `needs_approval` item (409 once answered) |
-| `GET /api/channels/kinds`, `GET / POST /api/channels`, `GET / PATCH / DELETE /api/channels/:id`, `POST /api/channels/:id/test` | IM channels (#98): `{name, kind, mode, enabled, config, rules, chat_policy}`; secrets masked on `GET`; views add `health` and, for plugin kinds, `runtime` |
+| `GET /api/channels/kinds`, `GET / POST /api/channels`, `GET / PATCH / DELETE /api/channels/:id`, `POST /api/channels/:id/test` | IM channels (#98): `{name, kind, mode, enabled, config, rules, chat_policy}`; secrets masked on `GET`; views add `health`, for plugin kinds `runtime`, and for kinds with the `webhook` capability `webhook_url` |
 | `GET /api/channels/:id/bindings`, `DELETE /api/channels/:id/bindings/:binding` | Chats bound to sessions, and unbinding |
-| `POST /api/channels/:id/inbound`, `GET /api/channels/:id/outbox` | Loopback channels only: an inbound `{"type": "message" \| "action", …}` event → `{accepted, reason, session_id, replies}`; what was delivered |
+| `GET / POST /api/channels/:id/webhook`, `/api/channels/:id/webhook/*rest` | A platform's HTTP request, handed to the channel's plugin (#282); its answer is the response. 404 unless the channel is enabled and its kind takes webhooks; at most 2 MiB (413) and 10 s |
+| `POST /api/channels/:id/inbound`, `GET /api/channels/:id/outbox` | Loopback channels only: an inbound `{"type": "message" \| "action" \| "message_edited" \| "message_deleted" \| "reaction", …}` event → `{accepted, reason, session_id, replies}`; what was delivered |
 | `POST /api/webhooks/:id` | Ingress for events, verified per trigger → 202 `{delivery_id, status}` |
 | `GET /api/plugins`, `POST /api/plugins/{install,link,reload}`, `POST /api/plugins/:id/{enable,disable,update}`, `DELETE /api/plugins/:id` | Plugins (#43): `install` takes a Git `url`, `link` a local `path`, `enable` the `digest` of the reviewed commands (409 when it no longer matches) |
 | `GET /api/plugins/renderers`, `GET /api/plugins/:id/renderer?tool=` | Sandboxed renderers of the active plugins, and one renderer's HTML |

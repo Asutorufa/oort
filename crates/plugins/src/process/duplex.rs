@@ -1,8 +1,9 @@
 //! Channel plugins (#98): one long-lived process per channel, speaking NDJSON both ways.
 //!
 //! Oort writes requests with an `id` and a `method` (`init`, `send`, `edit`, `health_check`,
-//! `shutdown`); the process answers each with the same `id` and `"ok": true` (or
-//! `"ok": false, "error": …`). Lines without an `id` are the process's own:
+//! `shutdown`, and what the channel's capabilities add); the process answers each with the same
+//! `id` and `"ok": true` (or `"ok": false, "error": …`, with `retryable` and `retry_after_ms`
+//! when it knows). Lines without an `id` are the process's own:
 //! `{"event": "inbound", "payload": …}` goes to [`DuplexProcess::start`]'s receiver, anything
 //! else is ignored. A supervisor task starts the process, sends `init` (with the channel's
 //! configuration, secrets resolved, so they never show in arguments or logs), and starts it
@@ -103,6 +104,8 @@ struct Shared {
     phase: Mutex<Option<Phase>>,
     /// The last line the process wrote to stderr.
     stderr: Mutex<String>,
+    /// What the process answered `init` with.
+    init: Mutex<Value>,
     next_id: AtomicU64,
 }
 
@@ -133,11 +136,20 @@ pub struct DuplexProcess {
 impl DuplexProcess {
     /// Starts supervising; the receiver gets each `inbound` event's `payload`.
     pub fn start(spec: DuplexSpec) -> (Self, mpsc::Receiver<Value>) {
+        Self::start_with(spec, Vec::new())
+    }
+
+    /// Like [`Self::start`]; `setup` are requests (method and parameters) sent each time `init`
+    /// went well. One that fails is logged only.
+    pub fn start_with(
+        spec: DuplexSpec,
+        setup: Vec<(String, Value)>,
+    ) -> (Self, mpsc::Receiver<Value>) {
         let (tx, rx) = mpsc::channel(INBOUND_BUFFER);
         let shared = Arc::new(Shared::default());
         shared.set(Phase::Starting);
         let (stop, stopped) = watch::channel(false);
-        let task = tokio::spawn(supervise(spec, shared.clone(), tx, stopped));
+        let task = tokio::spawn(supervise(spec, setup, shared.clone(), tx, stopped));
         let p = Self {
             shared,
             stop,
@@ -161,6 +173,11 @@ impl DuplexProcess {
     /// The last line the process wrote to stderr.
     pub fn last_stderr(&self) -> String {
         lock(&self.shared.stderr).clone()
+    }
+
+    /// What the process answered `init` with last (`null` before that).
+    pub fn init_answer(&self) -> Value {
+        lock(&self.shared.init).clone()
     }
 
     /// One request; `params` are merged into it. Answers only while the process is healthy.
@@ -244,13 +261,21 @@ async fn call_on(
     if answer.get("ok") == Some(&Value::Bool(true)) {
         return Ok(answer);
     }
-    Err(RunError::Refused(
-        answer
-            .get("error")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("`{method}` failed without saying why")),
-    ))
+    let message = answer
+        .get("error")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("`{method}` failed without saying why"));
+    let retryable = answer.get("retryable").and_then(Value::as_bool);
+    let retry_after_ms = answer.get("retry_after_ms").and_then(Value::as_u64);
+    Err(match (retryable, retry_after_ms) {
+        (None, None) => RunError::Refused(message),
+        _ => RunError::Retry {
+            message,
+            retryable,
+            retry_after_ms,
+        },
+    })
 }
 
 /// Spawns the process and its readers; `done` turns true when its stdout ends.
@@ -323,8 +348,18 @@ fn open(
     Ok((running, conn, done))
 }
 
+/// Sends the set-up requests one after the other.
+async fn set_up(spec: &DuplexSpec, setup: &[(String, Value)], shared: &Shared, conn: &Conn) {
+    for (method, params) in setup {
+        if let Err(e) = call_on(shared, conn, method, params.clone(), spec.timeout).await {
+            tracing::warn!(plugin = %spec.plugin_id, %method, error = %e, "channel set-up failed");
+        }
+    }
+}
+
 async fn supervise(
     spec: DuplexSpec,
+    setup: Vec<(String, Value)>,
     shared: Arc<Shared>,
     inbound: mpsc::Sender<Value>,
     mut stop: watch::Receiver<bool>,
@@ -340,12 +375,18 @@ async fn supervise(
                     .await
                 {
                     Err(e) => format!("init: {e}"),
-                    Ok(_) => {
+                    Ok(answer) => {
+                        *lock(&shared.init) = answer;
                         shared.set(Phase::Healthy);
                         failures = 0;
                         let stopping = tokio::select! {
                             _ = done.wait_for(|d| *d) => false,
                             _ = stop.changed() => true,
+                            // Never ends the wait itself.
+                            _ = async {
+                                set_up(&spec, &setup, &shared, &conn).await;
+                                std::future::pending::<()>().await
+                            } => false,
                         };
                         if stopping {
                             let _ = call_on(&shared, &conn, "shutdown", Value::Null, GRACE).await;

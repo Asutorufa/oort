@@ -41,6 +41,14 @@ pub enum RunError {
     /// A channel process answered `"ok": false`.
     #[error("{0}")]
     Refused(String),
+    /// The same, saying whether and when to try again (#282).
+    #[error("{message}")]
+    Retry {
+        message: String,
+        /// `false`: it will never work.
+        retryable: Option<bool>,
+        retry_after_ms: Option<u64>,
+    },
 }
 
 fn suffix(stderr: &str) -> String {

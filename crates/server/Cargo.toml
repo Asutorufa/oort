@@ -77,4 +77,5 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 reqwest = { workspace = true, features = ["http2", "multipart"] }
 sqlx = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 url = { workspace = true }

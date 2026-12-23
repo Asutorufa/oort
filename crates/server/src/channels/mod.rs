@@ -9,19 +9,33 @@
 //! - [`api`] serves `/api/notifications*` (with an SSE stream) and `/api/channels*`.
 //!
 //! - [`runtime`] runs the processes of plugin channels (`[[channels]]`, duplex NDJSON).
+//! - [`delivery`] sends one message (split, retried, with files from [`media`]); [`stream`],
+//!   [`presence`] and [`voice`] are the other ways a turn shows in a chat.
+//! - [`questions`] puts what running tools ask into chats, [`webhook`] hands HTTP requests to
+//!   channel processes.
 //!
 //! Concrete platforms (Telegram, Slack, webhooks …) are not built in: they are plugins. The
 //! `loopback` adapter stands in for them in tests and development.
 
 pub mod adapter;
 mod api;
+mod chunk;
+mod commands;
+mod delivery;
 pub mod dispatch;
+mod events;
 pub mod inbound;
+pub mod media;
+mod presence;
+mod questions;
+mod recent;
 pub mod rules;
 pub mod runtime;
 pub mod scope;
 mod stickers;
 mod stream;
+mod voice;
+mod webhook;
 
 #[cfg(test)]
 mod tests;
@@ -112,6 +126,13 @@ pub struct ChannelHub {
     pub runtime: runtime::Runtime,
     /// Browser tab → the session it shows in the foreground, until when.
     focus: Mutex<BTreeMap<String, (String, Instant)>>,
+    questions: questions::Questions,
+    recent: recent::RecentMessages,
+    activity: presence::Activity,
+    acks: presence::Acks,
+    spoken: voice::Spoken,
+    listings: commands::Listings,
+    webhooks: webhook::Limit,
 }
 
 impl ChannelHub {
@@ -123,6 +144,13 @@ impl ChannelHub {
             outbox: Arc::default(),
             runtime: Default::default(),
             focus: Mutex::default(),
+            questions: Default::default(),
+            recent: Default::default(),
+            activity: Default::default(),
+            acks: Default::default(),
+            spoken: Default::default(),
+            listings: Default::default(),
+            webhooks: Default::default(),
         }
     }
 

@@ -60,6 +60,15 @@ pub enum TapNotice {
     CallSettled {
         call_id: String,
     },
+    /// A running tool asks the user something (#282).
+    QuestionAsked {
+        request_id: String,
+        request: oort_agent::ElicitationRequest,
+    },
+    /// Answered, withdrawn or timed out.
+    QuestionSettled {
+        request_id: String,
+    },
 }
 
 pub struct MissionTap {
@@ -159,6 +168,19 @@ impl MissionTap {
                 AgentEvent::ToolFinished { result } => Some(TapNotice::CallSettled {
                     call_id: result.tool_call_id.clone(),
                 }),
+                AgentEvent::ElicitationRequested {
+                    request_id,
+                    request,
+                    ..
+                } => Some(TapNotice::QuestionAsked {
+                    request_id: request_id.clone(),
+                    request: request.clone(),
+                }),
+                AgentEvent::ElicitationResolved { request_id } => {
+                    Some(TapNotice::QuestionSettled {
+                        request_id: request_id.clone(),
+                    })
+                }
                 _ => None,
             },
             // A loop that fails mid-turn (a turn that ended already was forgotten).

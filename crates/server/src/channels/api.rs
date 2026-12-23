@@ -48,6 +48,7 @@ pub fn routes() -> Router<AppState> {
         .route("/channels/{id}/bindings/{binding}", delete(unbind))
         .route("/channels/{id}/inbound", post(inbound))
         .route("/channels/{id}/outbox", get(outbox))
+        .merge(super::webhook::routes())
 }
 
 // ----- notifications -------------------------------------------------------------------------
@@ -243,6 +244,9 @@ struct ChannelView {
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime: Option<RuntimeView>,
     binding_count: usize,
+    /// Where its platform sends requests, for kinds with the `webhook` capability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    webhook_url: Option<String>,
     created_at: i64,
     updated_at: i64,
 }
@@ -286,6 +290,10 @@ async fn view(m: &SessionManager, kinds: &[KindInfo], rec: ChannelRecord) -> Cha
         health,
         runtime,
         binding_count,
+        webhook_url: kinds
+            .iter()
+            .any(|k| k.kind == rec.kind && k.capabilities.webhook)
+            .then(|| super::webhook::url(m, &rec.id)),
         id: rec.id,
         name: rec.name,
         kind: rec.kind,
@@ -467,6 +475,7 @@ async fn delete_channel(
     hub.store.delete_channel(&id).await?;
     hub.outbox.forget(&id);
     super::runtime::reconcile(&m).await;
+    super::media::remove_staging(&super::media::staging_dir(&m, &id));
     Ok(StatusCode::NO_CONTENT)
 }
 

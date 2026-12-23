@@ -128,10 +128,7 @@ fn kinds_no_active_plugin_provides_are_refused() {
         source: "plugin:demo".into(),
         capabilities: Capabilities {
             send: true,
-            edit: false,
-            inbound: false,
-            stickers: false,
-            stream: false,
+            ..Default::default()
         },
         modes: vec!["notify_only"],
         config_schema: json!({"type": "object"}),

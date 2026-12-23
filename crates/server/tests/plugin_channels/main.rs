@@ -2,7 +2,9 @@
 //! from `init` to remote approvals, and the processes following channel and plugin changes.
 #![cfg(unix)]
 
+#[path = "../common/mod.rs"]
 mod common;
+mod rich;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -563,6 +563,21 @@ impl AttachmentStore for Routed<dyn AttachmentStore> {
         self.disk.private_dir()
     }
 
+    fn channel_staging_dir(&self) -> PathBuf {
+        self.disk.channel_staging_dir()
+    }
+
+    async fn deliverables_since(
+        &self,
+        session_id: &str,
+        since_ms: i64,
+    ) -> Result<Vec<Attachment>, StoreError> {
+        self.of_session(Some(session_id))
+            .await?
+            .deliverables_since(session_id, since_ms)
+            .await
+    }
+
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError> {
         self.disk.sweep_unsent_attachments(max_age_ms).await
     }
