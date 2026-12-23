@@ -4,9 +4,11 @@
 //! indexed by `oort-storage`. Sessions of the project get a compact manifest inside
 //! `<project>` (frozen at creation, so the prompt prefix stays cacheable) and two read-only
 //! tools, `search_project_docs` and `read_project_doc`, to fetch excerpts on demand.
+//!
+//! The REST API is the server's (`project_docs_api.rs`).
 
-pub mod api;
 pub mod chunk;
+mod error;
 pub mod extract;
 pub mod tools;
 
@@ -16,7 +18,7 @@ use oort_storage::project_docs::{NewProjectDocument, ProjectDocStore, ProjectDoc
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::api::ApiError;
+pub use error::DocsError;
 
 /// Largest single upload.
 pub const MAX_DOCUMENT_BYTES: usize = 25 * 1024 * 1024;
@@ -81,18 +83,18 @@ pub async fn ingest(
     store: Arc<dyn ProjectDocStore>,
     project_id: &str,
     upload: Upload,
-) -> Result<Ingested, ApiError> {
+) -> Result<Ingested, DocsError> {
     let filename = upload.filename.trim().to_string();
     if filename.is_empty() || filename.len() > 255 {
-        return Err(ApiError::BadRequest(
+        return Err(DocsError::BadRequest(
             "a document needs a filename of at most 255 bytes".into(),
         ));
     }
     if upload.bytes.is_empty() {
-        return Err(ApiError::BadRequest(format!("`{filename}` is empty")));
+        return Err(DocsError::BadRequest(format!("`{filename}` is empty")));
     }
     if upload.bytes.len() > MAX_DOCUMENT_BYTES {
-        return Err(ApiError::BadRequest(format!(
+        return Err(DocsError::BadRequest(format!(
             "`{filename}` is larger than {} MB",
             MAX_DOCUMENT_BYTES / (1024 * 1024)
         )));
@@ -108,7 +110,7 @@ pub async fn ingest(
         .map(|d| d.size_bytes)
         .sum();
     if used + upload.bytes.len() as i64 > MAX_PROJECT_BYTES {
-        return Err(ApiError::BadRequest(format!(
+        return Err(DocsError::BadRequest(format!(
             "the project's knowledge base is limited to {} MB",
             MAX_PROJECT_BYTES / (1024 * 1024)
         )));
@@ -227,7 +229,7 @@ pub fn manifest_section(docs: &[ProjectDocument]) -> Option<String> {
 pub async fn resolve_document(
     scope: &ProjectDocsScope,
     reference: &str,
-) -> Result<ProjectDocument, ApiError> {
+) -> Result<ProjectDocument, DocsError> {
     let reference = reference.trim();
     match scope
         .store
@@ -245,7 +247,7 @@ pub async fn resolve_document(
     docs.into_iter()
         .filter(|d| d.filename == reference)
         .max_by_key(|d| d.is_ready())
-        .ok_or_else(|| ApiError::BadRequest(format!("no project document `{reference}`")))
+        .ok_or_else(|| DocsError::BadRequest(format!("no project document `{reference}`")))
 }
 
 /// Renders a `@doc:<filename>` mention. With the knowledge tools the block only points at the
@@ -254,10 +256,10 @@ pub async fn render_doc_mention(
     scope: &ProjectDocsScope,
     reference: &str,
     tools_available: bool,
-) -> Result<String, ApiError> {
+) -> Result<String, DocsError> {
     let doc = resolve_document(scope, reference).await?;
     if !doc.is_ready() {
-        return Err(ApiError::BadRequest(format!(
+        return Err(DocsError::BadRequest(format!(
             "project document `{}` is not indexed ({})",
             doc.filename, doc.status
         )));
@@ -327,13 +329,13 @@ fn doc_query(query: &str) -> String {
         .unwrap_or(if q == "doc" { String::new() } else { q })
 }
 
-/// Ready documents of a project matching an `@` query, as `@doc:<filename>` candidates.
-pub async fn mention_entries(
+/// Ready documents of a project matching an `@` query.
+pub async fn matching_documents(
     store: &dyn ProjectDocStore,
     project_id: &str,
     query: &str,
     limit: usize,
-) -> Vec<crate::mentions::WorkspaceFileEntry> {
+) -> Vec<ProjectDocument> {
     let Ok(docs) = store.list_project_documents(project_id).await else {
         return Vec::new();
     };
@@ -346,19 +348,6 @@ pub async fn mention_entries(
                 || d.title.to_lowercase().contains(&needle)
         })
         .take(limit)
-        .map(|d| crate::mentions::WorkspaceFileEntry {
-            path: format!("doc:{}", d.filename),
-            size_bytes: d.size_bytes.max(0) as u64,
-            kind: "project_doc",
-            root: None,
-            server: None,
-            uri: Some(d.id),
-            mime_type: Some(d.mime_type),
-            description: Some(d.title),
-            session: None,
-            chunk_count: Some(d.chunk_count),
-            context: None,
-        })
         .collect()
 }
 

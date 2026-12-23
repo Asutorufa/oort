@@ -47,7 +47,7 @@ pub mod plan_mode;
 pub mod plugins;
 pub mod pool;
 pub mod preset_roots;
-pub mod project_docs;
+pub mod project_docs_api;
 pub mod projects_api;
 pub mod registry;
 pub mod routes;

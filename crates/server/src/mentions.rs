@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use oort_mcp::ReadResourceResult;
+use oort_storage::project_docs::ProjectDocStore;
 use oort_workbench::NamedLocalRoot;
 use serde::Serialize;
 
@@ -535,7 +536,7 @@ pub async fn render_mentions_multi_root_with_sessions(
                 ApiError::BadRequest("@doc mentions need a session in a project".into())
             })?;
             blocks.push(
-                crate::project_docs::render_doc_mention(scope, doc_ref, ctx.project_doc_tools)
+                oort_project_docs::render_doc_mention(scope, doc_ref, ctx.project_doc_tools)
                     .await?,
             );
             continue;
@@ -650,4 +651,30 @@ pub async fn render_mentions_multi_root_with_sessions(
         ));
     }
     Ok(blocks)
+}
+
+/// Ready documents of a project matching an `@` query, as `@doc:<filename>` candidates.
+pub async fn project_doc_entries(
+    store: &dyn ProjectDocStore,
+    project_id: &str,
+    query: &str,
+    limit: usize,
+) -> Vec<WorkspaceFileEntry> {
+    oort_project_docs::matching_documents(store, project_id, query, limit)
+        .await
+        .into_iter()
+        .map(|d| WorkspaceFileEntry {
+            path: format!("doc:{}", d.filename),
+            size_bytes: d.size_bytes.max(0) as u64,
+            kind: "project_doc",
+            root: None,
+            server: None,
+            uri: Some(d.id),
+            mime_type: Some(d.mime_type),
+            description: Some(d.title),
+            session: None,
+            chunk_count: Some(d.chunk_count),
+            context: None,
+        })
+        .collect()
 }

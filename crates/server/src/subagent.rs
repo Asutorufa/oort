@@ -309,9 +309,9 @@ pub async fn run_subagent(
         .filter(|_| {
             parent_tools
                 .iter()
-                .any(|d| d.name == crate::project_docs::tools::SEARCH_PROJECT_DOCS)
+                .any(|d| d.name == oort_project_docs::tools::SEARCH_PROJECT_DOCS)
         })
-        .map(|project_id| crate::project_docs::ProjectDocsScope {
+        .map(|project_id| oort_project_docs::ProjectDocsScope {
             store: registry.project_docs.clone(),
             project_id,
         });

@@ -973,6 +973,18 @@ impl From<oort_stickers::StickerError> for ApiError {
     }
 }
 
+impl From<oort_project_docs::DocsError> for ApiError {
+    fn from(e: oort_project_docs::DocsError) -> Self {
+        use oort_project_docs::DocsError as E;
+        match e {
+            E::NotFound(m) => Self::NotFound(m),
+            E::BadRequest(m) => Self::BadRequest(m),
+            E::Conflict(m) => Self::Conflict(m),
+            E::Internal(m) => Self::Internal(m),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match self {

@@ -560,7 +560,7 @@ impl SessionManager {
 
         if let Some(project_id) = stored.meta.lineage.project_id.as_deref() {
             out.extend(
-                crate::project_docs::mention_entries(
+                crate::mentions::project_doc_entries(
                     self.registry.project_docs.as_ref(),
                     project_id,
                     query,

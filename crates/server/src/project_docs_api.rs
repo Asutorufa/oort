@@ -14,11 +14,11 @@ use axum::extract::multipart::{Multipart, MultipartError};
 use axum::extract::{DefaultBodyLimit, Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post};
+use oort_project_docs::{DocLimits, Ingested, MAX_DOCUMENT_BYTES, Upload, ingest, limits};
 use oort_storage::project_docs::{DocChunk, DocSearchHit, DocSearchQuery, ProjectDocument};
 use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
 
-use super::{DocLimits, Ingested, MAX_DOCUMENT_BYTES, Upload, ingest, limits};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
@@ -175,7 +175,7 @@ async fn upload_documents(
             .file_name()
             .and_then(crate::attachments::clean_filename)
             .ok_or_else(|| ApiError::BadRequest("every file needs a filename".into()))?;
-        if !allow_secrets && super::extract::looks_like_secret(&filename) {
+        if !allow_secrets && oort_project_docs::extract::looks_like_secret(&filename) {
             return Err(ApiError::Conflict(format!(
                 "`{filename}` looks like a secrets file; confirm to upload it anyway"
             )));

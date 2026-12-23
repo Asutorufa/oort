@@ -403,7 +403,7 @@ pub struct ToolSelection<'a> {
     /// Per-session tracker for lazy nested-directory `AGENTS.md` / `CLAUDE.md` injection (#207).
     pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
     /// Offer `search_project_docs` / `read_project_doc` over this project's documents (#109).
-    pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
+    pub project_docs: Option<oort_project_docs::ProjectDocsScope>,
     /// The Named Bot memory policy (#256); `None` hides every bot's private notebook.
     pub memory: Option<crate::bots::MemoryPolicy>,
     /// A private chat (#278): memory is read-only, and tools that would carry the conversation

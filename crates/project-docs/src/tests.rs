@@ -199,12 +199,12 @@ async fn manifest_and_doc_mentions() {
             .is_err()
     );
 
-    let entries = mention_entries(scope.store.as_ref(), &scope.project_id, "@doc:auth", 10).await;
+    let entries =
+        matching_documents(scope.store.as_ref(), &scope.project_id, "@doc:auth", 10).await;
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "doc:auth-spec-v2.md");
-    assert_eq!(entries[0].kind, "project_doc");
+    assert_eq!(entries[0].filename, "auth-spec-v2.md");
     assert!(
-        mention_entries(scope.store.as_ref(), &scope.project_id, "zzz", 10)
+        matching_documents(scope.store.as_ref(), &scope.project_id, "zzz", 10)
             .await
             .is_empty()
     );

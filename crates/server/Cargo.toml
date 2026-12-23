@@ -34,6 +34,7 @@ oort-mcp = { path = "../mcp" }
 oort-stickers = { path = "../stickers" }
 oort-storage = { path = "../storage" }
 oort-plugins = { path = "../plugins" }
+oort-project-docs = { path = "../project-docs" }
 oort-reviewer = { path = "../reviewer" }
 oort-skills = { path = "../skills" }
 oort-terminal = { path = "../terminal" }
@@ -71,7 +72,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
 jsonschema = { version = "0.63", default-features = false }
-pdf-extract = "0.12"
 libc = "0.2.191"
 url = { workspace = true }
 

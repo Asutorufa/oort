@@ -3172,6 +3172,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oort-project-docs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "oort-agent",
+ "oort-llm",
+ "oort-storage",
+ "oort-tools",
+ "pdf-extract",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "oort-reviewer"
 version = "0.1.0"
 dependencies = [
@@ -3234,6 +3253,7 @@ dependencies = [
  "oort-lsp",
  "oort-mcp",
  "oort-plugins",
+ "oort-project-docs",
  "oort-reviewer",
  "oort-sandbox",
  "oort-skills",
@@ -3244,7 +3264,6 @@ dependencies = [
  "oort-tray",
  "oort-widgets",
  "oort-workbench",
- "pdf-extract",
  "rcgen",
  "regex",
  "reqwest",

@@ -212,7 +212,7 @@ impl Registry {
         if let Some(scope) = &sel.project_docs {
             b = b.add(
                 Namespace::None,
-                Arc::new(crate::project_docs::tools::executor(Some(scope.clone()))),
+                Arc::new(oort_project_docs::tools::executor(Some(scope.clone()))),
             );
         }
         if let Some(scope) = &sel.stickers {
@@ -616,11 +616,11 @@ impl Registry {
                         .filter(|_| {
                             state.tool_snapshot().is_some_and(|t| {
                                 t.iter().any(|d| {
-                                    d.name == crate::project_docs::tools::SEARCH_PROJECT_DOCS
+                                    d.name == oort_project_docs::tools::SEARCH_PROJECT_DOCS
                                 })
                             })
                         })
-                        .map(|project_id| crate::project_docs::ProjectDocsScope {
+                        .map(|project_id| oort_project_docs::ProjectDocsScope {
                             store: self.project_docs.clone(),
                             project_id,
                         }),

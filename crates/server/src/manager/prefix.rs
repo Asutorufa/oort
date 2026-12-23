@@ -56,7 +56,7 @@ pub(super) struct Prefix {
     pub frozen: FrozenToolset,
     pub cfg: SessionConfig,
     pub local_roots: Vec<NamedLocalRoot>,
-    pub project_docs_scope: Option<crate::project_docs::ProjectDocsScope>,
+    pub project_docs_scope: Option<oort_project_docs::ProjectDocsScope>,
 }
 
 impl PrefixSource {
@@ -277,7 +277,7 @@ impl SessionManager {
         };
         let project_docs_scope = project
             .filter(|_| has_tools && project_documents.iter().any(|d| d.is_ready()))
-            .map(|p| crate::project_docs::ProjectDocsScope {
+            .map(|p| oort_project_docs::ProjectDocsScope {
                 store: self.registry.project_docs.clone(),
                 project_id: p.id.clone(),
             });
@@ -361,7 +361,7 @@ impl SessionManager {
                 .map_err(|e| ApiError::Internal(e.to_string()))?;
                 let manifest = project_docs_scope
                     .as_ref()
-                    .and_then(|_| crate::project_docs::manifest_section(&project_documents));
+                    .and_then(|_| oort_project_docs::manifest_section(&project_documents));
                 Some(format_project_prompt(proj, &report, manifest.as_deref()))
             }
             None => None,

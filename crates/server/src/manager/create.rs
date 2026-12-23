@@ -299,7 +299,7 @@ impl SessionManager {
             current_session_id: None,
             project_docs: project
                 .as_ref()
-                .map(|p| crate::project_docs::ProjectDocsScope {
+                .map(|p| oort_project_docs::ProjectDocsScope {
                     store: self.registry.project_docs.clone(),
                     project_id: p.id.clone(),
                 }),
