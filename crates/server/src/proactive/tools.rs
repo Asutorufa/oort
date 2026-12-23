@@ -24,12 +24,14 @@ use crate::registry::Registry;
 pub const SCHEDULE: &str = "schedule_followup";
 pub const LIST: &str = "list_followups";
 pub const CANCEL: &str = "cancel_followup";
+pub const SCRATCHPAD: &str = "outreach_scratchpad";
 pub const SEND: &str = "send_proactive_message";
 
 /// Longest note and topic (characters).
 const MAX_INTENT: usize = 500;
 const MAX_TOPIC: usize = 60;
 const MAX_MESSAGE: usize = 4000;
+pub const MAX_SCRATCHPAD: usize = 4000;
 
 /// Which of the tools a session has.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,12 +78,17 @@ pub fn executor(offer: Offer, reg: &Registry, session: Option<&str>) -> Option<L
     let tools = LocalToolExecutor::new();
     match offer {
         Offer::Nothing => None,
-        Offer::Decide => Some(tools.with_tool(at(Kind::Send))),
+        Offer::Decide => Some(
+            tools
+                .with_tool(at(Kind::Send))
+                .with_tool(at(Kind::Scratchpad)),
+        ),
         Offer::FollowUps => Some(
             tools
                 .with_tool(at(Kind::Schedule))
                 .with_tool(at(Kind::List))
-                .with_tool(at(Kind::Cancel)),
+                .with_tool(at(Kind::Cancel))
+                .with_tool(at(Kind::Scratchpad)),
         ),
     }
 }
@@ -91,6 +98,7 @@ enum Kind {
     Schedule,
     List,
     Cancel,
+    Scratchpad,
     Send,
 }
 
@@ -136,6 +144,20 @@ impl Tool for OutreachTool {
                     "properties": {
                         "id": { "type": "string", "description": "its `id`" },
                         "topic_key": { "type": "string", "description": "or its `topic_key`" }
+                    }
+                }),
+            ),
+            Kind::Scratchpad => ToolDefinition::new(
+                SCRATCHPAD,
+                "Your scratchpad for writing to the user first: what is going on with them, what \
+                 could be worth asking about, what they do not want to hear. You see it each \
+                 time you decide whether to write. Without `text` it returns what is there; \
+                 `text` replaces all of it, so read it first and keep it short. The user can \
+                 read it. Lasting facts belong into memory instead.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "text": { "type": "string", "description": "the whole new content (at most 4000 characters)" }
                     }
                 }),
             ),
@@ -280,6 +302,22 @@ async fn cancel(m: &SessionManager, session: &str, args: &Value) -> Result<Value
     Ok(json!({ "status": "cancelled", "id": f.id }))
 }
 
+async fn scratchpad(m: &SessionManager, session: &str, args: &Value) -> Result<Value, ToolError> {
+    let bot = Bot::of_session(m, session).await.map_err(failed)?;
+    let bot = bot.ok_or_else(|| failed("this session has no bot"))?;
+    let store = &m.registry().bot_state;
+    if args.get("text").is_none_or(Value::is_null) {
+        let text = store.scratchpad(&bot.id).await.map_err(failed)?;
+        return Ok(json!({ "text": text }));
+    }
+    let text = text(args, "text", MAX_SCRATCHPAD)?.unwrap_or_default();
+    store
+        .save_scratchpad(&bot.id, &text)
+        .await
+        .map_err(failed)?;
+    Ok(json!({ "status": "saved" }))
+}
+
 async fn send(m: &Arc<SessionManager>, session: &str, args: &Value) -> Result<Value, ToolError> {
     let text = text(args, "text", MAX_MESSAGE)?
         .ok_or_else(|| invalid("missing string argument `text`"))?;
@@ -307,6 +345,7 @@ impl LocalTool for OutreachTool {
                 json!({ "followups": all.iter().map(|f| shown(f, &bot)).collect::<Vec<_>>() })
             }
             Kind::Cancel => cancel(&m, session, &args).await?,
+            Kind::Scratchpad => scratchpad(&m, session, &args).await?,
             Kind::Send => send(&m, session, &args).await?,
         };
         Ok(ToolOutput::ok(out.to_string()))

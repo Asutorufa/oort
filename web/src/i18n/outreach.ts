@@ -35,6 +35,12 @@ export const outreachEn = {
   "outreach.followups": "Wants to come back to",
   "outreach.postponed": "Postponed",
   "outreach.cancelFollowup": "Cancel: {{intent}}",
+  "outreach.heartbeats": "Looks a day",
+  "outreach.heartbeatsHint": "How often the bot checks by itself whether there is something to say (0–3, at varying times). Each look costs a model call.",
+  "outreach.times": "times",
+  "outreach.nextLook": "Next look {{when}}",
+  "outreach.scratchpad": "Scratchpad",
+  "outreach.scratchpadHint": "What the bot keeps in mind for this. You can change it.",
 } satisfies Record<string, Message>;
 
 export type OutreachKey = keyof typeof outreachEn;
@@ -73,6 +79,12 @@ export const outreachJa: Record<OutreachKey, Message> = {
   "outreach.followups": "あとで声をかけること",
   "outreach.postponed": "延期",
   "outreach.cancelFollowup": "取り消す: {{intent}}",
+  "outreach.heartbeats": "1日に考える回数",
+  "outreach.heartbeatsHint": "話しかけることがないか、ボットが自分から考える回数です(0〜3回、時刻は毎回変わります)。1回ごとにモデルの呼び出しがかかります。",
+  "outreach.times": "回",
+  "outreach.nextLook": "次は{{when}}",
+  "outreach.scratchpad": "メモ帳",
+  "outreach.scratchpadHint": "連絡のためにボットが覚えていることです。書き換えられます。",
 };
 
 export const outreachKo: Record<OutreachKey, Message> = {
@@ -109,4 +121,10 @@ export const outreachKo: Record<OutreachKey, Message> = {
   "outreach.followups": "나중에 다시 물어볼 일",
   "outreach.postponed": "미뤄짐",
   "outreach.cancelFollowup": "취소: {{intent}}",
+  "outreach.heartbeats": "하루에 살펴보는 횟수",
+  "outreach.heartbeatsHint": "말을 걸 일이 있는지 봇이 스스로 살펴보는 횟수입니다(0~3회, 시각은 매번 다름). 한 번마다 모델 호출 비용이 듭니다.",
+  "outreach.times": "회",
+  "outreach.nextLook": "다음: {{when}}",
+  "outreach.scratchpad": "메모장",
+  "outreach.scratchpadHint": "연락을 위해 봇이 기억하는 내용입니다. 고칠 수 있습니다.",
 };

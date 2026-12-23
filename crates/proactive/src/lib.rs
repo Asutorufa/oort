@@ -5,6 +5,7 @@
 
 pub mod clock;
 mod gate;
+pub mod heartbeat;
 pub mod prompt;
 pub mod when;
 

@@ -238,6 +238,7 @@ fn keyword_calls(
             "load_skill",
             // Named in the instructions of every session that has it.
             crate::proactive::tools::SEND,
+            crate::proactive::tools::SCRATCHPAD,
         ]
         .contains(&&*t.name);
         if !session_tool && said.contains(&t.name) && !calls.iter().any(|(n, _)| n == &t.name) {

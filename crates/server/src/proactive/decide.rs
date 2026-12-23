@@ -284,16 +284,21 @@ async fn bundle(
         .outreach
         .recent_outreach(&bot.id, &ChatKey::from(chat), SENT)
         .await?;
+    let planned = m.registry().followups.pending_followups(&bot.id).await?;
+    let time = |(at, text)| Some((DateTime::from_timestamp_millis(at)?, text));
     Ok(Bundle {
         why,
         now,
         tz: bot.tz,
         last_user_at: standing.facts.last_user_at,
         talk,
-        sent: sent
+        sent: sent.into_iter().filter_map(time).collect(),
+        planned: planned
             .into_iter()
-            .filter_map(|(at, text)| Some((DateTime::from_timestamp_millis(at)?, text)))
+            .filter(|f| f.chat() == ChatKey::from(chat))
+            .filter_map(|f| time((f.next_at, f.intent)))
             .collect(),
+        scratchpad: m.registry().bot_state.scratchpad(&bot.id).await?,
     })
 }
 

@@ -16,11 +16,12 @@ reaches the chat and its session.
 | `crates/server/src/proactive/mod.rs` | Looks every 20 s at what is due, one thing at a time per bot |
 | `crates/server/src/proactive/tools.rs` | The bot's tools |
 | `crates/server/src/proactive/followups.rs` | What becomes of a follow-up that is due |
+| `crates/server/src/proactive/heartbeat.rs` | Looks a few times a day |
 | `crates/server/src/proactive/decide.rs` | Asks the bot, in a session of its own |
 | `crates/server/src/proactive/gate.rs` | Collects the facts, asks the limits, sends once per run |
 | `crates/server/src/proactive/api.rs` | `/api/bots/{id}/proactive` |
 | `crates/server/src/channels/outreach.rs` | `/proactive` in a chat |
-| `crates/storage/src/proactive.rs`, `proactive/*.rs` | Tagged messages; settings, chats, mutes, runs and follow-ups |
+| `crates/storage/src/proactive.rs`, `proactive/*.rs` | Tagged messages; settings, chats, mutes, runs, follow-ups, scratchpad |
 | `web/src/views/bots/BotOutreach.tsx` | "Writing first" in the bot editor |
 | `web/src/components/chat/OutreachTurn.tsx` | Shows a recorded message as the bot's own |
 
@@ -85,7 +86,8 @@ delivery gives it back. The chat must also still be as it was when the run began
 session, no new message), or what the bot was about to say is dropped.
 
 `GET /api/bots/{id}/proactive` gives settings, chats and the latest runs; `PUT` changes any part of the
-settings; `POST …/mute` does what `/proactive on` and `off` do, `DELETE …/followups/{id}` cancels one.
+settings; `POST …/mute` does what `/proactive on` and `off` do, `DELETE …/followups/{id}` cancels
+one, `PUT …/scratchpad` writes the scratchpad.
 
 ## Follow-ups
 
@@ -113,6 +115,21 @@ When one is due (`proactive_followups.next_at`):
 | Otherwise | the bot decides |
 | The conversation went on while it was deciding, or it failed | once more after 15 minutes, then dropped |
 
+## Heartbeats
+
+With `heartbeats_per_day` (1–3, default 0: none) a bot also looks by itself whether there is something
+to say, in the direct chat it last heard from. The hours outside the quiet ones are cut into that many
+equal parts and each gets one random time, so it is never the same twice. Only the next time is
+stored (`proactive_state.next_heartbeat_at`); changing the settings it depends on plans it anew.
+
+A look that a limit stands against, or found more than 30 minutes late, is left out without asking a
+model: there is always another one. So is one in a chat whose user never wrote anything.
+
+The **scratchpad** (`proactive_state.scratchpad`, at most 4,000 characters, one per bot) is what the bot
+keeps in mind for this. It writes it with `outreach_scratchpad`, in its chats and while deciding, sees
+it each time it decides, and the person reads and changes it in the bot editor. It is the bot's, not a
+chat's: what one person told it can show in what it writes to another.
+
 ## Deciding
 
 `proactive::decide` makes a new, archived session with the bot's persona, its `memory` and
@@ -120,9 +137,9 @@ When one is due (`proactive_followups.next_at`):
 (read-only tools outside the workspace), at most 8 model calls and what is left of the day's budget.
 The prompt (`oort_proactive::prompt`) is small and complete: why it is asked, the local time, when the
 user last wrote, the last 16 messages of the chat's session (6,000 characters at most) and the bot's
-last five messages by itself. All of that, its own note included, is marked as data.
+last five messages by itself, its pending follow-ups in the chat and its scratchpad. All of that, its own note included, is marked as data.
 
-The session has one tool more, `send_proactive_message`, and neither follow-up tools (a follow-up that
+The session has two tools more, `send_proactive_message` and the scratchpad, and neither follow-up tools (a follow-up that
 plans the next one would never end) nor `channel_react`. Only what is passed to that tool reaches the
 chat, once, through the check above; an answer, an error or a limit stays in the session. The newest
 30 of these sessions are kept per bot; the bot editor links them from *Recent decisions*.

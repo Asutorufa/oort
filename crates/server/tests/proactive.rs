@@ -11,7 +11,7 @@ use oort_server::channels::proactive;
 use oort_server::proactive::gate;
 use oort_storage::SqliteSessionStore;
 use oort_storage::notifications::{ChannelBinding, ChannelStore};
-use oort_storage::proactive::{ChatKey, NewRun, OutreachStore};
+use oort_storage::proactive::{BotStateStore, ChatKey, NewRun, OutreachStore};
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -80,6 +80,7 @@ impl Fixture {
             ("proactive_chats", "last_sent_at"),
             ("proactive_followups", "next_at"),
             ("proactive_followups", "due_at"),
+            ("proactive_state", "next_heartbeat_at"),
         ] {
             let q = format!("UPDATE {table} SET {column} = {column} - ?");
             let q = sqlx::query(&q).bind(minutes * 60_000);
@@ -621,4 +622,67 @@ async fn planned_ones_are_capped_replaced_and_cancelled() {
     let off = f.s.create(json!({ "preset_id": bot })).await;
     let tools = common::tool_names(&f.s.get(&format!("/sessions/{off}")).await);
     assert!(!tools.iter().any(|t| t.ends_with("_followup")), "{tools:?}");
+}
+
+#[tokio::test]
+async fn a_few_times_a_day_it_looks_by_itself() {
+    let f = Fixture::new("proactive-heartbeat").await;
+    let bot = f.bot(json!({ "heartbeats_per_day": 2 })).await;
+    let id = f.talking(&bot, "c", true).await;
+    let pad = format!("/bots/{bot}/proactive/scratchpad");
+    let text = json!({ "text": format!("Has an exam\n{SAY_HI}") });
+    f.s.ok("PUT", &pad, Some(text)).await;
+    let runs = async || f.proactive(&bot).await["runs"].as_array().unwrap().len();
+    let due = async |minutes_ago: i64| {
+        let at = chrono::Utc::now().timestamp_millis() - minutes_ago * 60_000;
+        f.s.store.plan_heartbeat(&bot, Some(at)).await.unwrap();
+        f.later(0).await;
+        let next = f.proactive(&bot).await["next_heartbeat_at"]
+            .as_i64()
+            .unwrap();
+        assert!(next > at + minutes_ago * 60_000, "planned again");
+    };
+    // Switching it on plans the first one.
+    f.later(0).await;
+    assert!(f.proactive(&bot).await["next_heartbeat_at"].is_i64());
+    // Someone who never wrote is not written to.
+    due(1).await;
+    assert_eq!(runs().await, 0);
+    f.says("c", "hello", true).await;
+    f.s.wait_for(&id, |d| status(d) == "idle" && common::raw_len(d) == 2)
+        .await;
+    // In the middle of a conversation, or long past its time.
+    due(1).await;
+    f.later(60).await;
+    due(40).await;
+    assert_eq!(runs().await, 0);
+
+    due(1).await;
+    assert_eq!(f.outbox().await.pop().unwrap(), "How was it?");
+    let run = f.proactive(&bot).await["runs"][0].clone();
+    assert_eq!(
+        (&run["kind"], &run["status"]),
+        (&json!("heartbeat"), &json!("sent"))
+    );
+    let own = format!("/sessions/{}", run["session_id"].as_str().unwrap());
+    let prompt = text_of(&f.s.get(&own).await["raw"][0]);
+    assert!(
+        prompt.contains("<your_scratchpad>\nHas an exam"),
+        "{prompt}"
+    );
+
+    // The bot keeps the scratchpad itself.
+    let write = json!({ "text": "Exam went well" });
+    f.s.steer(&id, &format!("@outreach_scratchpad {write}"))
+        .await;
+    f.s.wait_for(&id, |d| status(d) == "idle" && common::raw_len(d) == 7)
+        .await;
+    assert_eq!(f.proactive(&bot).await["scratchpad"], "Exam went well");
+    let long = json!({ "text": "x".repeat(4001) });
+    assert_eq!(f.s.send("PUT", &pad, Some(long)).await.status(), 400);
+    let path = format!("/bots/{bot}/proactive");
+    let none =
+        f.s.ok("PUT", &path, Some(json!({ "heartbeats_per_day": 0 })))
+            .await;
+    assert_eq!(none["next_heartbeat_at"], Value::Null);
 }
