@@ -1,24 +1,40 @@
+//! Terminal endpoints over [`oort_terminal`] (#107, #127).
+//!
+//! - `GET    /api/terminal/config`
+//! - `GET    /api/terminal/sessions?session_id=…`
+//! - `POST   /api/terminal/sessions` `{ session_id, root?, cols?, rows? }`
+//! - `DELETE /api/terminal/sessions/{term_id}`
+//! - `GET    /api/terminal/sessions/{term_id}/buffer` (recent output as plain text)
+//! - `POST   /api/terminal/sessions/{term_id}/takeover` `{ locked?: bool }`
+//! - `POST   /api/terminal/sessions/{term_id}/kill`
+//! - `POST   /api/terminal/sessions/{term_id}/release`
+//! - `GET    /api/terminal/ws?term_id=…` (or `?session_id=…&root=…` to open one): binary frames
+//!   carry raw PTY bytes both ways (stdin ignored while `interactive_lock == true`); text frames
+//!   carry JSON control messages (`resize`, `ping`/`pong`, `hello`, `lock`, `exit`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::Router;
-use axum::extract::ws::WebSocket;
+use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Json, Path, Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
+use oort_terminal::{
+    OpenRequest, Terminal, TerminalConfigView, TerminalInfo, TerminalManager, TerminalTarget,
+    plain_text,
+};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+use tokio_util::sync::CancellationToken;
 
-use super::*;
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
-
-/// Terminal output as plain text: escape sequences dropped, carriage-return overwrites and
-/// backspaces applied, so it reads like the screen did.
-pub fn plain_text(raw: &[u8]) -> String {
-    normalize_pty_output(raw)
-}
 
 // ----- HTTP ----------------------------------------------------------------------------------
 
@@ -40,24 +56,21 @@ pub fn routes() -> Router<AppState> {
         .route("/terminal/ws", get(ws))
 }
 
-pub(super) async fn get_config(State(m): State<AppState>) -> Json<TerminalConfigView> {
+async fn get_config(State(m): State<AppState>) -> Json<TerminalConfigView> {
     Json(m.terminals().config())
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct ListQuery {
+struct ListQuery {
     session_id: Option<String>,
 }
 
-pub(super) async fn list(
-    State(m): State<AppState>,
-    Query(q): Query<ListQuery>,
-) -> Json<Vec<TerminalInfo>> {
+async fn list(State(m): State<AppState>, Query(q): Query<ListQuery>) -> Json<Vec<TerminalInfo>> {
     Json(m.terminals().list(q.session_id.as_deref()))
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct CreateRequest {
+struct CreateRequest {
     session_id: String,
     /// Root alias (default: the primary root).
     #[serde(default, alias = "root_id")]
@@ -68,7 +81,7 @@ pub(super) struct CreateRequest {
     rows: u16,
 }
 
-pub(super) async fn create(
+async fn create(
     State(m): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<CreateRequest>,
@@ -78,7 +91,7 @@ pub(super) async fn create(
     Ok(Json(t.info()))
 }
 
-pub(super) async fn open_for_session(
+async fn open_for_session(
     m: &Arc<SessionManager>,
     req: &CreateRequest,
 ) -> Result<Arc<Terminal>, ApiError> {
@@ -113,7 +126,7 @@ pub(super) async fn open_for_session(
             }
         }
     };
-    m.terminals().open(OpenRequest {
+    Ok(m.terminals().open(OpenRequest {
         session_id: req.session_id.clone(),
         root: if roots.len() > 1 {
             root.alias.clone()
@@ -123,10 +136,10 @@ pub(super) async fn open_for_session(
         target,
         cols: req.cols,
         rows: req.rows,
-    })
+    })?)
 }
 
-pub(super) async fn delete_terminal(
+async fn delete_terminal(
     State(m): State<AppState>,
     headers: HeaderMap,
     Path(term_id): Path<String>,
@@ -140,13 +153,13 @@ pub(super) async fn delete_terminal(
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct TakeoverRequest {
+struct TakeoverRequest {
     /// Set `false` to take over (unlock stdin), `true` to re-lock; omit to toggle.
     #[serde(default)]
     locked: Option<bool>,
 }
 
-pub(super) async fn takeover(
+async fn takeover(
     State(m): State<AppState>,
     headers: HeaderMap,
     Path(term_id): Path<String>,
@@ -161,7 +174,7 @@ pub(super) async fn takeover(
     Ok(Json(info))
 }
 
-pub(super) async fn kill_terminal(
+async fn kill_terminal(
     State(m): State<AppState>,
     headers: HeaderMap,
     Path(term_id): Path<String>,
@@ -174,7 +187,7 @@ pub(super) async fn kill_terminal(
     Ok(Json(info))
 }
 
-pub(super) async fn release_terminal(
+async fn release_terminal(
     State(m): State<AppState>,
     headers: HeaderMap,
     Path(term_id): Path<String>,
@@ -188,17 +201,14 @@ pub(super) async fn release_terminal(
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct BufferView {
+struct BufferView {
     term_id: String,
     /// Recent output with escape sequences removed.
     text: String,
     bytes: usize,
 }
 
-pub(super) async fn buffer(
-    State(m): State<AppState>,
-    Path(term_id): Path<String>,
-) -> ApiResult<BufferView> {
+async fn buffer(State(m): State<AppState>, Path(term_id): Path<String>) -> ApiResult<BufferView> {
     let t = m
         .terminals()
         .get(&term_id)
@@ -215,7 +225,7 @@ pub(super) async fn buffer(
 /// the browser itself reports it as same-origin (`Sec-Fetch-Site`, which pages can't set and
 /// proxies don't change), or when its `Origin` names this server: the way it was reached or
 /// its configured public URL.
-pub(super) fn check_origin(m: &SessionManager, headers: &HeaderMap) -> Result<(), ApiError> {
+fn check_origin(m: &SessionManager, headers: &HeaderMap) -> Result<(), ApiError> {
     let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) else {
         // Not a browser request (curl, tests): nothing a page could forge.
         return Ok(());
@@ -239,7 +249,7 @@ pub(super) fn check_origin(m: &SessionManager, headers: &HeaderMap) -> Result<()
 
 /// The browser says the request comes from a page of this very origin. Browsers that don't
 /// send `Sec-Fetch-Site` fall back to the `Origin` check.
-pub(super) fn same_origin_fetch(headers: &HeaderMap) -> bool {
+fn same_origin_fetch(headers: &HeaderMap) -> bool {
     headers
         .get("sec-fetch-site")
         .is_some_and(|v| v == "same-origin")
@@ -278,7 +288,7 @@ pub fn origin_allowed(origin: &str, headers: &HeaderMap, public_url: Option<&str
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct WsQuery {
+struct WsQuery {
     term_id: Option<String>,
     session_id: Option<String>,
     #[serde(default, alias = "root_id")]
@@ -291,7 +301,7 @@ pub(super) struct WsQuery {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(super) enum Control {
+enum Control {
     Resize {
         cols: u16,
         rows: u16,
@@ -307,7 +317,7 @@ pub(super) enum Control {
     },
 }
 
-pub(super) async fn ws(
+async fn ws(
     State(m): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<WsQuery>,
@@ -343,17 +353,14 @@ pub(super) async fn ws(
     upgrade.on_upgrade(move |socket| attach(socket, term, mgr, closing))
 }
 
-pub(super) async fn attach(
+async fn attach(
     socket: WebSocket,
     term: Arc<Terminal>,
     mgr: Arc<TerminalManager>,
     closing: CancellationToken,
 ) {
-    // Subscribe before taking the scrollback so nothing falls between the two.
-    let mut rx = term.out.subscribe();
-    let mut ctrl_rx = term.ctrl.subscribe();
-    let backlog = term.scrollback();
-    term.st().attached += 1;
+    let mut view = term.attach();
+    let backlog = std::mem::take(&mut view.backlog);
     let (mut tx, mut inbound) = socket.split();
 
     let hello = serde_json::json!({ "type": "hello", "terminal": term.info() });
@@ -368,30 +375,29 @@ pub(super) async fn attach(
     while ok {
         tokio::select! {
             _ = closing.cancelled() => break,
-            out = rx.recv() => match out {
+            out = view.output.recv() => match out {
                 Ok(bytes) => ok = tx.send(Message::Binary(bytes)).await.is_ok(),
                 // A slow client misses some output; the screen catches up with what follows.
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             },
-            ctrl = ctrl_rx.recv() => match ctrl {
+            ctrl = view.control.recv() => match ctrl {
                 Ok(frame) => ok = tx.send(Message::Text(frame.into())).await.is_ok(),
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => {}
             },
-            _ = term.done.cancelled() => {
+            _ = term.exited() => {
                 // Let the reader thread hand over the last bytes the process wrote.
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                while let Ok(bytes) = rx.try_recv() {
+                while let Ok(bytes) = view.output.try_recv() {
                     if tx.send(Message::Binary(bytes)).await.is_err() {
                         break;
                     }
                 }
-                let (code, signal) = {
-                    let st = term.st();
-                    (st.exit_code, st.signal.clone())
-                };
-                let msg = serde_json::json!({ "type": "exit", "code": code, "signal": signal });
+                let info = term.info();
+                let msg = serde_json::json!({
+                    "type": "exit", "code": info.exit_code, "signal": info.signal,
+                });
                 let _ = tx.send(Message::Text(msg.to_string().into())).await;
                 break;
             }
@@ -415,7 +421,7 @@ pub(super) async fn attach(
                         }
                     }
                     Ok(Control::Takeover { locked }) => {
-                        let _ = mgr.set_interactive_lock(&term.id, Some(locked));
+                        let _ = mgr.set_interactive_lock(term.id(), Some(locked));
                     }
                     Err(_) => {}
                 },
@@ -426,7 +432,24 @@ pub(super) async fn attach(
         }
     }
     let _ = tx.close().await;
-    let mut st = term.st();
-    st.attached = st.attached.saturating_sub(1);
-    st.last_active = Instant::now();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_must_match_host_or_public_url() {
+        let mut h = HeaderMap::new();
+        h.insert("host", "127.0.0.1:3000".parse().unwrap());
+        assert!(origin_allowed("http://127.0.0.1:3000", &h, None));
+        assert!(!origin_allowed("http://evil.example", &h, None));
+        assert!(!origin_allowed("http://127.0.0.1:4000", &h, None));
+        assert!(origin_allowed(
+            "https://oort.example",
+            &h,
+            Some("https://oort.example/")
+        ));
+        assert!(!origin_allowed("null", &h, None));
+    }
 }

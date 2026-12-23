@@ -78,7 +78,7 @@ pub struct Runner {
     pub store: Arc<dyn SessionStore>,
     pub registry: Arc<Registry>,
     pub runtime: Arc<ExternalRuntime>,
-    pub terminals: Arc<crate::terminal::TerminalManager>,
+    pub terminals: Arc<oort_terminal::TerminalManager>,
     pub events: mpsc::Sender<AgentEvent>,
     pub cancel: CancellationToken,
     pub approval: Arc<ApprovalHandle>,

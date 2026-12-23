@@ -3239,11 +3239,11 @@ dependencies = [
  "oort-sandbox",
  "oort-skills",
  "oort-storage",
+ "oort-terminal",
  "oort-tools",
  "oort-tray",
  "oort-widgets",
  "pdf-extract",
- "portable-pty",
  "rcgen",
  "regex",
  "reqwest",
@@ -3297,6 +3297,24 @@ dependencies = [
  "tracing",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "oort-terminal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "libc",
+ "oort-agent",
+ "oort-tools",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

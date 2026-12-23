@@ -60,7 +60,7 @@ pub mod side_ask;
 pub mod ssh_api;
 pub mod stickers;
 pub mod subagent;
-pub mod terminal;
+pub mod terminal_api;
 pub mod title;
 pub mod tls;
 pub mod tools;

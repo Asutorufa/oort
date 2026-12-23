@@ -60,9 +60,9 @@ impl SessionManager {
     /// Wires the unified Command PTY backend and live `TerminalUpdated` hub notifications (#127).
     pub(crate) fn init_terminals(self: &Arc<Self>) {
         self.registry
-            .set_command_terminal(Arc::new(crate::terminal::TerminalBackendAdapter(
-                Arc::clone(&self.terminals),
-            )));
+            .set_command_terminal(Arc::new(oort_terminal::TerminalBackendAdapter(Arc::clone(
+                &self.terminals,
+            ))));
         let weak = Arc::downgrade(self);
         self.terminals.set_on_change(Arc::new(move |info, removed| {
             let Some(m) = weak.upgrade() else { return };

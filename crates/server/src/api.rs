@@ -839,7 +839,7 @@ pub enum Envelope {
     /// A terminal in this session was created, updated (takeover/exit), or removed (#127).
     TerminalUpdated {
         seq: u64,
-        terminal: crate::terminal::TerminalInfo,
+        terminal: oort_terminal::TerminalInfo,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         removed: bool,
     },
@@ -932,6 +932,16 @@ impl From<StoreError> for ApiError {
             StoreError::NotFound(id) => Self::NotFound(id),
             StoreError::Conflict(m) => Self::Conflict(m),
             other => Self::Internal(other.to_string()),
+        }
+    }
+}
+
+impl From<oort_terminal::TerminalError> for ApiError {
+    fn from(e: oort_terminal::TerminalError) -> Self {
+        use oort_terminal::TerminalError as E;
+        match e {
+            E::Conflict(m) => Self::Conflict(m),
+            E::Internal(m) => Self::Internal(m),
         }
     }
 }

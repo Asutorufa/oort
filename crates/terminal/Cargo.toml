@@ -1,0 +1,24 @@
+[package]
+name = "oort-terminal"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "PTY terminals: user shells and managed command terminals"
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+libc = "0.2.191"
+oort-agent = { path = "../agent" }
+oort-tools = { path = "../tools" }
+portable-pty = "0.9.0"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

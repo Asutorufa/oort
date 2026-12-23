@@ -6,17 +6,7 @@
 //!   until the user clicks **Take over**; supports per-command **Stop** without aborting the turn.
 //! - `"acp"`: ACP `terminal/create|output|wait_for_exit|kill|release` delegation (#126, #127).
 //!
-//! - `GET    /api/terminal/config`
-//! - `GET    /api/terminal/sessions?session_id=…`
-//! - `POST   /api/terminal/sessions` `{ session_id, root?, cols?, rows? }`
-//! - `DELETE /api/terminal/sessions/{term_id}`
-//! - `GET    /api/terminal/sessions/{term_id}/buffer` (recent output as plain text)
-//! - `POST   /api/terminal/sessions/{term_id}/takeover` `{ locked?: bool }`
-//! - `POST   /api/terminal/sessions/{term_id}/kill`
-//! - `POST   /api/terminal/sessions/{term_id}/release`
-//! - `GET    /api/terminal/ws?term_id=…` (or `?session_id=…&root=…` to open one): binary frames
-//!   carry raw PTY bytes both ways (stdin ignored while `interactive_lock == true`); text frames
-//!   carry JSON control messages (`resize`, `ping`/`pong`, `hello`, `lock`, `exit`).
+//! The HTTP and WebSocket endpoints that show them are the server's (`terminal_api.rs`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
@@ -24,9 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
-use axum::extract::ws::Message;
-use axum::response::Response;
+use bytes::Bytes;
 use oort_agent::ToolError;
 use oort_tools::{CommandExitStatus, CommandPtySpec, normalize_pty_output, truncate_from_start};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -34,7 +22,22 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use crate::api::ApiError;
+mod backend;
+#[cfg(test)]
+mod tests;
+
+pub use backend::TerminalBackendAdapter;
+use backend::*;
+
+/// Why a terminal could not be opened.
+#[derive(Debug, thiserror::Error)]
+pub enum TerminalError {
+    /// Too many are open.
+    #[error("{0}")]
+    Conflict(String),
+    #[error("{0}")]
+    Internal(String),
+}
 
 /// User shells open at once on this server.
 pub const MAX_TERMINALS: usize = 8;
@@ -49,12 +52,12 @@ pub const MAX_COMMAND_ACCUM_BYTES: usize = 2 * 1024 * 1024;
 /// A terminal nobody is attached to is closed after this long without output.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-pub(super) const DEFAULT_COLS: u16 = 100;
-pub(super) const DEFAULT_ROWS: u16 = 24;
-pub(super) const DEFAULT_CMD_COLS: u16 = 120;
-pub(super) const DEFAULT_CMD_ROWS: u16 = 36;
+const DEFAULT_COLS: u16 = 100;
+const DEFAULT_ROWS: u16 = 24;
+const DEFAULT_CMD_COLS: u16 = 120;
+const DEFAULT_CMD_ROWS: u16 = 36;
 
-pub(super) type ChangeCallback = Arc<dyn Fn(&TerminalInfo, bool) + Send + Sync>;
+pub type ChangeCallback = Arc<dyn Fn(&TerminalInfo, bool) + Send + Sync>;
 
 // ----- manager -------------------------------------------------------------------------------
 
@@ -109,52 +112,52 @@ pub struct TerminalConfigView {
     pub scrollback_bytes: usize,
 }
 
-pub(super) struct TermState {
-    pub(super) ring: VecDeque<u8>,
-    pub(super) accum: Vec<u8>,
-    pub(super) accum_truncated: bool,
-    pub(super) running: bool,
-    pub(super) exit_code: Option<i32>,
-    pub(super) signal: Option<String>,
-    pub(super) interactive_lock: bool,
-    pub(super) aborted_by_user: bool,
-    pub(super) released: bool,
-    pub(super) attached: usize,
-    pub(super) last_active: Instant,
-    pub(super) last_output_at_ms: i64,
-    pub(super) cols: u16,
-    pub(super) rows: u16,
+struct TermState {
+    pub(crate) ring: VecDeque<u8>,
+    pub(crate) accum: Vec<u8>,
+    pub(crate) accum_truncated: bool,
+    pub(crate) running: bool,
+    pub(crate) exit_code: Option<i32>,
+    pub(crate) signal: Option<String>,
+    pub(crate) interactive_lock: bool,
+    pub(crate) aborted_by_user: bool,
+    pub(crate) released: bool,
+    pub(crate) attached: usize,
+    pub(crate) last_active: Instant,
+    pub(crate) last_output_at_ms: i64,
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
 }
 
 pub struct Terminal {
-    pub(super) id: String,
-    pub(super) session_id: String,
-    pub(super) root: String,
-    pub(super) label: String,
-    pub(super) kind: &'static str,
-    pub(super) origin: &'static str,
+    pub(crate) id: String,
+    pub(crate) session_id: String,
+    pub(crate) root: String,
+    pub(crate) label: String,
+    pub(crate) kind: &'static str,
+    pub(crate) origin: &'static str,
     /// The tool call the terminal shows; ACP binds it after `terminal/create` (#133).
-    pub(super) tool_call_id: Mutex<Option<String>>,
-    pub(super) command: Option<String>,
-    pub(super) ssh_host: Option<String>,
-    pub(super) sandbox_driver: Option<String>,
-    pub(super) output_byte_limit: Option<usize>,
-    pub(super) cwd: String,
-    pub(super) program: String,
-    pub(super) created_at_ms: i64,
-    pub(super) pid: Option<u32>,
-    pub(super) master: Mutex<Box<dyn MasterPty + Send>>,
-    pub(super) writer: Mutex<Box<dyn Write + Send>>,
-    pub(super) killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    pub(super) out: broadcast::Sender<Bytes>,
-    pub(super) ctrl: broadcast::Sender<String>,
-    pub(super) state: Mutex<TermState>,
+    pub(crate) tool_call_id: Mutex<Option<String>>,
+    pub(crate) command: Option<String>,
+    pub(crate) ssh_host: Option<String>,
+    pub(crate) sandbox_driver: Option<String>,
+    pub(crate) output_byte_limit: Option<usize>,
+    pub(crate) cwd: String,
+    pub(crate) program: String,
+    pub(crate) created_at_ms: i64,
+    pub(crate) pid: Option<u32>,
+    pub(crate) master: Mutex<Box<dyn MasterPty + Send>>,
+    pub(crate) writer: Mutex<Box<dyn Write + Send>>,
+    pub(crate) killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    pub(crate) out: broadcast::Sender<Bytes>,
+    pub(crate) ctrl: broadcast::Sender<String>,
+    pub(crate) state: Mutex<TermState>,
     /// Cancelled once the process has exited (or the terminal was closed).
-    pub(super) done: CancellationToken,
+    pub(crate) done: CancellationToken,
 }
 
 impl Terminal {
-    pub(super) fn st(&self) -> std::sync::MutexGuard<'_, TermState> {
+    pub(crate) fn st(&self) -> std::sync::MutexGuard<'_, TermState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -188,6 +191,30 @@ impl Terminal {
             sandbox_driver: self.sandbox_driver.clone(),
             aborted_by_user: st.aborted_by_user,
             attached: st.attached,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Resolves once the process has exited (or the terminal was closed).
+    pub async fn exited(&self) {
+        self.done.cancelled().await;
+    }
+
+    /// Shows the terminal to one more viewer, until the [`Attachment`] is dropped.
+    pub fn attach(self: &Arc<Self>) -> Attachment {
+        // Subscribe before taking the scrollback so nothing falls between the two.
+        let output = self.out.subscribe();
+        let control = self.ctrl.subscribe();
+        let backlog = self.scrollback();
+        self.st().attached += 1;
+        Attachment {
+            output,
+            control,
+            backlog,
+            term: Arc::clone(self),
         }
     }
 
@@ -312,7 +339,7 @@ impl Terminal {
         self.kill();
     }
 
-    pub(super) fn append(&self, bytes: &[u8]) {
+    pub(crate) fn append(&self, bytes: &[u8]) {
         let mut st = self.st();
         st.last_active = Instant::now();
         st.last_output_at_ms = now_ms();
@@ -344,6 +371,31 @@ impl Terminal {
     }
 }
 
+/// A viewer's end of a terminal. A terminal with one is never closed for being idle.
+pub struct Attachment {
+    /// Raw PTY output from now on.
+    pub output: broadcast::Receiver<Bytes>,
+    /// JSON control frames (`lock`).
+    pub control: broadcast::Receiver<String>,
+    /// Recent output before `output` starts.
+    pub backlog: Vec<u8>,
+    term: Arc<Terminal>,
+}
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        let mut st = self.term.st();
+        st.attached = st.attached.saturating_sub(1);
+        st.last_active = Instant::now();
+    }
+}
+
+/// Terminal output as plain text: escape sequences dropped, carriage-return overwrites and
+/// backspaces applied, so it reads like the screen did.
+pub fn plain_text(raw: &[u8]) -> String {
+    normalize_pty_output(raw)
+}
+
 /// What a new user terminal runs.
 pub enum TerminalTarget {
     Local {
@@ -365,13 +417,13 @@ pub struct OpenRequest {
 
 /// The in-memory registry of open terminals (user shells + managed command PTYs).
 pub struct TerminalManager {
-    pub(super) terms: Mutex<BTreeMap<String, Arc<Terminal>>>,
-    pub(super) next: AtomicU64,
-    pub(super) reaper: std::sync::Once,
+    terms: Mutex<BTreeMap<String, Arc<Terminal>>>,
+    next: AtomicU64,
+    reaper: std::sync::Once,
     /// `--public-url`: an extra allowed browser origin.
-    pub(super) public_url: Mutex<Option<String>>,
+    public_url: Mutex<Option<String>>,
     /// Notified whenever a terminal is created, updated, or removed.
-    pub(super) on_change: Mutex<Option<ChangeCallback>>,
+    on_change: Mutex<Option<ChangeCallback>>,
 }
 
 impl Default for TerminalManager {
@@ -402,7 +454,7 @@ impl TerminalManager {
         *self.on_change.lock().unwrap_or_else(|e| e.into_inner()) = Some(cb);
     }
 
-    pub(super) fn notify(&self, info: &TerminalInfo, removed: bool) {
+    pub(crate) fn notify(&self, info: &TerminalInfo, removed: bool) {
         let cb = self
             .on_change
             .lock()
@@ -421,7 +473,7 @@ impl TerminalManager {
         }
     }
 
-    pub(super) fn map(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Terminal>>> {
+    pub(crate) fn map(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Terminal>>> {
         self.terms.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -470,7 +522,7 @@ impl TerminalManager {
     }
 
     /// Prunes oldest exited command/ACP tabs for `session_id` beyond `MAX_RETAINED_EXITED_COMMANDS`.
-    pub(super) fn prune_exited_commands(&self, session_id: &str) {
+    pub(crate) fn prune_exited_commands(&self, session_id: &str) {
         let removed: Vec<Arc<Terminal>> = {
             let mut m = self.map();
             let mut exited: Vec<(i64, String)> = m
@@ -522,7 +574,7 @@ impl TerminalManager {
         }
     }
 
-    pub(super) fn start_reaper(self: &Arc<Self>) {
+    pub(crate) fn start_reaper(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         self.reaper.call_once(|| {
             tokio::spawn(async move {
@@ -538,12 +590,12 @@ impl TerminalManager {
     }
 
     /// Spawns a user shell on a new PTY.
-    pub fn open(self: &Arc<Self>, req: OpenRequest) -> Result<Arc<Terminal>, ApiError> {
+    pub fn open(self: &Arc<Self>, req: OpenRequest) -> Result<Arc<Terminal>, TerminalError> {
         {
             let m = self.map();
             let shell_count = m.values().filter(|t| !t.is_command()).count();
             if shell_count >= MAX_TERMINALS {
-                return Err(ApiError::Conflict(format!(
+                return Err(TerminalError::Conflict(format!(
                     "at most {MAX_TERMINALS} terminals can be open on this server; close one first"
                 )));
             }
@@ -552,7 +604,7 @@ impl TerminalManager {
                 .count()
                 >= MAX_PER_SESSION
             {
-                return Err(ApiError::Conflict(format!(
+                return Err(TerminalError::Conflict(format!(
                     "at most {MAX_PER_SESSION} terminals can be open per chat; close one first"
                 )));
             }
@@ -599,7 +651,7 @@ impl TerminalManager {
     pub fn spawn_command(
         self: &Arc<Self>,
         spec: CommandPtySpec,
-    ) -> Result<Arc<Terminal>, ApiError> {
+    ) -> Result<Arc<Terminal>, TerminalError> {
         self.start_reaper();
         let cols = if spec.cols == 0 {
             DEFAULT_CMD_COLS
@@ -655,7 +707,7 @@ impl TerminalManager {
         Ok(term)
     }
 
-    fn spawn_pty(self: &Arc<Self>, p: SpawnPtyParams) -> Result<Arc<Terminal>, ApiError> {
+    fn spawn_pty(self: &Arc<Self>, p: SpawnPtyParams) -> Result<Arc<Terminal>, TerminalError> {
         let pty = native_pty_system()
             .openpty(PtySize {
                 rows: p.rows,
@@ -663,21 +715,21 @@ impl TerminalManager {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|e| ApiError::Internal(format!("openpty: {e}")))?;
+            .map_err(|e| TerminalError::Internal(format!("openpty: {e}")))?;
         let mut child = pty
             .slave
             .spawn_command(p.cmd)
-            .map_err(|e| ApiError::Internal(format!("spawn {}: {e}", p.program)))?;
+            .map_err(|e| TerminalError::Internal(format!("spawn {}: {e}", p.program)))?;
         // The slave end belongs to the child now; holding it would keep EOF from arriving.
         drop(pty.slave);
         let reader = pty
             .master
             .try_clone_reader()
-            .map_err(|e| ApiError::Internal(format!("pty reader: {e}")))?;
+            .map_err(|e| TerminalError::Internal(format!("pty reader: {e}")))?;
         let writer = pty
             .master
             .take_writer()
-            .map_err(|e| ApiError::Internal(format!("pty writer: {e}")))?;
+            .map_err(|e| TerminalError::Internal(format!("pty writer: {e}")))?;
         let pid = child.process_id();
         let killer = child.clone_killer();
 
@@ -731,7 +783,7 @@ impl TerminalManager {
         std::thread::Builder::new()
             .name(format!("oort-pty-read-{n}"))
             .spawn(move || pump(reader, &t))
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+            .map_err(|e| TerminalError::Internal(e.to_string()))?;
 
         let t = Arc::clone(&term);
         let mgr = Arc::downgrade(self);
@@ -766,7 +818,7 @@ impl TerminalManager {
                     }
                 }
             })
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+            .map_err(|e| TerminalError::Internal(e.to_string()))?;
 
         Ok(term)
     }
@@ -864,12 +916,3 @@ impl TerminalManager {
         Some(info)
     }
 }
-
-mod backend;
-mod routes;
-#[cfg(test)]
-mod tests;
-
-pub use backend::TerminalBackendAdapter;
-use backend::*;
-pub use routes::{origin_allowed, plain_text, routes};

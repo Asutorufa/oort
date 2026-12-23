@@ -7,27 +7,27 @@ use portable_pty::CommandBuilder;
 
 use super::*;
 
-pub(super) struct SpawnPtyParams {
-    pub(super) session_id: String,
-    pub(super) root: String,
-    pub(super) label: String,
-    pub(super) kind: &'static str,
-    pub(super) origin: &'static str,
-    pub(super) tool_call_id: Option<String>,
-    pub(super) command: Option<String>,
-    pub(super) ssh_host: Option<String>,
-    pub(super) sandbox_driver: Option<String>,
-    pub(super) output_byte_limit: Option<usize>,
-    pub(super) cwd: String,
-    pub(super) program: String,
-    pub(super) cols: u16,
-    pub(super) rows: u16,
-    pub(super) interactive_lock: bool,
-    pub(super) cmd: CommandBuilder,
+pub(crate) struct SpawnPtyParams {
+    pub(crate) session_id: String,
+    pub(crate) root: String,
+    pub(crate) label: String,
+    pub(crate) kind: &'static str,
+    pub(crate) origin: &'static str,
+    pub(crate) tool_call_id: Option<String>,
+    pub(crate) command: Option<String>,
+    pub(crate) ssh_host: Option<String>,
+    pub(crate) sandbox_driver: Option<String>,
+    pub(crate) output_byte_limit: Option<usize>,
+    pub(crate) cwd: String,
+    pub(crate) program: String,
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
+    pub(crate) interactive_lock: bool,
+    pub(crate) cmd: CommandBuilder,
 }
 
 /// Short tab title derived from a command string.
-pub(super) fn command_tab_label(cmd: &str) -> String {
+pub(crate) fn command_tab_label(cmd: &str) -> String {
     let first = cmd.lines().next().unwrap_or(cmd).trim();
     let mut out = String::new();
     for ch in first.chars().take(28) {
@@ -45,7 +45,7 @@ pub(super) fn command_tab_label(cmd: &str) -> String {
 
 // ----- CommandTerminalBackend adapter --------------------------------------------------------
 
-pub(super) struct ManagedTerminalHandleImpl {
+pub(crate) struct ManagedTerminalHandleImpl {
     term: Arc<Terminal>,
     mgr: Arc<TerminalManager>,
 }
@@ -128,7 +128,7 @@ impl CommandTerminalBackend for TerminalBackendAdapter {
     }
 }
 
-pub(super) fn pump(mut reader: Box<dyn Read + Send>, t: &Terminal) {
+pub(crate) fn pump(mut reader: Box<dyn Read + Send>, t: &Terminal) {
     let mut buf = [0u8; 8192];
     loop {
         match reader.read(&mut buf) {
@@ -141,7 +141,7 @@ pub(super) fn pump(mut reader: Box<dyn Read + Send>, t: &Terminal) {
     }
 }
 
-pub(super) type Built = (
+pub(crate) type Built = (
     CommandBuilder,
     &'static str,
     Option<String>,
@@ -150,7 +150,7 @@ pub(super) type Built = (
     String,
 );
 
-pub(super) fn build_command(target: &TerminalTarget) -> Built {
+pub(crate) fn build_command(target: &TerminalTarget) -> Built {
     match target {
         TerminalTarget::Local { dir } => {
             let shell = default_shell();
@@ -187,7 +187,7 @@ pub(super) fn build_command(target: &TerminalTarget) -> Built {
     }
 }
 
-pub(super) fn default_shell() -> String {
+pub(crate) fn default_shell() -> String {
     #[cfg(unix)]
     {
         std::env::var("SHELL")
@@ -202,7 +202,7 @@ pub(super) fn default_shell() -> String {
 }
 
 /// `/home/me/oort` → `~/oort`.
-pub(super) fn short_path(p: &str) -> String {
+pub(crate) fn short_path(p: &str) -> String {
     if let Some(home) = std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned())
         && !home.is_empty()
         && let Some(rest) = p.strip_prefix(&home)
@@ -213,7 +213,7 @@ pub(super) fn short_path(p: &str) -> String {
     p.to_string()
 }
 
-pub(super) fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

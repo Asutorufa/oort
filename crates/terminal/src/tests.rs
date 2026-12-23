@@ -1,5 +1,3 @@
-use axum::http::HeaderMap;
-
 use super::*;
 use oort_tools::CommandOrigin;
 
@@ -8,21 +6,6 @@ fn plain_text_drops_escapes_and_applies_overwrites() {
     let raw =
         b"\x1b[1;32mok\x1b[0m done\r\nprogress 10%\rprogress 100%\n\x1b]0;title\x07$ lsx\x08\n";
     assert_eq!(plain_text(raw), "ok done\nprogress 100%\n$ ls\n");
-}
-
-#[test]
-fn origin_must_match_host_or_public_url() {
-    let mut h = HeaderMap::new();
-    h.insert("host", "127.0.0.1:3000".parse().unwrap());
-    assert!(origin_allowed("http://127.0.0.1:3000", &h, None));
-    assert!(!origin_allowed("http://evil.example", &h, None));
-    assert!(!origin_allowed("http://127.0.0.1:4000", &h, None));
-    assert!(origin_allowed(
-        "https://oort.example",
-        &h,
-        Some("https://oort.example/")
-    ));
-    assert!(!origin_allowed("null", &h, None));
 }
 
 #[tokio::test]
