@@ -150,7 +150,7 @@ pub struct Registry {
     pub local_reviewer_cache: std::sync::Mutex<
         Option<(
             std::path::PathBuf,
-            Arc<crate::local_reviewer::OnnxLocalReviewer>,
+            Arc<oort_reviewer::local::OnnxLocalReviewer>,
         )>,
     >,
     /// Recently used and starred workspace folders.
@@ -549,8 +549,8 @@ impl Registry {
     pub fn get_or_build_local_reviewer(
         &self,
         settings: &ApprovalReviewerSettings,
-    ) -> Arc<crate::local_reviewer::OnnxLocalReviewer> {
-        let dir = crate::local_reviewer::effective_model_dir(
+    ) -> Arc<oort_reviewer::local::OnnxLocalReviewer> {
+        let dir = oort_reviewer::local::effective_model_dir(
             settings.endpoint_url.as_deref(),
             self.reviewer_model_dir.as_deref(),
         );
@@ -560,7 +560,7 @@ impl Registry {
         {
             Arc::clone(cached)
         } else {
-            let fresh = Arc::new(crate::local_reviewer::OnnxLocalReviewer::new(Some(
+            let fresh = Arc::new(oort_reviewer::local::OnnxLocalReviewer::new(Some(
                 dir.clone(),
             )));
             if let Ok(mut guard) = self.local_reviewer_cache.lock() {
@@ -586,7 +586,7 @@ impl Registry {
             .await
             .unwrap_or_default();
         let dir = model_dir.unwrap_or_else(|| {
-            crate::local_reviewer::effective_model_dir(
+            oort_reviewer::local::effective_model_dir(
                 settings.endpoint_url.as_deref(),
                 self.reviewer_model_dir.as_deref(),
             )
@@ -602,7 +602,7 @@ impl Registry {
         if let Some(reviewer) = cached {
             reviewer.reload().await?;
         } else {
-            let fresh = crate::local_reviewer::OnnxLocalReviewer::new(Some(dir.clone()));
+            let fresh = oort_reviewer::local::OnnxLocalReviewer::new(Some(dir.clone()));
             fresh.reload().await?;
             if let Ok(mut guard) = self.local_reviewer_cache.lock() {
                 *guard = Some((dir.clone(), Arc::new(fresh)));

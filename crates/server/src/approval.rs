@@ -13,12 +13,12 @@ use oort_storage::approval_rules::{
 };
 use tokio::sync::mpsc;
 
-use crate::approval_reviewer::{
-    ApprovalReviewRequest, JudgementApiReviewer, NoopReviewer, ReviewVerdict, ToolApprovalReviewer,
-};
 use crate::approval_rules::{StaticEvalOutcome, evaluate_rules, extract_target};
 pub use crate::approval_state::ApprovalHandle;
 use crate::config::SessionConfig;
+use oort_reviewer::{
+    ApprovalReviewRequest, JudgementApiReviewer, NoopReviewer, ReviewVerdict, ToolApprovalReviewer,
+};
 
 /// Resolves a configured reviewer backend into a `ToolApprovalReviewer` instance.
 #[async_trait]
@@ -55,7 +55,7 @@ impl ReviewerFactory for DefaultReviewerFactory {
                     .filter(|s| !s.trim().is_empty())
                     .map(std::path::PathBuf::from);
                 Ok(Arc::new(
-                    crate::local_reviewer::OnnxLocalReviewer::new(model_dir)
+                    oort_reviewer::local::OnnxLocalReviewer::new(model_dir)
                         .with_thresholds(settings.allow_threshold, settings.deny_threshold),
                 ))
             }

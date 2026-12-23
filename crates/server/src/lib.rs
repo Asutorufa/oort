@@ -8,7 +8,6 @@ pub mod analytics_api;
 pub mod api;
 pub mod approval;
 pub mod approval_api;
-pub mod approval_reviewer;
 pub mod approval_rules;
 mod approval_state;
 pub mod apps_preflight;
@@ -35,9 +34,6 @@ pub mod handoff;
 pub mod hub;
 pub mod lazy_mcp;
 pub mod listener;
-pub mod local_reviewer;
-#[cfg(feature = "local-reviewer")]
-pub(crate) mod local_reviewer_dylib;
 pub mod manager;
 pub mod mcp_proxy;
 pub mod mcp_relay;

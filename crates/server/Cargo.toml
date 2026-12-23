@@ -20,7 +20,7 @@ embed-web = ["dep:rust-embed", "dep:mime_guess"]
 # Optional native system tray icon (ksni on Linux, tray-icon + muda on macOS/Windows).
 tray = ["oort-tray/tray"]
 # Optional local ONNX safety classifier (`OnnxLocalReviewer`) for zero-token tool approval.
-local-reviewer = ["dep:ort", "dep:tokenizers"]
+local-reviewer = ["oort-reviewer/local-reviewer"]
 
 [dependencies]
 oort-acp = { path = "../acp" }
@@ -32,6 +32,7 @@ oort-lsp = { path = "../lsp" }
 oort-mcp = { path = "../mcp" }
 oort-storage = { path = "../storage" }
 oort-plugins = { path = "../plugins" }
+oort-reviewer = { path = "../reviewer" }
 oort-skills = { path = "../skills" }
 oort-tools = { path = "../tools" }
 oort-sandbox = { path = "../sandbox" }
@@ -68,8 +69,6 @@ jsonschema = { version = "0.63", default-features = false }
 pdf-extract = "0.12"
 portable-pty = "0.9.0"
 libc = "0.2.191"
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "api-20"], optional = true }
-tokenizers = { version = "0.21.4", default-features = false, features = ["fancy-regex"], optional = true }
 url = { workspace = true }
 flate2 = "1"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "display"] }

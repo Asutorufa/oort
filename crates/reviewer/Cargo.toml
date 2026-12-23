@@ -1,0 +1,37 @@
+[package]
+name = "oort-reviewer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Tool approval reviewers: chat model, judgement API and the local ONNX classifier"
+
+[features]
+default = []
+# The local ONNX safety classifier (`local::OnnxLocalReviewer`) for zero-token tool approval.
+local-reviewer = ["dep:ort", "dep:tokenizers", "dep:zip"]
+
+[dependencies]
+async-trait = { workspace = true }
+futures-util = { workspace = true }
+oort-agent = { path = "../agent" }
+oort-llm = { path = "../llm" }
+oort-storage = { path = "../storage" }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "api-20"], optional = true }
+regex = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tokenizers = { version = "0.21.4", default-features = false, features = ["fancy-regex"], optional = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Unpacks the ONNX Runtime release, a `.zip` only there.
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
