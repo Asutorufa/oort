@@ -22,15 +22,13 @@ export function BotOutreach({ bot }: { bot: Preset }) {
   const save = (patch: Partial<ProactiveSettings>) => void change(() => proactive.update(bot.id, patch));
   if (!data) return error ? <ErrorBar error={error} onDismiss={() => void reload()} /> : null;
   const s = data.settings;
-  const enable = (enabled: boolean) => {
-    // The first time, in the time zone of who switches it on.
-    const zone = data.configured ? undefined : Intl.DateTimeFormat().resolvedOptions().timeZone;
-    save(zone ? { enabled, timezone: zone } : { enabled });
-  };
+  // The first time, in the time zone of who switches something on.
+  const here = data.configured ? undefined : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = here ? { timezone: here } : {};
   return (
     <section className="ev-card bot-outreach">
       <h4>{t("outreach.title")}</h4>
-      <Switch size="sm" label={t("outreach.enable")} description={t("outreach.enableHint")} checked={s.enabled} onChange={enable} />
+      <Switch size="sm" label={t("outreach.enable")} description={t("outreach.enableHint")} checked={s.enabled} onChange={(enabled) => save({ ...zone, enabled })} />
       {s.enabled && (
         <>
           <AuField label={t("outreach.zone")}>
@@ -69,6 +67,13 @@ export function BotOutreach({ bot }: { bot: Preset }) {
           ))}
         </>
       )}
+      <Switch
+        size="sm"
+        label={t("outreach.dreaming")}
+        description={`${t("outreach.dreamingHint")}${data.next_dream_at !== null ? ` ${t("outreach.nextDream", { when: fmt.relative(data.next_dream_at) })}` : ""}`}
+        checked={s.dreaming}
+        onChange={(dreaming) => save({ ...zone, dreaming })}
+      />
       {data.followups.length > 0 && (
         <>
           <h4>{t("outreach.followups")}</h4>
@@ -131,7 +136,7 @@ function FollowUpRow({ followup, zone, onCancel }: { followup: FollowUp; zone: s
   );
 }
 
-const TONES = { running: "plain", sent: "accent", silent: "plain", error: "danger", cancelled: "warn" } as const;
+const TONES = { running: "plain", sent: "accent", silent: "plain", done: "plain", error: "danger", cancelled: "warn" } as const;
 
 function RunRow({ run, zone }: { run: ProactiveRun; zone: string }) {
   const t = useT();
@@ -139,6 +144,7 @@ function RunRow({ run, zone }: { run: ProactiveRun; zone: string }) {
     <li>
       <div>
         <AuPill tone={TONES[run.status]}>{t(`outreach.status.${run.status}`)}</AuPill>
+        <span>{t(`outreach.kind.${run.kind}`)}</span>
         <At ms={run.started_at} zone={zone} />
         {run.session_id && <a href={href("chat", run.session_id)}>{t("outreach.openSession")}</a>}
       </div>

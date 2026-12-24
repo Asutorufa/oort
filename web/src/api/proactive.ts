@@ -15,6 +15,8 @@ export interface ProactiveSettings {
   daily_budget_usd: number | null;
   /** Looks a day at whether there is something to say, 0–3. */
   heartbeats_per_day: number;
+  /** Goes over the day's conversations at night. */
+  dreaming: boolean;
 }
 
 /** Times are Unix milliseconds. */
@@ -33,9 +35,9 @@ export interface ProactiveChat {
 
 export interface ProactiveRun {
   id: string;
-  kind: string;
+  kind: "follow_up" | "heartbeat" | "dreaming";
   session_id: string | null;
-  status: "running" | "sent" | "silent" | "error" | "cancelled";
+  status: "running" | "sent" | "silent" | "done" | "error" | "cancelled";
   detail: string | null;
   text: string | null;
   sent_at: number | null;
@@ -64,6 +66,7 @@ export interface Proactive {
   followups: FollowUp[];
   runs: ProactiveRun[];
   next_heartbeat_at: number | null;
+  next_dream_at: number | null;
   scratchpad: string;
 }
 

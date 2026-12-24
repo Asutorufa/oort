@@ -17,11 +17,13 @@ reaches the chat and its session.
 | `crates/server/src/proactive/tools.rs` | The bot's tools |
 | `crates/server/src/proactive/followups.rs` | What becomes of a follow-up that is due |
 | `crates/server/src/proactive/heartbeat.rs` | Looks a few times a day |
-| `crates/server/src/proactive/decide.rs` | Asks the bot, in a session of its own |
+| `crates/server/src/proactive/dream.rs` | Goes over the day at night |
+| `crates/server/src/proactive/decide.rs` | Asks the bot whether to write |
+| `crates/server/src/proactive/apart.rs` | The sessions a bot has to itself |
 | `crates/server/src/proactive/gate.rs` | Collects the facts, asks the limits, sends once per run |
 | `crates/server/src/proactive/api.rs` | `/api/bots/{id}/proactive` |
 | `crates/server/src/channels/outreach.rs` | `/proactive` in a chat |
-| `crates/storage/src/proactive.rs`, `proactive/*.rs` | Tagged messages; settings, chats, mutes, runs, follow-ups, scratchpad |
+| `crates/storage/src/proactive.rs`, `proactive/*.rs` | Tagged messages; settings, chats, mutes, runs, follow-ups, scratchpad, nights |
 | `web/src/views/bots/BotOutreach.tsx` | "Writing first" in the bot editor |
 | `web/src/components/chat/OutreachTurn.tsx` | Shows a recorded message as the bot's own |
 
@@ -143,3 +145,29 @@ The session has two tools more, `send_proactive_message` and the scratchpad, and
 plans the next one would never end) nor `channel_react`. Only what is passed to that tool reaches the
 chat, once, through the check above; an answer, an error or a limit stays in the session. The newest
 30 of these sessions are kept per bot; the bot editor links them from *Recent decisions*.
+
+## Night notes
+
+With `dreaming` (off by default, and independent of `enabled`) a bot goes over what was said since the
+last time, at a random moment between 03:00 and 05:00 of its time zone. A night missed while the
+server was down is made up for. Without anything new nothing is asked, so it costs nothing.
+
+It reads the new messages of up to 10 conversations with the bot (16,000 characters in all, tool
+calls and results left out). Not read: private and archived chats, subagents, schedules and triggers,
+and sessions that a group chat is or ever was bound to (`group_sessions`).
+
+It runs like a decision, in an archived session of its own, but with a prompt instead of the bot's
+persona and only one tool, `save_notes`. That keeps three notes in the
+[Memory Notebook](tools.md), each at most 1,500 characters:
+
+| Note | About |
+|---|---|
+| `dream-{bot}-preferences` | What the user likes and does not want |
+| `dream-{bot}-open_threads` | What is unfinished or coming up |
+| `dream-{bot}-own_messages` | Which messages it sent first were welcome |
+
+They are always `bot_only`, whatever the bot's memory access is, and the bot finds them with
+`memory_search` like any other. The person can read, change, switch off or delete them: a changed one
+is what the next night starts from, one that is switched off is neither shown nor written. A night
+that failed or found the day's budget used up leaves its messages for the next one. Its cost counts
+towards `daily_budget_usd`.

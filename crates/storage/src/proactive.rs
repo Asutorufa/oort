@@ -9,6 +9,7 @@ use oort_llm::Message;
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
+pub use dream::{DreamPlan, DreamStore};
 pub use followups::{FollowUp, FollowUpStore, NewFollowUp};
 pub use gate::{
     ChatKey, ChatState, NewRun, OutreachStore, ProactiveRun, ProactiveSettings, RunEnd,
@@ -17,6 +18,7 @@ pub use state::BotStateStore;
 
 use crate::{SqliteSessionStore, backend, classify, insert_message, touch};
 
+mod dream;
 mod followups;
 mod gate;
 mod state;

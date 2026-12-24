@@ -62,6 +62,7 @@ struct View {
     followups: Vec<FollowUp>,
     runs: Vec<ProactiveRun>,
     next_heartbeat_at: Option<i64>,
+    next_dream_at: Option<i64>,
     scratchpad: String,
 }
 
@@ -88,6 +89,7 @@ async fn view(m: &SessionManager, id: &str) -> Result<View, ApiError> {
     let since = oort_proactive::clock::day_start(now, bot.tz).timestamp_millis();
     let (sent_today, spent_today_usd) = reg.outreach.outreach_since(id, since).await?;
     let looks = bot.settings.enabled && bot.settings.heartbeats_per_day > 0;
+    let dreams = bot.settings.dreaming;
     Ok(View {
         configured,
         settings: bot.settings,
@@ -98,6 +100,10 @@ async fn view(m: &SessionManager, id: &str) -> Result<View, ApiError> {
         runs: reg.outreach.list_outreach(id, RUNS).await?,
         next_heartbeat_at: match looks {
             true => reg.bot_state.next_heartbeat(id).await?,
+            false => None,
+        },
+        next_dream_at: match dreams {
+            true => reg.dreams.dream_plan(id).await?.next_dream_at,
             false => None,
         },
         scratchpad: reg.bot_state.scratchpad(id).await?,
@@ -129,6 +135,17 @@ async fn update(
     };
     if plan(&s) != plan(&bot.settings) {
         m.registry().bot_state.plan_heartbeat(&id, None).await?;
+    }
+    if (s.dreaming, &s.timezone) != (bot.settings.dreaming, &bot.settings.timezone) {
+        let store = &m.registry().dreams;
+        let mut plan = store.dream_plan(&id).await?;
+        // Planned anew within seconds.
+        plan.next_dream_at = None;
+        if !bot.settings.dreaming {
+            // What was said while it was off stays unread.
+            plan.dreamt_until = None;
+        }
+        store.plan_dream(&id, plan).await?;
     }
     Ok(Json(view(&m, &id).await?))
 }
