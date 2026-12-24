@@ -75,6 +75,12 @@ The batch button appears from two pending approvals on and counts all of them, b
 | `POST /api/mission-control/batch-approve` | `{items: [{session_id, request_id}]}` → `{approved, rejected, results}`; each item is re-validated, ineligible ones are rejected, not approved |
 | `POST /api/mission-control/dispatch` | A `POST /api/sessions` body with a required `message` and an optional `goal` (needs `acp_agent_id`; set through the agent's goal control) → `{session_id, goal_error?}` |
 
+## Moving between pages
+
+The chat, Mission Control, My Bots, Connect My Apps and settings stand side by side in that order (`SHELL_PAGES` in `web/src/lib/pager.ts`), and so do the settings pages, in the order of their navigation. Changing pages slides the old and the new one together, on phones and desktops alike (`layout/Pager.tsx`: `PagerPane` for pages that mount, `useAway` for the chat and the shell, which stay mounted). The navigation highlight uses the same spring (`glide` in `lib/motion.ts`), so it travels with the page. With reduced motion pages swap at once.
+
+A page stays mounted while it slides out, so an effect that corrects the route must first check that the address is still its own (as `useAutoSelect` does), and a page's window-level shortcuts must stop with `useIsPresent`.
+
 ## Composer toolbar
 
 New and existing chats share one row (`components/chat/Composer.tsx`): `+` (`ComposerAddMenu`: attach, stickers, Plan mode), pills for what differs from the default (`StatePill`: Plan, a picked preset; a click undoes it) and the settings popover (`ComposerSettings`: preset, tools, web search, approval) on the left; the model (`ModelPicker` / `ModelMenu`: provider or external agent, model, thinking level), voice and send on the right. A new option becomes a section of the settings popover, not a button in the row.

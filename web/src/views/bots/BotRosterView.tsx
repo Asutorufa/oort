@@ -5,7 +5,7 @@ import { channels as channelsApi, type Channel } from "../../api/notifications";
 import type { McpServer, Preset, Provider } from "../../api/types";
 import { MenuIcon, PlusIcon, SparkIcon, Spinner } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
-import { navigate } from "../../hooks/useHashRoute";
+import { href, navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
 import { BOT_TEMPLATES, nextSortOrder, reorder, sortBots, uniqueName, type BotTemplate } from "../../lib/bots";
 import { enter, page, stagger, tap } from "../../lib/motion";
@@ -101,8 +101,9 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
   const unknown = Boolean(data && id && id !== "new" && !editing);
   // A link to a bot that is gone opens the list instead.
   useEffect(() => {
-    if (unknown) navigate("bots");
-  }, [unknown]);
+    // Not while sliding out: the route has moved on by then.
+    if (unknown && window.location.hash === href("bots", id)) navigate("bots");
+  }, [unknown, id]);
   const inEditor = Boolean(data && id && (id === "new" || editing));
 
   const header = (
@@ -118,7 +119,7 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
   );
 
   return (
-    <motion.div className="main-view bots-view" variants={page} initial={reduced ? false : "hidden"} animate="shown" exit="exit">
+    <div className="main-view bots-view">
       {header}
       <AnimatePresence mode="wait" initial={false}>
         {!data || (id && !inEditor) ? (
@@ -197,7 +198,7 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </div>
   );
 }
 

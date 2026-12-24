@@ -305,5 +305,3 @@
 .sb-mission { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
 .sb-mission:hover { background: var(--bg-hover); color: var(--text-primary); }
 .sb-mission.active, .sb-icon.active { background: var(--bg-active); color: var(--text-primary); }
-/* The chat stays mounted (stream, scroll, draft) but hidden while the board is open. */
-.view.mission-open > :not(.mission) { display: none; }

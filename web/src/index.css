@@ -105,8 +105,12 @@ svg.spinner { display: block; flex: none; }
 /* The sidebar sits directly on the shell; the chat floats on it as its own canvas, so no rule
    crosses the window. */
 .app { display: grid; grid-template-columns: auto 1fr; height: 100vh; background: var(--bg-shell); }
-.view { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 8px 0; }
-.view > * { flex: 1; min-height: 0; }
+/* Its pages share one grid cell and slide past each other (layout/Pager). `clip`, not `hidden`:
+   focusing something in a page that is still outside must not scroll the frame. */
+.view { min-width: 0; min-height: 0; overflow: clip; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 8px 0; }
+.view-pane { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.view-pane > * { flex: 1; min-height: 0; }
+.view-pane.gone { display: none; }
 /* The floating cards: the conversation and, beside it, the inspector. */
 .chat-main, .chat-loading, .welcome { margin-right: 8px; }
 .chat-main, .chat-loading, .welcome, .inspector { overflow: hidden; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 16px; box-shadow: var(--shadow-canvas); }
@@ -1413,7 +1417,8 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .settings-nav .nav-highlight { z-index: -1; background: var(--accent-soft); }
 .settings-nav.active { background: transparent; color: var(--accent-text); font-weight: 500; }
 .settings-nav.active .icon-svg { color: var(--accent-text); }
-.settings-content { flex: 1; min-width: 0; overflow-y: auto; background: var(--bg-canvas); }
+.settings-content { flex: 1; min-width: 0; min-height: 0; overflow: clip; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg-canvas); }
+.settings-pane { grid-area: 1 / 1; min-width: 0; min-height: 0; overflow-y: auto; }
 .settings-container { height: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; padding: 32px 32px 0; }
 .settings-container.wide { max-width: 1040px; }
 .settings-container.widest { max-width: 1120px; }

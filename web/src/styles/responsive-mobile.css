@@ -380,7 +380,7 @@
     padding-left: max(12px, env(safe-area-inset-left));
     padding-right: max(12px, env(safe-area-inset-right));
   }
-  .settings-content {
+  .settings-pane {
     padding-bottom: env(safe-area-inset-bottom);
   }
 

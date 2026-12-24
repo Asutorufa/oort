@@ -2,11 +2,18 @@ import type { Transition, Variants } from "motion/react";
 
 /**
  * Shared motion vocabulary: quick, light, never in the way. Nothing here lasts longer than
- * ~240ms; springs are stiff and well damped so they settle without wobble.
+ * ~240ms, but for whole pages (`glide`); springs are stiff and well damped so they settle without
+ * wobble.
  */
 export const spring: Transition = { type: "spring", stiffness: 450, damping: 34, mass: 0.8 };
 /** For small knobs and pills that should feel snappy. */
 export const snappy: Transition = { type: "spring", stiffness: 600, damping: 38, mass: 0.6 };
+/**
+ * Whole pages sliding side by side, and the navigation highlight that travels with them: both use
+ * this one, so they move together. About 300ms to the eye. The rest limits are in percent of a page;
+ * the default ones would let a wide page jump its last few pixels.
+ */
+export const glide: Transition = { type: "spring", stiffness: 240, damping: 28, mass: 1, restDelta: 0.05, restSpeed: 1 };
 export const fade: Transition = { duration: 0.16, ease: [0.2, 0, 0, 1] };
 export const fadeSlow: Transition = { duration: 0.22, ease: [0.2, 0, 0, 1] };
 
@@ -68,7 +75,7 @@ export const enter: Variants = {
   shown: { opacity: 1, y: 0, transition: fadeSlow },
 };
 
-/** Pages that swap in place (My Bots ↔ the bot editor, Connect My Apps): fade and a few pixels of travel. */
+/** Pages that swap in place (My Bots ↔ the bot editor): fade and a few pixels of travel. */
 export const page: Variants = {
   hidden: { opacity: 0, y: 6 },
   shown: { opacity: 1, y: 0, transition: fadeSlow },
@@ -91,13 +98,6 @@ export const dialog: Variants = {
   hidden: { scale: 0.96, y: 10 },
   shown: { scale: 1, y: 0, transition: spring },
   exit: { scale: 0.97, y: 6, transition: { duration: 0.14 } },
-};
-
-/** Full-viewport screens laid over the app, such as settings. */
-export const screen: Variants = {
-  hidden: { opacity: 0, y: 14 },
-  shown: { opacity: 1, y: 0, transition: fadeSlow },
-  exit: { opacity: 0, y: 10, pointerEvents: "none", transition: { duration: 0.16 } },
 };
 
 /** Press feedback for primary buttons and chips. */

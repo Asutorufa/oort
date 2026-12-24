@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
 import { missionControl, type MissionSessionCard } from "../../api/missionControl";
@@ -160,7 +160,9 @@ export function MissionControlView({
     }
   };
 
-  useMissionKeys(visible, {
+  // On its way out the board is still drawn, but `A` must not approve anything any more.
+  const present = useIsPresent();
+  useMissionKeys(visible && present, {
     move: (step) => {
       const next = moveCursor(rows.map((c) => c.session_id), cursor, step);
       if (!next) return;

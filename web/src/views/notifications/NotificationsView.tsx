@@ -10,7 +10,7 @@ import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { HeaderActions, SettingsLoading } from "../../components/settings/MasterDetail";
 import { Popover } from "../../components/ui";
-import { navigate, replace } from "../../hooks/useHashRoute";
+import { href, navigate, replace } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { ChannelEditor, isPluginKind } from "./ChannelEditor";
@@ -75,8 +75,9 @@ export function NotificationsView({ selected }: { selected: string | null }) {
   const current = selected ?? WEB_CHANNEL;
   const channel = list?.find((c) => c.id === current);
   useEffect(() => {
-    if (list && !channel) replace("notifications", WEB_CHANNEL);
-  }, [list, channel]);
+    // Not while sliding out: the route has moved on by then.
+    if (list && !channel && window.location.hash === href("notifications", selected)) replace("notifications", WEB_CHANNEL);
+  }, [list, channel, selected]);
 
   // A plugin channel's process changes on its own: starting, backing off, healthy.
   const watching = channel && isPluginKind(channel.kind) && channel.enabled ? channel.id : null;

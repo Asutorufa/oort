@@ -1,4 +1,4 @@
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
@@ -12,7 +12,9 @@ import { useNotificationFeed } from "./components/notifications/store";
 import { useAttentionTracking } from "./components/notifications/attention";
 import { usePrivateChat } from "./lib/privateChat";
 import { useViewport } from "./hooks/useViewport";
+import { PagerPane, useAway, useSlide } from "./layout/Pager";
 import { Sidebar } from "./layout/Sidebar";
+import { SHELL_PAGES } from "./lib/pager";
 import { MISSION_FOCUS_SEARCH } from "./lib/missionBoard";
 import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
@@ -24,7 +26,8 @@ import { hydrateUiMode, useSimplified, useUiMode } from "./lib/uiMode";
 import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 
 /**
- * Oort shell: the conversation sidebar and the chat, with settings as a full-viewport overlay.
+ * Oort shell: the conversation sidebar and the chat, with settings as a full-viewport page to their
+ * right: opening them slides the whole shell out to the left.
  * The route lives in the URL hash. The chat stays mounted underneath settings, so the stream,
  * scroll position and unsent draft survive a visit.
  */
@@ -62,7 +65,17 @@ export function App() {
   const behind = useRef<{ view: ChatRoute | MainView; id: string | null }>({ view: "chat", id: null });
   if (view === "chat") chatId.current = id;
   else if (!isChatView(view) && !isMainView(view)) lastPage.current = view;
-  if (isChatView(view) || isMainView(view)) behind.current = { view, id: view === "chat" ? id : behind.current.view === view ? behind.current.id : null };
+  if (isChatView(view) || isMainView(view)) behind.current = { view, id };
+
+  // The shell keeps its page while settings slide over; once hidden, a main view is unmounted.
+  const shellView = behind.current.view;
+  const shellMain = isMainView(shellView) ? shellView : null;
+  const pageAt = shellMain ? SHELL_PAGES.indexOf(shellMain) : 0;
+  const slide = useSlide(pageAt, settingsOpen);
+  const shellAway = useAway(settingsOpen);
+  const chatAway = useAway(shellMain !== null, slide.instant);
+  const shownMain = shellAway.gone ? null : shellMain;
+
   const listed = inPrivate.current ? null : chatId.current;
   const list = useSidebarSessions(listed, simplified);
   useSessionNotifications(list.items, listed);
@@ -257,7 +270,7 @@ export function App() {
 
   return (
     <>
-      <div className="app" ref={shell}>
+      <motion.div className="app" ref={shell} {...shellAway.slide}>
         <Sidebar
           selected={listed}
           privateActive={view === "private"}
@@ -267,29 +280,37 @@ export function App() {
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={closeMobileSidebar}
           // Mission Control wants the board as wide as it can be: the sidebar folds to its 56px rail.
-          autoCollapse={missionOpen || (isTablet && rightPaneOpen) || workbenchMaximized}
-          missionActive={missionOpen}
+          autoCollapse={shellMain === "mission" || (isTablet && rightPaneOpen) || workbenchMaximized}
+          missionActive={shellMain === "mission"}
           // Memory and Routines live in settings but are Everyday destinations too.
           activeView={mainView ?? (view === "memories" || view === "schedules" ? view : null)}
         />
-        <main className={`view ${missionOpen ? "mission-open" : ""} ${mainView && !missionOpen ? "main-open" : ""}`}>
-          <ChatView
-            selected={inPrivate.current ? privateChat : chatId.current}
-            isPrivate={inPrivate.current}
-            visible={!settingsOpen && !mainView}
-            onListChanged={list.reload}
-            onSessionHandle={setActiveSession}
-            onOpenMenu={openMobileSidebar}
-            onRightPaneChange={setRightPaneOpen}
-            onWorkbenchMaximizeChange={setWorkbenchMaximized}
-          />
-          {missionOpen && <MissionControlView visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
-          {/* Each main view fades in on its own (lib/motion `page`); leaving swaps at once, so the chat never shares the frame. */}
-          {view === "apps" && <ConnectAppsView key="apps" id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
-          {view === "bots" && <BotRosterView key="bots" id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+        <main className="view">
+          {/* The chat stays mounted: the stream, the scroll position and the draft survive a visit elsewhere. */}
+          <motion.div className={`view-pane ${chatAway.gone ? "gone" : ""}`} inert={shellMain !== null} {...chatAway.slide}>
+            <ChatView
+              selected={inPrivate.current ? privateChat : chatId.current}
+              isPrivate={inPrivate.current}
+              visible={!settingsOpen && !mainView}
+              onListChanged={list.reload}
+              onSessionHandle={setActiveSession}
+              onOpenMenu={openMobileSidebar}
+              onRightPaneChange={setRightPaneOpen}
+              onWorkbenchMaximizeChange={setWorkbenchMaximized}
+            />
+          </motion.div>
+          <AnimatePresence initial={false} custom={slide}>
+            {shownMain && (
+              <PagerPane key={shownMain} at={pageAt} slide={slide} className="view-pane">
+                {shownMain === "mission" && <MissionControlView visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+                {shownMain === "apps" && <ConnectAppsView id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+                {shownMain === "bots" && <BotRosterView id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+              </PagerPane>
+            )}
+          </AnimatePresence>
         </main>
-      </div>
-      <AnimatePresence>{!isChatView(view) && !isMainView(view) && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
+      </motion.div>
+      <AnimatePresence initial={false}>{!isChatView(view) && !isMainView(view) && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
       <FirstRunChoice />
       <AnimatePresence>
         {paletteOpen && (

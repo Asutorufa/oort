@@ -95,7 +95,6 @@
 }
 
 /* ----- main views (apps, bots) ----- */
-.view.main-open > :not(.main-view) { display: none; }
 .main-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; margin-right: 8px; overflow: hidden; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 16px; box-shadow: var(--shadow-canvas); }
 .ev-page { flex: 1; min-height: 0; overflow: auto; padding: 24px 32px 32px; display: flex; flex-direction: column; gap: 20px; }
 .ev-page-head { display: flex; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle); }
