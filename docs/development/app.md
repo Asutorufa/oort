@@ -74,6 +74,8 @@ All server options are command-line flags (`oort-server --help`; `oort-server se
 | `--tls-hosts <HOST>` | — | Extra names / IP addresses for the generated certificate (repeatable or comma-separated) |
 | `--skills-dir <PATH>` | `~/.oort/skills`, `{workspace}/skills` | Directory scanned for `<skill>/SKILL.md` (repeatable; replaces the defaults) |
 | `--worktree-dir <PATH>` | `~/.oort/worktrees` | Base directory for Git worktree sessions |
+| `--catalog-dir <PATH>` | `~/.oort/catalog` | Where the [model catalog](architecture.md#model-catalog) and its logos are saved |
+| `--catalog-url <URL>` | `https://models.dev/api.json` | Where newer catalogs are fetched from, once a day. Empty: never |
 | `--plugin-dir <PATH>` | `~/.oort/plugins` | Directory of installed [plugins](plugins.md#plugins-43) |
 | `--tray [auto\|on\|off]` / `--no-tray` | saved setting (`on` inside `Oort.app`) | Native system tray for this launch; bare `--tray` means `on` |
 | `--web-fetch-allow-private` | off | Lets `web_fetch` reach loopback / private addresses |

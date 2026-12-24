@@ -7,6 +7,7 @@ For architecture, CLI flags, and API details, see [docs/DEVELOPMENT.md](docs/DEV
 
 Oort is a Rust workspace (Edition 2024, Rust 1.88+) with a React/TypeScript frontend in `web/`:
 
+- `crates/catalog` (`oort-catalog`): models.dev catalog (vendors, models, thinking levels, prices) with a thin overlay.
 - `crates/llm` (`oort-llm`): Pure-HTTP LLM API clients (OpenAI Chat/Responses, Anthropic, Gemini, etc.), SSE streaming, and canonical JSON serialization.
 - `crates/agent` (`oort-agent`): Provider- and UI-agnostic agent loop, tool execution, approval flow, and epoch-based compaction.
 - `crates/storage` (`oort-storage`): SQLite (`sqlx`) persistence with append-only message triggers and migrations (`crates/storage/migrations`).

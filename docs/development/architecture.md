@@ -12,9 +12,10 @@ use `thiserror` for their errors and `tokio` for async work.
 web/ (React + Vite) ──HTTP + SSE──► oort-server
                                       depends on every crate below
 
-oort-llm            (nothing of Oort)
+oort-catalog        (nothing of Oort)
+oort-llm            → oort-catalog
 oort-agent          → oort-llm
-oort-storage        → oort-agent, oort-llm
+oort-storage        → oort-agent, oort-catalog, oort-llm
 oort-mcp            → oort-agent, oort-llm
 oort-skills         → oort-agent
 oort-tools          → oort-agent, oort-llm, oort-mcp, oort-sandbox
@@ -31,6 +32,7 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
 
 ## Crates
 
+- [`crates/catalog`](../../crates/catalog) (`oort-catalog`): Vendors, models, limits, thinking levels and prices of [models.dev](https://models.dev); see [Model catalog](#model-catalog)
 - [`crates/llm`](../../crates/llm) (`oort-llm`): Pure-HTTP LLM API client crate (no third-party LLM SDKs) supporting:
   - **OpenAI Chat Completions & Legacy Completions** (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) & OpenAI-compatible APIs
   - **OpenAI Responses API** (`/v1/responses`, `/v1/models`)
@@ -84,6 +86,15 @@ These crates have their own error type, which `crates/server/src/api/error.rs` t
   - `oort-acp-mock`: a scripted agent used by the tests
 - [`crates/codex-app-server`](../../crates/codex-app-server) (`oort-codex-app-server`): wire client for OpenAI Codex's native `codex app-server` protocol (newline-delimited JSON-RPC over stdio, #176): typed requests, notifications and server requests (`protocol/`), overload retry, and `oort-codex-app-server-mock` for the tests
 - [`crates/server`](../../crates/server) (`oort-server`) + [`web/`](../../web/): Oort app (axum + SSE backend, React/Vite frontend)
+
+## Model catalog
+
+`oort-catalog` holds the `api.json` of models.dev, always replaced as a whole. What Oort knows beyond it (its own vendor names, endpoints models.dev leaves out, regional endpoints) is a thin overlay in `overlay.rs` and never changes the base.
+
+- **Where it comes from**: a snapshot in the crate (`crates/catalog/data/README.md` says how to renew it), then the copy saved in `--catalog-dir`, then `--catalog-url`, asked once a day with the ETag. A download that does not parse or lacks the main vendors is thrown away and the last one stays. `--catalog-url ""` turns fetching off, logos included.
+- **What it is used for**: thinking levels, default prices, the default context window (the model's, at most 200,000), and the providers beyond the built-in ones in the editor. It is advice, not a gate: `GET /models` of the provider stays the first source of model ids, and an unlisted model works.
+- **Vendors**: a provider made from the catalog stores its models.dev id and a copy of the base URL, so a later catalog never moves an existing provider.
+- **Logos** go through the server and are kept in `--catalog-dir`. Only ids in the catalog are asked for, and the SVG is used as an image or a mask, never put into the page.
 
 ## LLM provider library
 
