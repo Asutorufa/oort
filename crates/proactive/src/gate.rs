@@ -134,6 +134,9 @@ pub fn validate(s: &ProactiveSettings) -> Result<(), String> {
     if !(1..=20).contains(&s.max_unanswered) {
         return Err("`max_unanswered` must be 1-20".into());
     }
+    if s.heartbeats_per_day > crate::heartbeat::MAX_PER_DAY {
+        return Err("`heartbeats_per_day` must be 0-3".into());
+    }
     if s.daily_budget_usd
         .is_some_and(|b| !b.is_finite() || b <= 0.0)
     {
@@ -160,6 +163,8 @@ mod tests {
             cooldown_secs: 3600,
             max_unanswered: 3,
             daily_budget_usd: Some(0.5),
+            heartbeats_per_day: 0,
+            dreaming: false,
         }
     }
 
@@ -245,6 +250,7 @@ mod tests {
         };
         assert!(bad(|s| s.quiet_hours = Some("night".into())));
         assert!(bad(|s| s.daily_limit = 0));
+        assert!(bad(|s| s.heartbeats_per_day = 4));
         assert!(bad(|s| s.max_unanswered = 0));
         assert!(bad(|s| s.daily_budget_usd = Some(0.0)));
         assert!(bad(|s| s.cooldown_secs = 8 * 86400));

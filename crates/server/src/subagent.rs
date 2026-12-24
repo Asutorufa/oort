@@ -335,6 +335,7 @@ pub async fn run_subagent(
         memory: cfg.memory.clone(),
         private: oort_agent::is_private_session(&parent.session_id),
         native_web_search: false,
+        outreach: Default::default(),
     };
     // Only for read-only flags: no runtime, so it holds no handle on the child's event channel
     // (which must close when the child agent is dropped).
