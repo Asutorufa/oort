@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ContextBreakdown as Breakdown, ContextCategoryId, NamedTokenUsage } from "../../api/types";
 import { ChevronRightIcon } from "../../brand/Icons";
 import { useI18n, type Key } from "../../i18n";
+import { Collapse } from "../ui";
 
 type RowId = ContextCategoryId | "buffer" | "free";
 
@@ -125,7 +126,7 @@ export function ContextList({ breakdown: b, running }: { breakdown: Breakdown; r
                 <span title={fmt.number(r.tokens)}>{fmt.compact(r.tokens)}</span>
                 <span>{share(r.tokens)}</span>
               </div>
-              {isOpen && (
+              <Collapse open={isOpen}>
                 <ul>
                   {r.items.map((item, i) => {
                     const label = r.id === "skills" && ITEM_LABEL[item.name] ? t(ITEM_LABEL[item.name]) : item.name;
@@ -143,7 +144,7 @@ export function ContextList({ breakdown: b, running }: { breakdown: Breakdown; r
                     );
                   })}
                 </ul>
-              )}
+              </Collapse>
             </li>
           );
         })}

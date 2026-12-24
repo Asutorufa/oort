@@ -50,7 +50,7 @@ import { SidebarFooter } from "./SidebarFooter";
 import { SidebarHeader } from "./SidebarHeader";
 import { BotAvatar } from "../components/everyday/BotAvatar";
 import { botName } from "../lib/bots";
-import { setUiMode, useSimplified, useUiMode } from "../lib/uiMode";
+import { switchUiMode, useSimplified, useUiMode } from "../lib/uiMode";
 import { SwapIcon } from "../brand/AppIcons";
 import type { MainView } from "../hooks/useHashRoute";
 import { useProjectReorder } from "./useProjectReorder";
@@ -916,7 +916,7 @@ export function Sidebar({
           <button
             type="button"
             className="sb-icon"
-            onClick={() => setUiMode(savedEveryday ? "workbench" : "everyday")}
+            onClick={() => switchUiMode(savedEveryday ? "workbench" : "everyday")}
             title={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
             aria-label={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
           >

@@ -3,7 +3,7 @@ import { SwapIcon } from "../brand/AppIcons";
 import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, SettingsIcon } from "../brand/Icons";
 import { Popover } from "../components/ui";
 import { useT } from "../i18n";
-import { setUiMode, useUiMode } from "../lib/uiMode";
+import { switchUiMode, useUiMode } from "../lib/uiMode";
 
 /**
  * The expanded sidebar's one-row footer: the local agent's status (opening a menu with the mode
@@ -61,7 +61,7 @@ export function SidebarFooter({
       </button>
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} placement="top" className="menu-pop sb-foot-menu" role="menu">
         <div className="menu-list">
-          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => setUiMode(everyday ? "workbench" : "everyday"))}>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => switchUiMode(everyday ? "workbench" : "everyday"))}>
             <span className="menu-item-icon">
               <SwapIcon size={15} />
             </span>

@@ -1,10 +1,13 @@
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { sessions } from "../../api";
 import type { SessionDetail, TurnUsage } from "../../api/types";
 import { RefreshIcon, XIcon } from "../../brand/Icons";
 import type { ConnState, LogEntry } from "../../hooks/useSessionStream";
 import { useI18n, type Key } from "../../i18n";
-import { fadeSlow, spring } from "../../lib/motion";
+import { spring } from "../../lib/motion";
+import { selectedIn, sideOfNext, slidePane } from "../../lib/paneSlide";
+import { Collapse } from "../ui";
 import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { ContextBar, ContextList } from "./ContextBreakdown";
 import { HistoryTab } from "./InspectorHistory";
@@ -19,6 +22,8 @@ const TABS: { id: Tab; label: Key }[] = [
   { id: "history", label: "debug.history" },
   { id: "log", label: "insp.tab.log" },
 ];
+/** How long the history tab waits for its messages, so that they come in with it. */
+const HISTORY_WAIT_MS = 400;
 
 /** Right-hand drawer with the internals: a fixed summary, then overview, history and event log tabs. */
 export function Inspector({
@@ -55,6 +60,21 @@ export function Inspector({
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("overview");
+  const tabs = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const wanted = useRef<Tab>(tab);
+  const history = useRef<Promise<SessionDetail> | null>(null);
+  /** The tabs' contents slide past each other the way the line under them goes. */
+  const show = async (next: Tab) => {
+    if (next === wanted.current) return;
+    wanted.current = next;
+    if (next === "history") {
+      const load = (history.current = sessions.get(detail.id));
+      await Promise.race([load.catch(() => null), new Promise((done) => window.setTimeout(done, HISTORY_WAIT_MS))]);
+      if (wanted.current !== next) return;
+    }
+    slidePane({ pane: () => panel.current, side: sideOfNext(() => selectedIn([tabs.current])), change: () => setTab(next) });
+  };
   if (trace) return <TraceView id={trace} onBack={onCloseTrace} onClose={onClose} onInspect={onInspect} embedded={embedded} />;
   // A loop that is merely alive but idle has nothing to stop.
   const working = detail.active && (detail.status === "running" || detail.status === "needs_approval");
@@ -71,24 +91,24 @@ export function Inspector({
         </header>
       )}
       <Summary detail={detail} working={working} compacting={compacting} onCompact={onCompact} onStop={onStop} onRefreshPrefix={onRefreshPrefix} />
-      <div className="insp-tabs" role="tablist">
+      <div ref={tabs} className="insp-tabs" role="tablist">
         {TABS.map((x) => (
-          <button key={x.id} type="button" role="tab" id={`insp-tab-${x.id}`} aria-selected={tab === x.id} className={tab === x.id ? "on" : ""} onClick={() => setTab(x.id)}>
+          <button key={x.id} type="button" role="tab" id={`insp-tab-${x.id}`} aria-selected={tab === x.id} className={tab === x.id ? "on" : ""} onClick={() => void show(x.id)}>
             {t(x.label)}
             {x.id === "history" && <span className="insp-count">{detail.history.total_count}</span>}
             {tab === x.id && <motion.span layoutId="inspector-tab-indicator" className="insp-tab-indicator" transition={spring} />}
           </button>
         ))}
       </div>
-      <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow} className="insp-panel" role="tabpanel" aria-labelledby={`insp-tab-${tab}`}>
+      <div key={tab} ref={panel} className="insp-panel" role="tabpanel" aria-labelledby={`insp-tab-${tab}`}>
         {tab === "overview" && (
           <div className="insp-scroll insp-overview">
             <Overview detail={detail} onInspect={onInspect} />
           </div>
         )}
-        {tab === "history" && <HistoryTab detail={detail} />}
+        {tab === "history" && <HistoryTab detail={detail} first={history} />}
         {tab === "log" && <LogTab log={log} hooks={hooks} conn={conn} workspaceRoot={detail.lineage.workspace_root} />}
-      </motion.div>
+      </div>
     </div>
   );
 }
@@ -195,7 +215,11 @@ function Summary({
             </div>
           )
         )}
-        {breakdown && open && <ContextList breakdown={breakdown} running={detail.status === "running"} />}
+        {breakdown && (
+          <Collapse open={open}>
+            <ContextList breakdown={breakdown} running={detail.status === "running"} />
+          </Collapse>
+        )}
       </div>
     </div>
   );

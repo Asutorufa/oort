@@ -1,4 +1,4 @@
-import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
@@ -9,7 +9,7 @@ import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
 import { PagerPane, useSlide } from "../../layout/Pager";
-import { fade, glide } from "../../lib/motion";
+import { fade, foldingCard, glide } from "../../lib/motion";
 import { selectedIn, sideOfNext } from "../../lib/paneSlide";
 import { useSimplified } from "../../lib/uiMode";
 import { AcpAgentsView } from "../AcpAgentsView";
@@ -182,6 +182,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
   const hasBudgetAlert = budget === "warning" || budget === "exceeded";
   // Everyday lists only everyday pages, unless asked for all or a developer page is open (a link).
   const simplified = useSimplified();
+  const reduced = !!useReducedMotion();
   const [showAll, setShowAll] = useState(false);
   const trimmed = simplified && !showAll && EVERYDAY_PAGES.includes(view);
   const groups = trimmed ? GROUPS.map((g) => ({ ...g, pages: g.pages.filter((p) => EVERYDAY_PAGES.includes(p.view)) })).filter((g) => g.pages.length > 0) : GROUPS;
@@ -283,21 +284,27 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             <ArrowLeftIcon size={15} />
             {t("settings.back")}
           </button>
-          {groups.map((g) => (
-            <nav key={g.title} aria-label={t(g.title)}>
-              <div className="settings-group">{t(g.title)}</div>
-              {g.pages.map((p) => (
-                <a key={p.view} href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
-                  {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={glide} />}
-                  {p.icon}
-                  <span>{t(p.label)}</span>
-                  {p.view === "usage" && hasBudgetAlert && (
-                    <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
-                  )}
-                </a>
-              ))}
-            </nav>
-          ))}
+          <AnimatePresence initial={false}>
+            {groups.map((g) => (
+              <motion.nav key={g.title} aria-label={t(g.title)} variants={foldingCard(0, reduced)} initial="closed" animate="open" exit="closed">
+                <div className="settings-group">{t(g.title)}</div>
+                <AnimatePresence initial={false}>
+                  {g.pages.map((p) => (
+                    <motion.div key={p.view} variants={foldingCard(1, reduced)} initial="closed" animate="open" exit="closed">
+                      <a href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
+                        {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={glide} />}
+                        {p.icon}
+                        <span>{t(p.label)}</span>
+                        {p.view === "usage" && hasBudgetAlert && (
+                          <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
+                        )}
+                      </a>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+              </motion.nav>
+            ))}
+          </AnimatePresence>
           {moreToggle}
         </aside>
       )}

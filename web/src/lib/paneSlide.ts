@@ -14,6 +14,8 @@ export interface PaneSlide {
   side: () => Side | null;
   /** Sets the state that swaps the content. */
   change: () => void;
+  /** What shows between the old and the new content: a custom property with a color. */
+  back?: string;
 }
 
 const SPRING =
@@ -57,7 +59,7 @@ type Seen = ReturnType<typeof frameOf>;
 /** Cuts a picture of the pane down to what is seen of it; it moves as that sheet. */
 const cut = ({ r, frame }: Seen) => `inset(${frame.top - r.top}px 0px ${r.bottom - frame.bottom}px 0px)`;
 
-const VARS = ["--pane-x", "--pane-y", "--pane-clip", "--pane-old-x", "--pane-old-y", "--pane-old-clip", "--pane-spring"];
+const VARS = ["--pane-x", "--pane-y", "--pane-clip", "--pane-old-x", "--pane-old-y", "--pane-old-clip", "--pane-spring", "--pane-back"];
 
 /**
  * Tells the style sheet how far to go and where to cut off. A pane can be longer than what is seen
@@ -79,7 +81,7 @@ function aim(root: HTMLElement, was: Seen, now: Seen, side: Side) {
   root.style.setProperty("--pane-clip", cut(now));
 }
 
-export function slidePane({ pane, side, change }: PaneSlide) {
+export function slidePane({ pane, side, change, back }: PaneSlide) {
   const el = pane();
   if (!el || reduced() || document.hidden) return change();
   const root = document.documentElement;
@@ -100,6 +102,7 @@ export function slidePane({ pane, side, change }: PaneSlide) {
   // A pane inside the drawer or the palette: that one is not closing, and needs no picture.
   root.dataset.paneSlide = el.closest(OVERLAYS) ? "still" : "before";
   root.style.setProperty("--pane-spring", SPRING);
+  root.style.setProperty("--pane-back", back ? `var(${back})` : "transparent");
   const transition = document.startViewTransition(() => {
     // A change right after this one skipped it, but both still have to happen.
     flushSync(change);

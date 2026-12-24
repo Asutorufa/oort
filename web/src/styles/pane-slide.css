@@ -18,7 +18,7 @@ html[data-pane-slide]::view-transition-old(over-drawer) { animation: pane-over-l
 @keyframes pane-over-fade { to { opacity: 0; } }
 @keyframes pane-over-left { to { transform: translateX(-100%); } }
 
-::view-transition-group(pane) { clip-path: var(--pane-clip); }
+::view-transition-group(pane) { clip-path: var(--pane-clip); background: var(--pane-back); }
 ::view-transition-old(pane) { display: none; }
 
 /* `--pane-x/y` point to where the new content comes from; `--pane-spring` is `glide` of
