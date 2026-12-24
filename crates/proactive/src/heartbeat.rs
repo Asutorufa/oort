@@ -39,10 +39,14 @@ pub fn next(
         };
         let (mut begin, end) = (at(i), at(i + 1));
         if begin <= now {
-            begin = now + Duration::minutes(5);
-            if !started || begin >= end {
+            if !started {
                 continue;
             }
+            begin = now + Duration::minutes(5);
+        }
+        // Over already, or lost to a clock change: 02:15-03:00 when 02:00 becomes 03:00.
+        if begin >= end {
+            continue;
         }
         let secs = (end - begin).num_seconds().max(1) as u64;
         return begin + Duration::seconds((random % secs) as i64);
@@ -88,6 +92,23 @@ mod tests {
             next(now, Tokyo, night, 2, false, 100),
             next(now, Tokyo, night, 2, false, 5000)
         );
+    }
+
+    #[test]
+    fn a_part_the_clocks_skip_is_left_out() {
+        use chrono_tz::America::New_York;
+        // Awake from 02:15 to 03:00 only; that night 02:00 becomes 03:00.
+        let quiet = (3 * 60, 2 * 60 + 15);
+        let t = next(
+            at("2026-03-08T05:00:00Z"),
+            New_York,
+            Some(quiet),
+            1,
+            false,
+            0,
+        );
+        assert_eq!(t, at("2026-03-09T06:15:00Z"));
+        assert_eq!(clock::quiet_until(t, New_York, quiet), None);
     }
 
     #[test]

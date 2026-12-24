@@ -19,7 +19,11 @@ const KIND: &str = "heartbeat";
 /// there is always another one.
 pub(super) async fn run_due(m: &Arc<SessionManager>, bot: &str) -> Result<(), ApiError> {
     let store = &m.registry().bot_state;
-    let bot = Bot::load(m, bot).await?;
+    let bot = match Bot::load(m, bot).await {
+        Ok(b) => b,
+        Err(ApiError::NotFound(_) | ApiError::BadRequest(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
     let s = &bot.settings;
     let now = Utc::now();
     let planned = store.next_heartbeat(&bot.id).await?;

@@ -36,6 +36,7 @@ impl DreamStore for SqliteSessionStore {
     async fn bots_with_due_dream(&self, now: i64) -> Result<Vec<String>, StoreError> {
         sqlx::query_scalar(
             "SELECT s.bot_id FROM proactive_settings s \
+             JOIN presets p ON p.id = s.bot_id AND p.is_bot \
              LEFT JOIN proactive_state t ON t.bot_id = s.bot_id \
              WHERE s.dreaming AND COALESCE(t.next_dream_at, 0) <= ?",
         )

@@ -42,7 +42,10 @@ enum Outcome {
     #[default]
     Open,
     Sent,
+    /// A limit or something new stood against it.
     Refused(String),
+    /// It was allowed, but did not get through.
+    Undelivered(String),
 }
 
 /// A bot making up its mind.
@@ -59,12 +62,16 @@ impl Decision {
     /// Sends what it decided to say.
     pub async fn send(&self, m: &Arc<SessionManager>, text: &str) -> Result<(), String> {
         let mut outcome = self.outcome.lock().await;
-        if let Outcome::Sent = *outcome {
-            return Err("a message was sent already; one is all".into());
+        match &*outcome {
+            Outcome::Open => {}
+            Outcome::Sent => return Err("a message was sent already; one is all".into()),
+            // Part of one that did not get through may have.
+            Outcome::Refused(why) | Outcome::Undelivered(why) => return Err(why.clone()),
         }
         let sent = gate::send(m, &self.bot, &self.run, &self.chat, &self.seen, text).await;
         *outcome = match &sent {
             Ok(()) => Outcome::Sent,
+            Err(ApiError::BadGateway(e)) => Outcome::Undelivered(e.clone()),
             Err(e) => Outcome::Refused(e.to_string()),
         };
         sent.map_err(|e| e.to_string())
@@ -203,6 +210,7 @@ async fn in_session(
     let decided = match (&*decision.outcome.lock().await, ran.status) {
         (Outcome::Sent, _) => Decided::Sent,
         (Outcome::Refused(why), _) => Decided::Stopped(why.clone()),
+        (Outcome::Undelivered(why), _) => Decided::Failed(why.clone()),
         (Outcome::Open, "ok") => Decided::Silent(ran.text),
         (Outcome::Open, "cancelled") => Decided::Cancelled(ran.error.unwrap_or_default()),
         (Outcome::Open, _) => Decided::Failed(ran.error.unwrap_or_default()),

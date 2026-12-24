@@ -22,6 +22,8 @@ mod dream;
 mod followups;
 mod gate;
 mod state;
+#[cfg(test)]
+mod tests;
 
 /// The [`MessageTag::source`] of outreach notes.
 pub const OUTREACH: &str = "proactive_outreach";

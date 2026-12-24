@@ -38,12 +38,17 @@ fn note_id(bot: &str, topic: Topic) -> String {
 }
 
 impl Notes {
-    /// Saves the texts given by [`Topic::key`]; an empty one removes the note.
+    /// Saves the texts given by [`Topic::key`]; an empty one removes the note. Refused when
+    /// dreaming was switched off since the night began.
     pub async fn save(
         &self,
         m: &SessionManager,
         texts: &BTreeMap<&'static str, String>,
     ) -> Result<(), StoreError> {
+        let settings = m.registry().outreach.proactive_settings(&self.bot).await?;
+        if !settings.is_some_and(|s| s.dreaming) {
+            return Err(StoreError::Conflict("night notes were switched off".into()));
+        }
         let store = &m.registry().memories;
         let now = crate::now_ms();
         for topic in &self.topics {
@@ -98,7 +103,11 @@ impl Notes {
 /// late as on time, so one missed while the server was down is made up for.
 pub(super) async fn run_due(m: &Arc<SessionManager>, bot: &str) -> Result<(), ApiError> {
     let store = &m.registry().dreams;
-    let bot = Bot::load(m, bot).await?;
+    let bot = match Bot::load(m, bot).await {
+        Ok(b) => b,
+        Err(ApiError::NotFound(_) | ApiError::BadRequest(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
     let now = Utc::now();
     let plan = store.dream_plan(&bot.id).await?;
     let due = plan.next_dream_at.and_then(DateTime::from_timestamp_millis);
@@ -227,7 +236,12 @@ async fn talks(
         .conversations_since(bot, since, MAX_TALKS)
         .await?
     {
-        let state = m.store().load_state(&session).await?.state;
+        let state = match m.store().load_state(&session).await {
+            Ok(s) => s.state,
+            // Deleted a moment ago.
+            Err(StoreError::NotFound(_)) => continue,
+            Err(e) => return Err(e.into()),
+        };
         let tags = reg.proactive.message_tags(&session).await?;
         let new = state.messages().iter().enumerate();
         let new = new.skip(usize::try_from(first).unwrap_or(0));

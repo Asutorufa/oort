@@ -187,7 +187,8 @@ pub async fn route(
             let out = message(&mut chat).await;
             // Afterwards, since the message may be what binds the chat.
             let spoke = !chat.msg.text.trim_start().starts_with('/');
-            hub.store
+            let noted = hub
+                .store
                 .note_inbound(
                     &ch.id,
                     &chat.msg.chat_id,
@@ -195,7 +196,7 @@ pub async fn route(
                     chat.msg.is_direct,
                     spoke,
                 )
-                .await?;
+                .await;
             drop(turn);
             // What a command or a failure left.
             files::discard(Some(&staging), &chat.msg.attachments);
@@ -203,6 +204,7 @@ pub async fn route(
             for text in &out.replies {
                 chat.say(text.clone(), out.session_id.clone());
             }
+            noted?;
             Ok(out)
         }
         InboundEvent::MessageEdited(e) => events::edited(m, &ch, &policy, e).await,

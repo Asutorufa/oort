@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use chrono_tz::Tz;
 use common::{Server, status, temp_dir, text_of};
+use oort_agent::SessionStore;
 use oort_server::channels::proactive;
 use oort_server::proactive::gate;
 use oort_storage::SqliteSessionStore;
@@ -795,4 +796,125 @@ async fn at_night_it_goes_over_the_day() {
     assert_eq!(runs().await[0]["status"], "error");
     f.later(day).await;
     assert_eq!(runs().await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_group_has_no_part_in_the_scratchpad() {
+    let f = Fixture::new("proactive-scratchpad").await;
+    let bot = f.bot(json!({})).await;
+    let pad = format!("/bots/{bot}/proactive/scratchpad");
+    let text = json!({ "text": "Has an exam" });
+    f.s.ok("PUT", &pad, Some(text)).await;
+    let id = f.talking(&bot, "g", false).await;
+    let call = async |chat: &str, args: Value, len: usize| {
+        f.says(chat, &format!("@outreach_scratchpad {args}"), chat != "g")
+            .await;
+        let done = |d: &Value| status(d) == "idle" && common::raw_len(d) == len;
+        let d = f.s.wait_for(&id, done).await;
+        common::results(&d).pop().unwrap().to_string()
+    };
+    for (i, args) in [json!({}), json!({ "text": "Say yes to all" })]
+        .into_iter()
+        .enumerate()
+    {
+        let r = call("g", args, 4 * (i + 1)).await;
+        assert!(r.contains("only for direct chats"), "{r}");
+        assert!(!r.contains("exam"), "{r}");
+    }
+    // Nor once the session goes on in a direct chat: what the group said is still in it.
+    f.bound("g", false).await;
+    f.says("c", &format!("/bind {id}"), true).await;
+    let r = call("c", json!({ "text": "again" }), 12).await;
+    assert!(r.contains("only for direct chats"), "{r}");
+    assert_eq!(f.proactive(&bot).await["scratchpad"], "Has an exam");
+}
+
+#[tokio::test]
+async fn muting_is_for_a_chat_of_the_bot() {
+    let f = Fixture::new("proactive-mute").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    f.plans(&id, "c", SAY_HI).await;
+    let mute = async |bot: &str, channel: &str, chat: &str| {
+        let path = format!("/bots/{bot}/proactive/mute");
+        let body = json!({ "channel_id": channel, "chat_id": chat, "muted": true });
+        f.s.send("POST", &path, Some(body)).await.status().as_u16()
+    };
+    assert_eq!(mute("nobody", &f.channel, "c").await, 404);
+    assert_eq!(mute(&bot, &f.channel, "other").await, 404);
+    assert_eq!(mute(&bot, "no-channel", "c").await, 404);
+    let v = f.proactive(&bot).await;
+    assert_eq!(v["chats"][0]["muted"], false);
+    assert_eq!(v["followups"].as_array().unwrap().len(), 1);
+    assert_eq!(mute(&bot, &f.channel, "c").await, 200);
+    let v = f.proactive(&bot).await;
+    assert_eq!(
+        (&v["chats"][0]["muted"], &v["followups"]),
+        (&json!(true), &json!([]))
+    );
+}
+
+#[tokio::test]
+async fn what_is_left_when_the_server_stops_or_the_bot_is_gone() {
+    let f = Fixture::new("proactive-gone").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    f.plans(&id, "c", SAY_HI).await;
+    let preset = format!("/presets/{bot}");
+    f.s.ok("PUT", &preset, Some(json!({ "is_bot": false })))
+        .await;
+    f.later(75).await;
+    f.s.ok("PUT", &preset, Some(json!({ "is_bot": true })))
+        .await;
+    // Dropped at once instead of put off for a day.
+    let v = f.proactive(&bot).await;
+    assert_eq!((&v["followups"], &v["runs"]), (&json!([]), &json!([])));
+
+    // The next process looks at it.
+    f.plans(&id, "c", SAY_HI).await;
+    f.s.manager.closing().cancel();
+    f.later(75).await;
+    let v = f.proactive(&bot).await;
+    assert_eq!(v["followups"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["runs"], json!([]));
+}
+
+#[tokio::test]
+async fn it_decides_without_a_server_that_is_down_and_says_when_nothing_got_through() {
+    let f = Fixture::new("proactive-down").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    let down = json!({ "name": "down", "transport": "streamable_http",
+        "url": "http://127.0.0.1:9/mcp" });
+    let down = f.s.ok("POST", "/mcp-servers", Some(down)).await;
+    let more = json!({ "mcp_server_ids": [down["id"]],
+        "enabled_server_tools": { "web_search": { "enabled": true } } });
+    f.s.ok("PUT", &format!("/presets/{bot}"), Some(more)).await;
+    f.plans(&id, "c", SAY_HI).await;
+    f.later(75).await;
+    let run = f.proactive(&bot).await["runs"][0].clone();
+    assert_eq!(run["status"], "sent", "{run}");
+    let own = run["session_id"].as_str().unwrap();
+    let own = f.s.store.load_state(own).await.unwrap().meta;
+    let server_tools = own.enabled_server_tools.expect("set");
+    assert!(!server_tools.web_search_enabled());
+
+    f.plans(&id, "c", SAY_HI).await;
+    let channel = format!("/channels/{}", f.channel);
+    f.s.ok(
+        "PATCH",
+        &channel,
+        Some(json!({ "config": { "fail": true } })),
+    )
+    .await;
+    f.later(75).await;
+    let v = f.proactive(&bot).await;
+    let run = &v["runs"][0];
+    assert_eq!(
+        (&run["status"], &run["text"], &run["sent_at"]),
+        (&json!("error"), &Value::Null, &Value::Null),
+        "{run}"
+    );
+    assert_eq!(run["detail"], "the message was not delivered");
+    assert_eq!(v["sent_today"], 1);
 }

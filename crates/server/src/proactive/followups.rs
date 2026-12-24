@@ -32,9 +32,11 @@ enum Next {
 /// limits say about the next.
 pub(super) async fn run_due(m: &Arc<SessionManager>, bot: &str) -> Result<(), ApiError> {
     let store = &m.registry().followups;
+    let closing = m.closing();
     for f in store.pending_followups(bot).await? {
         let now = Utc::now();
-        if f.next_at > now.timestamp_millis() {
+        // Those left when the server stops are looked at by the next process.
+        if f.next_at > now.timestamp_millis() || closing.is_cancelled() {
             break;
         }
         let next = match look(m, &f, now).await {
@@ -76,7 +78,14 @@ async fn look(m: &Arc<SessionManager>, f: &FollowUp, now: DateTime<Utc>) -> Resu
     if now > next_at + when::GRACE {
         return end("nobody was there at its time");
     }
-    let bot = Bot::load(m, &f.bot_id).await?;
+    let bot = match Bot::load(m, &f.bot_id).await {
+        Ok(b) => b,
+        // Trying again changes nothing.
+        Err(ApiError::NotFound(_) | ApiError::BadRequest(_)) => {
+            return end("it is no bot any more");
+        }
+        Err(e) => return Err(e),
+    };
     let chats = &m.registry().channels.store;
     let bound = chats
         .find_binding(&f.channel_id, &f.chat_id, &f.thread_id)

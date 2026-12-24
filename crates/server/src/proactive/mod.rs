@@ -75,11 +75,18 @@ pub async fn tick(m: &Arc<SessionManager>) -> Vec<JoinHandle<()>> {
         let m = m.clone();
         tasks.push(tokio::spawn(async move {
             let _turn = turn;
+            let closing = m.closing();
             if let Err(e) = followups::run_due(&m, &bot).await {
                 tracing::warn!(%bot, error = %e, "follow-ups not looked at");
             }
+            if closing.is_cancelled() {
+                return;
+            }
             if let Err(e) = heartbeat::run_due(&m, &bot).await {
                 tracing::warn!(%bot, error = %e, "heartbeat failed");
+            }
+            if closing.is_cancelled() {
+                return;
             }
             if let Err(e) = dream::run_due(&m, &bot).await {
                 tracing::warn!(%bot, error = %e, "the day was not gone over");

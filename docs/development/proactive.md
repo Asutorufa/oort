@@ -81,15 +81,17 @@ chat's lock right before sending:
 Which chats a bot has is the bindings whose session belongs to it; the user's last words are those in
 the chat or in its session, whichever is later. Notes of outreach are not the user's words.
 
-Every decision is a row of `proactive_runs` (the newest 200 per bot stay): `sent`, `silent`,
-`error` or `cancelled`. `claim_outreach` takes the right to send in one transaction with the count
-of the day, so two runs cannot both take the last message and a run never sends twice; a failed
-delivery gives it back. The chat must also still be as it was when the run began (`gate::Seen`: same
-session, no new message), or what the bot was about to say is dropped.
+Every decision and every night is a row of `proactive_runs` (the newest 200 per bot stay, and all of
+the last 48 hours, from which the day's limits are counted): `running`, then `sent`, `silent`,
+`error`, `cancelled` or, for a night, `done`. `claim_outreach` takes the right to send in one
+transaction with the count of the day, so two runs cannot both take the last message and a run never
+sends twice, nor after it has ended; a failed delivery gives it back and the run ends as `error`.
+The chat must also still be as it was when the run began (`gate::Seen`: same session, no new
+message), or what the bot was about to say is dropped.
 
-`GET /api/bots/{id}/proactive` gives settings, chats and the latest runs; `PUT` changes any part of the
-settings; `POST …/mute` does what `/proactive on` and `off` do, `DELETE …/followups/{id}` cancels
-one, `PUT …/scratchpad` writes the scratchpad.
+`GET /api/bots/{id}/proactive` gives settings, chats and the latest runs; `PUT` changes any part of
+the settings; `POST …/mute` does what `/proactive on` and `off` do for one of the bot's chats,
+`DELETE …/followups/{id}` cancels one, `PUT …/scratchpad` writes the scratchpad.
 
 ## Follow-ups
 
@@ -110,7 +112,7 @@ When one is due (`proactive_followups.next_at`):
 | Then | What happens |
 |---|---|
 | Found more than 2 hours late (the server was down) | dropped |
-| Outreach off, muted, or too many unanswered | dropped |
+| Outreach off, muted, too many unanswered, or the preset is no bot any more | dropped |
 | The chat talks to another bot, or is no direct chat | dropped |
 | `/new` in the meantime | goes on with the chat's new session |
 | Quiet hours, limits, cooldown, the user is writing, the session is busy | postponed until that is over, at most 24 hours |
@@ -127,19 +129,24 @@ stored (`proactive_state.next_heartbeat_at`); changing the settings it depends o
 A look that a limit stands against, or found more than 30 minutes late, is left out without asking a
 model: there is always another one. So is one in a chat whose user never wrote anything.
 
-The **scratchpad** (`proactive_state.scratchpad`, at most 4,000 characters, one per bot) is what the bot
-keeps in mind for this. It writes it with `outreach_scratchpad`, in its chats and while deciding, sees
-it each time it decides, and the person reads and changes it in the bot editor. It is the bot's, not a
-chat's: what one person told it can show in what it writes to another.
+The **scratchpad** (`proactive_state.scratchpad`, at most 4,000 characters, one per bot) is what the
+bot keeps in mind for this. It writes it with `outreach_scratchpad`, in its chats and while
+deciding, sees it each time it decides, and the person reads and changes it in the bot editor. It is
+the bot's, not a chat's: what one person told it can show in what it writes to another. The tool
+refuses in a session that is or was bound to a group chat, or to a chat not known to be a direct
+one, so nobody else there reads it or puts words into later decisions.
 
 ## Deciding
 
 `proactive::decide` makes a new, archived session with the bot's persona, its `memory` and
-`utilities` groups and its MCP servers, and runs one prompt in it unattended: tool policy `none`
-(read-only tools outside the workspace), at most 8 model calls and what is left of the day's budget.
-The prompt (`oort_proactive::prompt`) is small and complete: why it is asked, the local time, when the
-user last wrote, the last 16 messages of the chat's session (6,000 characters at most) and the bot's
-last five messages by itself, its pending follow-ups in the chat and its scratchpad. All of that, its own note included, is marked as data.
+`utilities` groups and those of its MCP servers that can be reached (one that is down is left out
+with a warning), but without the provider's own server tools, which the tool policy does not reach.
+It runs one prompt in it unattended: tool policy `none` (read-only tools outside the workspace), at
+most 8 model calls and what is left of the day's budget. The prompt (`oort_proactive::prompt`) is
+small and complete: why it is asked, the local time, when the user last wrote, the last 16 messages
+of the chat's session (6,000 characters at most) and the bot's last five messages by itself, its
+pending follow-ups in the chat and its scratchpad. All of that, its own note included, is marked as
+data.
 
 The session has two tools more, `send_proactive_message` and the scratchpad, and neither follow-up tools (a follow-up that
 plans the next one would never end) nor `channel_react`. Only what is passed to that tool reaches the
@@ -167,7 +174,8 @@ persona and only one tool, `save_notes`. That keeps three notes in the
 | `dream-{bot}-own_messages` | Which messages it sent first were welcome |
 
 They are always `bot_only`, whatever the bot's memory access is, and the bot finds them with
-`memory_search` like any other. The person can read, change, switch off or delete them: a changed one
-is what the next night starts from, one that is switched off is neither shown nor written. A night
-that failed or found the day's budget used up leaves its messages for the next one. Its cost counts
-towards `daily_budget_usd`.
+`memory_search` like any other. The person can read, change, switch off or delete them: a changed
+one is what the next night starts from, one that is switched off is neither shown nor written. A
+night that failed or found the day's budget used up leaves its messages for the next one. Switched
+off while a night is going on, that night saves nothing more. Its cost counts towards
+`daily_budget_usd`.

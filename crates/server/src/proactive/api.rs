@@ -207,6 +207,11 @@ async fn mute(
         chat_id: r.chat_id,
         thread_id: r.thread_id,
     };
+    Bot::load(&m, &id).await?;
+    let chats = m.registry().outreach.bot_chats(&id).await?;
+    if !chats.iter().any(|b| ChatKey::from(b) == chat) {
+        return Err(ApiError::NotFound("the bot has no such chat".into()));
+    }
     super::set_muted(&m, &chat, r.muted).await?;
     Ok(Json(view(&m, &id).await?))
 }

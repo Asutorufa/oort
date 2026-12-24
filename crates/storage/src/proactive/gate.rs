@@ -9,6 +9,8 @@ use crate::{SqliteSessionStore, backend, classify, now_ms};
 
 /// Runs kept per bot; older ones go when new ones start.
 const KEPT_RUNS: i64 = 200;
+/// However many there are, those of the last two days stay: the day's limits are counted from them.
+const KEPT_FOR_MS: i64 = 48 * 3600 * 1000;
 
 /// A bot's outreach settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
@@ -136,7 +138,7 @@ pub trait OutreachStore: Send + Sync {
     async fn set_outreach_session(&self, run_id: &str, session_id: &str) -> Result<(), StoreError>;
     /// Takes the right to send `text`, at once with the check that nothing else took the last of
     /// the day's messages: `false` when the bot sent `limit` since `since`, or this run did
-    /// already. `unanswered` is what the chat's count becomes.
+    /// already or has ended. `unanswered` is what the chat's count becomes.
     async fn claim_outreach(
         &self,
         run_id: &str,
@@ -296,6 +298,7 @@ impl OutreachStore for SqliteSessionStore {
 
     async fn begin_outreach(&self, r: &NewRun) -> Result<(), StoreError> {
         let mut tx = self.write_pool.begin().await.map_err(classify)?;
+        let now = now_ms();
         sqlx::query(
             "INSERT INTO proactive_runs (id, bot_id, kind, channel_id, chat_id, thread_id, \
              status, started_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?)",
@@ -306,16 +309,18 @@ impl OutreachStore for SqliteSessionStore {
         .bind(&r.chat.channel_id)
         .bind(&r.chat.chat_id)
         .bind(&r.chat.thread_id)
-        .bind(now_ms())
+        .bind(now)
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
         sqlx::query(
-            "DELETE FROM proactive_runs WHERE bot_id = ?1 AND id IN (SELECT id FROM proactive_runs \
+            "DELETE FROM proactive_runs WHERE finished_at IS NOT NULL AND started_at < ?3 \
+             AND id IN (SELECT id FROM proactive_runs \
              WHERE bot_id = ?1 ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?2)",
         )
         .bind(&r.bot_id)
         .bind(KEPT_RUNS)
+        .bind(now - KEPT_FOR_MS)
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -348,7 +353,8 @@ impl OutreachStore for SqliteSessionStore {
         let now = now_ms();
         let done = sqlx::query(
             "UPDATE proactive_runs AS r SET sent_at = ?2, text = ?3, status = 'sent' \
-             WHERE r.id = ?1 AND r.sent_at IS NULL AND (SELECT COUNT(*) FROM proactive_runs o \
+             WHERE r.id = ?1 AND r.sent_at IS NULL AND r.finished_at IS NULL \
+             AND (SELECT COUNT(*) FROM proactive_runs o \
              WHERE o.bot_id = r.bot_id AND o.sent_at >= ?4) < ?5",
         )
         .bind(run_id)
@@ -378,11 +384,17 @@ impl OutreachStore for SqliteSessionStore {
     }
 
     async fn release_outreach(&self, run_id: &str, before: &ChatState) -> Result<(), StoreError> {
-        let mut tx = self.write_pool.begin().await.map_err(classify)?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
+        // Only while the chat still says what this run's claim made of it.
         sqlx::query(
-            "INSERT OR REPLACE INTO proactive_chats \
-             (bot_id, channel_id, chat_id, thread_id, unanswered, last_sent_at) \
-             SELECT bot_id, channel_id, chat_id, thread_id, ?2, ?3 FROM proactive_runs WHERE id = ?1",
+            "UPDATE proactive_chats SET unanswered = ?2, last_sent_at = ?3 \
+             WHERE (bot_id, channel_id, chat_id, thread_id, last_sent_at) = \
+             (SELECT bot_id, channel_id, chat_id, thread_id, sent_at FROM proactive_runs \
+             WHERE id = ?1)",
         )
         .bind(run_id)
         .bind(before.unanswered)
@@ -390,12 +402,15 @@ impl OutreachStore for SqliteSessionStore {
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
-        sqlx::query("UPDATE proactive_runs SET sent_at = NULL, status = 'running' WHERE id = ?")
-            .bind(run_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(classify)?;
-        tx.commit().await.map_err(classify)
+        sqlx::query(
+            "UPDATE proactive_runs SET sent_at = NULL, text = NULL, \
+             status = CASE WHEN finished_at IS NULL THEN 'running' ELSE 'error' END WHERE id = ?",
+        )
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(classify)?;
+        tx.commit().await.map_err(backend)
     }
 
     async fn finish_outreach(&self, run_id: &str, end: &RunEnd) -> Result<(), StoreError> {

@@ -161,7 +161,8 @@ impl Tool for OutreachTool {
                  could be worth asking about, what they do not want to hear. You see it each \
                  time you decide whether to write. Without `text` it returns what is there; \
                  `text` replaces all of it, so read it first and keep it short. The user can \
-                 read it. Lasting facts belong into memory instead.",
+                 read it. Lasting facts belong into memory instead. Does not work in a group \
+                 chat.",
                 json!({
                     "type": "object",
                     "properties": {
@@ -327,9 +328,14 @@ async fn cancel(m: &SessionManager, session: &str, args: &Value) -> Result<Value
 }
 
 async fn scratchpad(m: &SessionManager, session: &str, args: &Value) -> Result<Value, ToolError> {
+    let store = &m.registry().bot_state;
+    // It is about the user, and what it says goes into every decision: nothing for others to read
+    // or write.
+    if is_private_session(session) || store.may_have_others(session).await.map_err(failed)? {
+        return Err(failed("the scratchpad is only for direct chats"));
+    }
     let bot = Bot::of_session(m, session).await.map_err(failed)?;
     let bot = bot.ok_or_else(|| failed("this session has no bot"))?;
-    let store = &m.registry().bot_state;
     if args.get("text").is_none_or(Value::is_null) {
         let text = store.scratchpad(&bot.id).await.map_err(failed)?;
         return Ok(json!({ "text": text }));

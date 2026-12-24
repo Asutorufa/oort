@@ -65,7 +65,12 @@ impl Apart<'_> {
             _ => {
                 let groups = GROUPS.map(|g| g.as_str().to_string());
                 let groups = groups.into_iter();
+                let reg = m.registry();
                 CreateSessionRequest {
+                    // One that is down is no reason to say nothing.
+                    mcp_server_ids: Some(reg.reachable_servers(&preset.mcp_server_ids).await),
+                    // These run at the provider, where the tool policy does not reach.
+                    enabled_server_tools: Some(Default::default()),
                     builtin_groups: Some(
                         groups
                             .filter(|g| preset.builtin_groups.contains(g))
@@ -76,14 +81,25 @@ impl Apart<'_> {
             }
         };
         let id = m.create(req).await?;
+        if let Err(e) = self.adopt(m, &id).await {
+            // Nothing would ever find it again.
+            if let Err(e) = m.delete(&id).await {
+                tracing::warn!(session = %id, error = %e, "unused outreach session not deleted");
+            }
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    async fn adopt(&self, m: &SessionManager, id: &str) -> Result<(), ApiError> {
         let archive = PatchSessionRequest {
             archived: Some(true),
             ..Default::default()
         };
-        m.patch(&id, archive).await?;
+        m.patch(id, archive).await?;
         let store = &m.registry().outreach;
-        store.set_outreach_session(self.run, &id).await?;
-        Ok(id)
+        store.set_outreach_session(self.run, id).await?;
+        Ok(())
     }
 
     pub async fn ask(

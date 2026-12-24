@@ -16,6 +16,9 @@ pub trait BotStateStore: Send + Sync {
     /// Empty when there is none.
     async fn scratchpad(&self, bot_id: &str) -> Result<String, StoreError>;
     async fn save_scratchpad(&self, bot_id: &str, text: &str) -> Result<(), StoreError>;
+    /// Whether others than the user may be in the session: it is or was bound to a chat that is
+    /// not known to be a direct one.
+    async fn may_have_others(&self, session_id: &str) -> Result<bool, StoreError>;
 }
 
 #[async_trait]
@@ -23,6 +26,7 @@ impl BotStateStore for SqliteSessionStore {
     async fn bots_with_due_heartbeat(&self, now: i64) -> Result<Vec<String>, StoreError> {
         sqlx::query_scalar(
             "SELECT s.bot_id FROM proactive_settings s \
+             JOIN presets p ON p.id = s.bot_id AND p.is_bot \
              LEFT JOIN proactive_state t ON t.bot_id = s.bot_id \
              WHERE s.enabled AND s.heartbeats_per_day > 0 \
              AND COALESCE(t.next_heartbeat_at, 0) <= ?",
@@ -77,5 +81,17 @@ impl BotStateStore for SqliteSessionStore {
         .await
         .map_err(classify)?;
         Ok(())
+    }
+
+    async fn may_have_others(&self, session_id: &str) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM group_sessions WHERE session_id = ?1) \
+             OR EXISTS (SELECT 1 FROM channel_session_bindings \
+             WHERE session_id = ?1 AND is_direct IS NOT 1)",
+        )
+        .bind(session_id)
+        .fetch_one(&self.read_pool)
+        .await
+        .map_err(classify)
     }
 }

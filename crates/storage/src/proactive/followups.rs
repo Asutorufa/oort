@@ -207,9 +207,12 @@ impl FollowUpStore for SqliteSessionStore {
         next_at: i64,
         reason: &str,
     ) -> Result<(), StoreError> {
-        // One for the same topic may have been scheduled while this one was being decided:
-        // that is the newer plan.
-        sqlx::query(
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
+        let done = sqlx::query(
             "UPDATE OR IGNORE proactive_followups SET status = 'pending', next_at = ?, reason = ?, \
              updated_at = ? WHERE id = ? AND status IN ('pending', 'running')",
         )
@@ -217,18 +220,23 @@ impl FollowUpStore for SqliteSessionStore {
         .bind(reason)
         .bind(now_ms())
         .bind(id)
-        .execute(&self.write_pool)
+        .execute(&mut *tx)
         .await
         .map_err(classify)?;
-        sqlx::query(
-            "UPDATE proactive_followups SET status = 'cancelled', reason = 'replaced' \
-             WHERE id = ? AND status = 'running'",
-        )
-        .bind(id)
-        .execute(&self.write_pool)
-        .await
-        .map_err(classify)?;
-        Ok(())
+        // One for the same topic may have been scheduled while this one was being decided:
+        // that is the newer plan.
+        if done.rows_affected() == 0 {
+            sqlx::query(
+                "UPDATE proactive_followups SET status = 'cancelled', reason = 'replaced', \
+                 updated_at = ? WHERE id = ? AND status = 'running'",
+            )
+            .bind(now_ms())
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(classify)?;
+        }
+        tx.commit().await.map_err(backend)
     }
 
     async fn end_followup(

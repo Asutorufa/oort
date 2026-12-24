@@ -184,10 +184,13 @@ export function AuField({ label, note, children }: { label: ReactNode; note?: Re
   );
 }
 
+/** Saves a value; resolves to `false` when that failed, and the box shows the saved one again. */
+type Commit<V> = (v: V) => void | Promise<boolean>;
+
 /** A text box that saves when it is left (or on Enter) and takes Escape as "never mind". */
 export function CommitInput({ value, onCommit, label, prefix, suffix, mono = true, readOnly, placeholder, inputMode }: {
   value: string;
-  onCommit?: (v: string) => void;
+  onCommit?: Commit<string>;
   label: string;
   prefix?: ReactNode;
   suffix?: ReactNode;
@@ -198,9 +201,12 @@ export function CommitInput({ value, onCommit, label, prefix, suffix, mono = tru
 }) {
   const [draft, setDraft] = useDraft(value);
   const skip = useRef(false);
-  const commit = () => {
-    if (!skip.current && draft.trim() !== value) onCommit?.(draft.trim());
+  const commit = async () => {
+    const skipped = skip.current;
     skip.current = false;
+    if (skipped || draft.trim() === value) return;
+    // What was typed since stays.
+    if ((await onCommit?.(draft.trim())) === false) setDraft((now) => (now === draft ? value : now));
   };
   return (
     <div className="au-box">
@@ -215,7 +221,7 @@ export function CommitInput({ value, onCommit, label, prefix, suffix, mono = tru
         inputMode={inputMode}
         spellCheck={false}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
+        onBlur={() => void commit()}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
           if (e.key === "Escape" && draft !== value) {
@@ -254,7 +260,7 @@ function useDraft(value: string) {
 }
 
 /** A number box: anything that is no such number goes back to what it was. */
-export function NumberInput({ value, min = 1, onCommit, ...rest }: { value: number; min?: number; onCommit: (v: number) => void; label: string; suffix?: ReactNode }) {
+export function NumberInput({ value, min = 1, onCommit, ...rest }: { value: number; min?: number; onCommit: Commit<number>; label: string; suffix?: ReactNode }) {
   // Remounted after a refused value, so the box shows the saved one again.
   const [round, setRound] = useState(0);
   return (
@@ -269,7 +275,7 @@ export function NumberInput({ value, min = 1, onCommit, ...rest }: { value: numb
 }
 
 /** Dollars; empty means no limit. */
-export function BudgetInput({ value, onCommit }: { value?: number | null; onCommit: (v: number | null) => void }) {
+export function BudgetInput({ value, onCommit }: { value?: number | null; onCommit: Commit<number | null> }) {
   const t = useT();
   const [round, setRound] = useState(0);
   return (
@@ -282,9 +288,9 @@ export function BudgetInput({ value, onCommit }: { value?: number | null; onComm
       value={value == null ? "" : value.toFixed(2)}
       onCommit={(v) => {
         const n = Number(v.replace(",", "."));
-        if (v === "") onCommit(null);
-        else if (Number.isFinite(n) && n > 0) onCommit(n);
-        else setRound(round + 1);
+        if (v === "") return onCommit(null);
+        if (Number.isFinite(n) && n > 0) return onCommit(n);
+        setRound(round + 1);
       }}
     />
   );
