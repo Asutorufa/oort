@@ -98,7 +98,9 @@ async function load(filter = state.filter) {
 
 export function setFilter(filter: NotificationFilter) {
   if (filter === state.filter) return;
-  set({ filter });
+  // What is here already is filtered at once; the server's answer brings the rest. Until then
+  // nothing says the tab is empty when it is not.
+  set({ filter, items: state.items.filter((n) => matches(n, filter)), loaded: state.counts[filter] === 0 });
   void load(filter);
 }
 

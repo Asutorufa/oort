@@ -171,9 +171,18 @@
     display: none;
   }
 
-  .settings .pane.left .md-list > li,
-  .settings .pane.left .mem-items > li {
+  .settings .pane.left .md-list > li {
     flex: none;
+  }
+
+  /* The space between them is folded away with them. */
+  .settings .pane.left .mem-items {
+    gap: 0;
+  }
+
+  .settings .pane.left .mem-items .fold > * {
+    margin: 0 6px 0 0;
+    white-space: nowrap;
   }
 
   .settings .pane.left .md-item,
@@ -230,8 +239,14 @@
   }
 
   .settings-head {
+    flex-wrap: wrap;
     margin-bottom: 14px;
     padding-bottom: 12px;
+  }
+
+  /* The actions go below the title rather than squeeze it or run over the edge. */
+  .settings-head > :first-child {
+    flex: 1 1 200px;
   }
 
   .pf-section-head {

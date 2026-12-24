@@ -1,9 +1,8 @@
-import { motion, useIsPresent, useReducedMotion, type Transition, type Variants } from "motion/react";
-import type { ReactNode } from "react";
+import { motion, useReducedMotion, type Transition, type Variants } from "motion/react";
 import { useMinute, useNow } from "../../hooks/useNow";
 import { formatElapsed } from "../../lib/missionBoard";
 import { formatAge } from "../../lib/missionFocus";
-import { fade, fadeSlow, glide, spring } from "../../lib/motion";
+import { fade, spring } from "../../lib/motion";
 
 /**
  * Motion for Mission Control. A card keeps one `layoutId` everywhere on the board, so when its
@@ -17,31 +16,6 @@ export const cardMotion = (reduced: boolean | null): Variants => ({
 });
 
 export const layoutTransition = (reduced: boolean | null): Transition => (reduced ? { duration: 0 } : spring);
-
-/**
- * One line of the list, directly inside an `AnimatePresence`: when a filter leaves it out it folds
- * away and the others close up; it unfolds when it is back. It is the same list, only shorter, so
- * nothing slides past.
- */
-export function Fold({ children }: { children: ReactNode }) {
-  const reduced = useReducedMotion();
-  // Folding away it is only a picture: no clicks, no focus, nothing to read out.
-  const present = useIsPresent();
-  const away = { height: 0, opacity: 0 };
-  return (
-    <motion.div
-      className="mc-fold"
-      role="presentation"
-      inert={!present}
-      initial={reduced ? false : away}
-      animate={{ height: "auto", opacity: 1 }}
-      exit={away}
-      transition={reduced ? { duration: 0 } : { height: glide, opacity: fadeSlow }}
-    >
-      {children}
-    </motion.div>
-  );
-}
 
 /** A progress bar whose fill eases to its new width. */
 export function Progress({ pct }: { pct: number }) {

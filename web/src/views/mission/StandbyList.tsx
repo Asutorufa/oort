@@ -2,12 +2,12 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { MouseEvent } from "react";
 import type { MissionSessionCard } from "../../api/missionControl";
 import { ArchiveIcon, TrashIcon } from "../../brand/Icons";
-import { Checkbox, SegmentedControl } from "../../components/ui/controls";
+import { Checkbox, Fold, SegmentedControl } from "../../components/ui";
 import { useT } from "../../i18n";
 import { formatCost } from "../../lib/missionBoard";
 import { isCasual, type Scope } from "../../lib/missionFocus";
 import { collapse, instantCollapse } from "../../lib/motion";
-import { Age, Count, Fold, layoutTransition } from "./motion";
+import { Age, Count, layoutTransition } from "./motion";
 import { Diffstat, Place } from "./Place";
 import { backendLabel, type CardActions } from "./shared";
 

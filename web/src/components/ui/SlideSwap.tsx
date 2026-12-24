@@ -17,12 +17,17 @@ function useWay(id: string, at: number): Way {
   return next.way;
 }
 
-// A little more than the full width, so the two do not touch in the middle.
-const across: Variants = {
-  next: (way: Way) => ({ x: `${way * 112}%` }),
-  here: { x: "0%" },
-  gone: (way: Way) => ({ x: `${way * -112}%` }),
+/** Where a sheet stands, in hundredths of the way it goes. */
+const passing: Variants = {
+  next: (way: Way) => ({ x: way * 100 }),
+  here: { x: 0 },
+  gone: (way: Way) => ({ x: way * -100 }),
 };
+// A little more than the full width, so the two do not touch in the middle. Heights differ between
+// the two, so the box says how far that is (`--swap-go`).
+const across = (at: number) => `translateX(${at * 1.12}%)`;
+const down = (at: number) => `translateY(calc(${at / 100} * var(--swap-go, 100%)))`;
+const GAP = 12;
 
 const roll: Variants = {
   next: (way: Way) => ({ y: `${way * 100}%`, opacity: 0 }),
@@ -31,22 +36,35 @@ const roll: Variants = {
 };
 
 /** On its way out it is only a picture: no clicks, no focus, nothing to read out. */
-function Sheet({ ref, way, children }: { ref?: Ref<HTMLDivElement>; way: Way; children: ReactNode }) {
+function Sheet({ ref, way, vertical, children }: { ref?: Ref<HTMLDivElement>; way: Way; vertical: boolean; children: ReactNode }) {
   const present = useIsPresent();
   return (
-    <motion.div ref={ref} custom={way} variants={across} initial="next" animate="here" exit="gone" transition={glide} inert={!present}>
+    <motion.div
+      ref={ref}
+      custom={way}
+      variants={passing}
+      initial="next"
+      animate="here"
+      exit="gone"
+      transition={glide}
+      transformTemplate={({ x }) => {
+        const at = parseFloat(String(x ?? 0));
+        return at === 0 ? "none" : (vertical ? down : across)(at);
+      }}
+      inert={!present}
+    >
       {children}
     </motion.div>
   );
 }
 
 /**
- * Content picked by a row of pills: the old one leaves on one side while the new one follows from
- * the other, the way the pill goes, and the box takes the new height with them. For plain content
- * that may be drawn twice for a moment; use `slidePane` for chats, forms and editors. Whatever
- * holds it has to clip (`overflow: clip`).
+ * Content picked by a row of pills, or `vertical` from a menu: the old one leaves on one side while
+ * the new one follows from the other, the way the pick goes, and the box takes the new height with
+ * them. For plain content that may be drawn twice for a moment; use `slidePane` for chats, whole
+ * forms and editors. Whatever holds it has to clip (`overflow: clip`) when it goes sideways.
  */
-export function SlideSwap({ id, at, className = "", children }: { id: string; at: number; className?: string; children: ReactNode }) {
+export function SlideSwap({ id, at, vertical = false, className = "", children }: { id: string; at: number; vertical?: boolean; className?: string; children: ReactNode }) {
   const reduced = useReducedMotion();
   const way = useWay(id, at);
   const box = useRef<HTMLDivElement>(null);
@@ -70,14 +88,16 @@ export function SlideSwap({ id, at, className = "", children }: { id: string; at
     shown.current = id;
     const from = height.current;
     const to = el.offsetHeight;
-    if (reduced || from === to) return;
+    if (reduced) return;
+    el.style.setProperty("--swap-go", `${Math.max(from, to) + GAP}px`);
+    // Until the old one is gone (onExitComplete).
+    el.style.overflowY = "clip";
+    if (from === to) return;
     // Now, not with the first frame of the animation: the new height would show until then.
     el.style.height = `${from}px`;
-    el.style.overflowY = "clip";
     const move = animate(el, { height: [from, to] }, glide);
     const rest = () => {
       el.style.height = "";
-      el.style.overflowY = "";
     };
     void move.then(rest);
     return () => {
@@ -91,8 +111,8 @@ export function SlideSwap({ id, at, className = "", children }: { id: string; at
       {reduced ? (
         children
       ) : (
-        <AnimatePresence mode="popLayout" initial={false} custom={way}>
-          <Sheet key={id} way={way}>
+        <AnimatePresence mode="popLayout" initial={false} custom={way} onExitComplete={() => box.current?.style.removeProperty("overflow-y")}>
+          <Sheet key={id} way={way} vertical={vertical}>
             {children}
           </Sheet>
         </AnimatePresence>

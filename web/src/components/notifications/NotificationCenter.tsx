@@ -3,7 +3,7 @@
  * sidebar folded, from the header bell), and a full screen on phones.
  */
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { notifications as api, type NotificationFilter, type NotificationItem } from "../../api/notifications";
 import { ArrowLeftIcon } from "../../brand/Icons";
 import { useViewport } from "../../hooks/useViewport";
@@ -11,7 +11,7 @@ import { useT, type T } from "../../i18n";
 import { notifyPermission, useNotifyPrefs } from "../../lib/desktopNotify";
 import { agoUnit } from "../../lib/notifyCenter";
 import { useToast } from "../common/Toast";
-import { SegmentedControl } from "../ui";
+import { Fold, SegmentedControl } from "../ui";
 import { closeCenter, openNotification, setFilter, useCenter } from "./store";
 
 const SPRING = { type: "spring", stiffness: 520, damping: 36, mass: 0.7 } as const;
@@ -39,11 +39,15 @@ function DesktopStatus() {
   return <span className="nc-foot-status mono">{t(label)}</span>;
 }
 
+const isPending = (n: NotificationItem) => n.event_type === "needs_approval" && n.resolved_at === null;
+/** Read (and answered) items are one quiet line. */
+const isQuiet = (n: NotificationItem) => n.is_read && !isPending(n);
+
 function Card({ n, now }: { n: NotificationItem; now: number }) {
   const t = useT();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const pending = n.event_type === "needs_approval" && n.resolved_at === null;
+  const pending = isPending(n);
   const answer = async (approve: boolean) => {
     setBusy(true);
     try {
@@ -55,8 +59,7 @@ function Card({ n, now }: { n: NotificationItem; now: number }) {
     }
   };
   const when = ago(t, n.created_at, now);
-  // Read (and answered) items fold into one quiet line.
-  if (n.is_read && !pending) {
+  if (isQuiet(n)) {
     const where = n.payload?.session_title;
     return (
       <div className="nc-card is-read">
@@ -113,26 +116,26 @@ function List() {
   const t = useT();
   const { items, filter, loaded } = useCenter();
   const now = useNow();
-  const reduced = useReducedMotion();
-  const empty = filter === "all" ? "nc.empty.all" : filter === "unread" ? "nc.empty.unread" : "nc.empty.approval";
+  const box = useRef<HTMLDivElement>(null);
+  // Another tab starts at its top, where its lines fold.
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [filter]);
   return (
-    <div className="nc-list">
-      <AnimatePresence initial={false} mode="popLayout">
-        {items.map((n) => (
-          <motion.div
-            key={n.id}
-            layout={!reduced}
-            className="nc-item"
-            initial={reduced ? false : { opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x: 12, transition: { duration: 0.14 } }}
-            transition={SPRING}
-          >
+    <div ref={box} className="nc-list">
+      <AnimatePresence initial={false}>
+        {items.map((n, i) => (
+          // Read, it is another card: the full one folds away while the quiet line unfolds.
+          <Fold key={isQuiet(n) ? `${n.id}-read` : n.id} far={i >= 12}>
             <Card n={n} now={now} />
-          </motion.div>
+          </Fold>
         ))}
+        {loaded && items.length === 0 && (
+          <Fold key={`empty-${filter}`}>
+            <div className="nc-empty">{t(`nc.empty.${filter}`)}</div>
+          </Fold>
+        )}
       </AnimatePresence>
-      {loaded && items.length === 0 && <div className="nc-empty">{t(empty)}</div>}
     </div>
   );
 }

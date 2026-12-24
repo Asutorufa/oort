@@ -1,4 +1,4 @@
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { errorText, providers } from "../api";
 import {
@@ -13,11 +13,16 @@ import {
   type LocalReviewerStatus,
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
-import { CheckIcon, PlusIcon, XIcon } from "../brand/Icons";
+import { CheckIcon, PlusIcon } from "../brand/Icons";
 import { Modal } from "../components/common";
 import { HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
-import { SegmentedControl, Select, Switch } from "../components/ui";
-import { useI18n } from "../i18n";
+import { Collapse, SegmentedControl, Select, SlideSwap, Switch } from "../components/ui";
+import { useT } from "../i18n";
+import { fade } from "../lib/motion";
+import { RuleList } from "./approvals/RuleList";
+
+/** As the menu lists them: the settings of a kind come from where it stands. */
+const KINDS: ApprovalReviewerKind[] = ["disabled", "local_onnx", "chat_model", "systemone", "webhook"];
 
 const STARTER_TEMPLATES: CreateApprovalRuleInput[] = [
   { scope: "global", tool_name: "run_command", match_type: "prefix", pattern: "cargo test", action: "allow", note: "Run Rust tests" },
@@ -29,7 +34,7 @@ const STARTER_TEMPLATES: CreateApprovalRuleInput[] = [
 ];
 
 export function ApprovalRulesView() {
-  const { t, fmt } = useI18n();
+  const t = useT();
   const [rules, setRules] = useState<ApprovalRule[]>([]);
   const [filter, setFilter] = useState<"all" | "global" | "workspace">("all");
   const [loading, setLoading] = useState(true);
@@ -159,12 +164,16 @@ export function ApprovalRulesView() {
   };
 
   const removeRule = async (id: string) => {
+    setSavingRule(true);
     setError(null);
     try {
       await approvalRules.remove(id);
+      resetForm();
       setRules((prev) => prev.filter((r) => r.id !== id));
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setSavingRule(false);
     }
   };
 
@@ -455,6 +464,11 @@ export function ApprovalRulesView() {
             </label>
           </div>
           <div className="approvals-form-actions">
+            {editingId && (
+              <button type="button" className="btn ghost danger-outline approvals-delete" disabled={savingRule} onClick={() => void removeRule(editingId)}>
+                {t("common.delete")}
+              </button>
+            )}
             <button type="button" className="btn ghost" onClick={resetForm}>
               {t("common.cancel")}
             </button>
@@ -471,96 +485,8 @@ export function ApprovalRulesView() {
       )}
       </AnimatePresence>
 
-      {/* Section 2: Rules Table (Desktop/Tablet) & Rule Cards (Mobile) */}
-      {loading ? (
-        <SettingsLoading />
-      ) : visibleRules.length === 0 ? (
-        <div className="approvals-empty">{t("approvals.noRules")}</div>
-      ) : (
-        <>
-          <div className="approvals-table-wrap">
-            <table className="approvals-table">
-              <thead>
-                <tr>
-                  <th>{t("approvals.scope")}</th>
-                  <th>{t("approvals.action")}</th>
-                  <th>{t("approvals.toolName")}</th>
-                  <th>{t("approvals.pattern")}</th>
-                  <th>{t("approvals.note")}</th>
-                  <th className="is-right">{t("approvals.edit")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRules.map((rule) => (
-                  <tr key={rule.id}>
-                    <td className="approvals-scope-cell">
-                      {t(rule.scope === "workspace" ? "approvals.scope.workspace" : "approvals.scope.global")}
-                    </td>
-                    <td>
-                      <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
-                        {rule.action === "allow" ? <CheckIcon size={12} /> : <XIcon size={12} />}
-                        <span>{t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}</span>
-                      </span>
-                    </td>
-                    <td className="approvals-mono">{rule.tool_name}</td>
-                    <td className="approvals-mono">
-                      {rule.match_type}: {rule.pattern}
-                    </td>
-                    <td className="approvals-note-cell">
-                      {rule.note || (rule.workspace_root ?? "—")}
-                      {rule.hit_count > 0 && (
-                        <span className="muted">
-                          {" "}
-                          · {t("approvals.hits", { count: rule.hit_count })}
-                          {rule.last_used_at ? ` · ${fmt.relative(Date.parse(rule.last_used_at))}` : ""}
-                        </span>
-                      )}
-                    </td>
-                    <td className="is-right">
-                      <div className="approvals-row-actions">
-                        <button type="button" className="text-btn" onClick={() => startEdit(rule)}>
-                          {t("approvals.edit")}
-                        </button>
-                        <button type="button" className="text-btn danger" onClick={() => void removeRule(rule.id)}>
-                          {t("common.delete")}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="approvals-mobile-cards">
-            {visibleRules.map((rule) => (
-              <div key={rule.id} className="approvals-mcard">
-                <div className="approvals-mcard-top">
-                  <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
-                    {rule.action === "allow" ? <CheckIcon size={12} /> : <XIcon size={12} />}
-                    <span>{t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}</span>
-                  </span>
-                  <div className="approvals-row-actions">
-                    <button type="button" className="text-btn" onClick={() => startEdit(rule)}>
-                      {t("approvals.edit")}
-                    </button>
-                    <button type="button" className="text-btn danger" onClick={() => void removeRule(rule.id)}>
-                      {t("common.delete")}
-                    </button>
-                  </div>
-                </div>
-                <div className="approvals-mcard-pattern">
-                  {rule.tool_name} · {rule.match_type}: {rule.pattern}
-                </div>
-                <div className="approvals-mcard-meta">
-                  {t(rule.scope === "workspace" ? "approvals.scope.workspace" : "approvals.scope.global")}
-                  {rule.note ? ` · ${rule.note}` : ""}
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
+      {/* Section 2: Rules */}
+      {loading ? <SettingsLoading /> : <RuleList rules={visibleRules} onOpen={startEdit} />}
 
       {/* Section 3: Automated LLM Reviewer */}
       <section className="approvals-reviewer-card">
@@ -594,96 +520,9 @@ export function ApprovalRulesView() {
                   enabled: kind === "disabled" ? false : prev.enabled,
                 }))
               }
-              options={[
-                { value: "disabled", label: t("approvals.reviewerKind.disabled") },
-                { value: "local_onnx", label: t("approvals.reviewerKind.local_onnx") },
-                { value: "chat_model", label: t("approvals.reviewerKind.chat_model") },
-                { value: "systemone", label: t("approvals.reviewerKind.systemone") },
-                { value: "webhook", label: t("approvals.reviewerKind.webhook") },
-              ]}
+              options={KINDS.map((k) => ({ value: k, label: t(`approvals.reviewerKind.${k}`) }))}
             />
           </label>
-
-          {reviewer.kind === "chat_model" && (
-            <>
-              <label>
-                <span>{t("approvals.reviewerProvider")}</span>
-                <Select
-                  value={reviewer.provider_id ?? ""}
-                  onChange={(v) => setReviewer((prev) => ({ ...prev, provider_id: v || null }))}
-                  options={[
-                    { value: "", label: t("approvals.reviewerProviderNone") },
-                    ...providerList.map((p) => ({
-                      value: p.id,
-                      label: `${p.name} (${p.default_model})`,
-                    })),
-                  ]}
-                />
-              </label>
-              <label>
-                <span>{t("approvals.reviewerModel")}</span>
-                <input
-                  placeholder={reviewer.provider_id ? t("approvals.reviewerModelPlaceholder") : t("approvals.reviewerModelSameAsChat")}
-                  value={reviewer.model ?? ""}
-                  onChange={(e) => setReviewer((prev) => ({ ...prev, model: e.target.value || null }))}
-                />
-              </label>
-            </>
-          )}
-
-          {(reviewer.kind === "systemone" || reviewer.kind === "webhook") && (
-            <label className="approvals-span-2">
-              <span>{t("approvals.reviewerEndpoint")}</span>
-              <input
-                placeholder={t("approvals.reviewerEndpointPlaceholder")}
-                value={reviewer.endpoint_url ?? ""}
-                onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
-              />
-            </label>
-          )}
-
-          {reviewer.kind === "local_onnx" && (
-            <>
-              <label className="approvals-span-2">
-                <span>{t("approvals.localModelDir")}</span>
-                <input
-                  placeholder={localStatus?.model_dir || t("approvals.localModelDirPlaceholder")}
-                  value={reviewer.endpoint_url ?? ""}
-                  onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
-                />
-              </label>
-              <label>
-                <span>
-                  {t("approvals.localAllowThreshold")} ({(reviewer.allow_threshold ?? 0.96).toFixed(2)})
-                </span>
-                <input
-                  type="range"
-                  min={0.8}
-                  max={0.99}
-                  step={0.01}
-                  value={reviewer.allow_threshold ?? 0.96}
-                  onChange={(e) =>
-                    setReviewer((prev) => ({ ...prev, allow_threshold: Number(e.target.value) }))
-                  }
-                />
-              </label>
-              <label>
-                <span>
-                  {t("approvals.localDenyThreshold")} ({(reviewer.deny_threshold ?? 0.9).toFixed(2)})
-                </span>
-                <input
-                  type="range"
-                  min={0.7}
-                  max={0.99}
-                  step={0.01}
-                  value={reviewer.deny_threshold ?? 0.9}
-                  onChange={(e) =>
-                    setReviewer((prev) => ({ ...prev, deny_threshold: Number(e.target.value) }))
-                  }
-                />
-              </label>
-            </>
-          )}
 
           <label>
             <span>{t("approvals.reviewerMaxBytes")}</span>
@@ -695,42 +534,129 @@ export function ApprovalRulesView() {
               onChange={(e) => setReviewer((prev) => ({ ...prev, max_arg_bytes: Number(e.target.value) || 4096 }))}
             />
           </label>
+
+          <SlideSwap vertical id={reviewer.kind} at={KINDS.indexOf(reviewer.kind)} className="approvals-kind">
+            <div className="approvals-kind-fields">
+              {reviewer.kind === "chat_model" && (
+                <>
+                  <label>
+                    <span>{t("approvals.reviewerProvider")}</span>
+                    <Select
+                      value={reviewer.provider_id ?? ""}
+                      onChange={(v) => setReviewer((prev) => ({ ...prev, provider_id: v || null }))}
+                      options={[
+                        { value: "", label: t("approvals.reviewerProviderNone") },
+                        ...providerList.map((p) => ({
+                          value: p.id,
+                          label: `${p.name} (${p.default_model})`,
+                        })),
+                      ]}
+                    />
+                  </label>
+                  <label>
+                    <span>{t("approvals.reviewerModel")}</span>
+                    <input
+                      placeholder={reviewer.provider_id ? t("approvals.reviewerModelPlaceholder") : t("approvals.reviewerModelSameAsChat")}
+                      value={reviewer.model ?? ""}
+                      onChange={(e) => setReviewer((prev) => ({ ...prev, model: e.target.value || null }))}
+                    />
+                  </label>
+                </>
+              )}
+
+              {(reviewer.kind === "systemone" || reviewer.kind === "webhook") && (
+                <label className="approvals-span-2">
+                  <span>{t("approvals.reviewerEndpoint")}</span>
+                  <input
+                    placeholder={t("approvals.reviewerEndpointPlaceholder")}
+                    value={reviewer.endpoint_url ?? ""}
+                    onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
+                  />
+                </label>
+              )}
+
+              {reviewer.kind === "local_onnx" && (
+                <>
+                  <label className="approvals-span-2">
+                    <span>{t("approvals.localModelDir")}</span>
+                    <input
+                      placeholder={localStatus?.model_dir || t("approvals.localModelDirPlaceholder")}
+                      value={reviewer.endpoint_url ?? ""}
+                      onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
+                    />
+                  </label>
+                  <label>
+                    <span>
+                      {t("approvals.localAllowThreshold")} ({(reviewer.allow_threshold ?? 0.96).toFixed(2)})
+                    </span>
+                    <input
+                      type="range"
+                      min={0.8}
+                      max={0.99}
+                      step={0.01}
+                      value={reviewer.allow_threshold ?? 0.96}
+                      onChange={(e) =>
+                        setReviewer((prev) => ({ ...prev, allow_threshold: Number(e.target.value) }))
+                      }
+                    />
+                  </label>
+                  <label>
+                    <span>
+                      {t("approvals.localDenyThreshold")} ({(reviewer.deny_threshold ?? 0.9).toFixed(2)})
+                    </span>
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={0.99}
+                      step={0.01}
+                      value={reviewer.deny_threshold ?? 0.9}
+                      onChange={(e) =>
+                        setReviewer((prev) => ({ ...prev, deny_threshold: Number(e.target.value) }))
+                      }
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          </SlideSwap>
         </div>
 
-        {(reviewer.kind === "systemone" || reviewer.kind === "webhook") && (
+        <Collapse open={reviewer.kind === "systemone" || reviewer.kind === "webhook"}>
           <div className="approvals-guardrails">{t("approvals.reviewerReservedNote")}</div>
-        )}
-        {reviewer.kind === "local_onnx" && localStatus && (
+        </Collapse>
+        <Collapse open={reviewer.kind === "local_onnx" && localStatus !== null}>
           <div className="approvals-guardrails">
-            {localStatus.installed
+            {localStatus?.installed
               ? `${t("approvals.localInstalled")}: ${localStatus.manifest?.model_id ?? "model.int8.onnx"}`
               : t("approvals.localNotInstalled")}
-            {!localStatus.feature_enabled ? ` · ${t("approvals.localFeatureDisabled")}` : ""}
+            {!localStatus?.feature_enabled ? ` · ${t("approvals.localFeatureDisabled")}` : ""}
           </div>
-        )}
+        </Collapse>
         <p className="approvals-guardrails">{t("approvals.reviewerGuardrails")}</p>
 
         <div className="approvals-form-actions">
-          {reviewer.kind === "local_onnx" && (
-            <>
-              <button
-                type="button"
-                className="btn"
-                disabled={downloadingLocal}
-                onClick={() => void downloadDefaultModel()}
-              >
-                {downloadingLocal ? t("approvals.localDownloading") : t("approvals.localDownloadBtn")}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={reloadingLocal || !localStatus?.installed || !localStatus?.feature_enabled}
-                onClick={() => void reloadLocalModel()}
-              >
-                {t("approvals.localReloadBtn")}
-              </button>
-            </>
-          )}
+          <AnimatePresence initial={false}>
+            {reviewer.kind === "local_onnx" && (
+              <motion.div key="local" className="approvals-local-actions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={downloadingLocal}
+                  onClick={() => void downloadDefaultModel()}
+                >
+                  {downloadingLocal ? t("approvals.localDownloading") : t("approvals.localDownloadBtn")}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={reloadingLocal || !localStatus?.installed || !localStatus?.feature_enabled}
+                  onClick={() => void reloadLocalModel()}
+                >
+                  {t("approvals.localReloadBtn")}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
           <button type="button" className="btn primary" disabled={savingReviewer} onClick={() => void saveReviewer()}>
             {t("common.save")}
           </button>

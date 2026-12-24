@@ -184,8 +184,7 @@
 .mc-bulk strong { font-weight: 500; }
 .mc-bulk-actions { display: flex; align-items: center; gap: 4px; }
 .mc-srow { display: grid; grid-template-columns: 28px minmax(0, 2.2fr) minmax(0, 1.15fr) minmax(0, 1.15fr) 76px 72px 72px; gap: 8px; align-items: center; padding: 10px 12px; min-width: 0; cursor: pointer; transition: background-color .12s ease-out; }
-.mc-fold { overflow: hidden; }
-.mc-fold + .mc-fold > .mc-srow { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
+.fold + .fold > .mc-srow { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
 .mc-srow:hover:not(.head) { background: var(--bg-hover); }
 .mc-srow.selected, .mc-srow.selected:hover { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
 .mc-srow.current, .mc-srow.current:hover { background: color-mix(in srgb, var(--accent-soft) 75%, transparent); }

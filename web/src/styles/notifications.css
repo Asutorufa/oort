@@ -30,7 +30,7 @@
 .nc-tabs .segmented-pill { border-radius: 10px; background: var(--bg-canvas); box-shadow: var(--shadow-xs); }
 
 .nc-list { flex: 1; min-height: 0; overflow-y: auto; }
-.nc-item + .nc-item { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
+.nc-list > .fold + .fold > * { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
 .nc-card { display: flex; flex-direction: column; gap: 4px; padding: 12px; }
 .nc-card.is-approval { background: color-mix(in srgb, var(--bg-shell) 45%, transparent); }
 .nc-card.is-read {
