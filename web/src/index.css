@@ -1051,7 +1051,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 /* ===== vendor catalog, protocol switcher & native server tools ===== */
 .kind-tiles.vendor-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .kind-tiles.vendor-grid .kind-tile-name, .kind-tiles.vendor-grid .kind-tile-sub { max-width: 100%; overflow-wrap: anywhere; }

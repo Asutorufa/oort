@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CatalogVendor } from "../../api/modelCatalog.ts";
-import { catalogPreset } from "../../api/vendorCatalog.ts";
-import { hostOf, popularVendors, searchVendors } from "./vendorSearch.ts";
+import { catalogPreset, VENDOR_PRESETS } from "../../api/vendorCatalog.ts";
+import { isPinned, searchVendors, vendorEntries, vendorSections } from "./vendorSearch.ts";
 
 const vendor = (id: string, name: string): CatalogVendor => ({
   id,
@@ -14,19 +14,34 @@ const vendor = (id: string, name: string): CatalogVendor => ({
   default_model: null,
 });
 const all = [vendor("ai-groq-proxy", "AI Groq Proxy"), vendor("groq", "Groq"), vendor("togetherai", "Together AI")];
-const ids = (q: string) => searchVendors(all, q).map((v) => v.id);
+const entries = vendorEntries(VENDOR_PRESETS, all);
+const ids = (q: string) => searchVendors(entries, q).map((v) => v.id);
 
 test("vendors are found by name or id, the closest first", () => {
-  assert.equal(ids("").length, 3);
   assert.deepEqual(ids("groq"), ["groq", "ai-groq-proxy"]);
   assert.deepEqual(ids("AI together"), ["togetherai"]);
   assert.deepEqual(ids("nothing"), []);
 });
 
-test("well-known vendors come first, and only those the catalog has", () => {
-  assert.deepEqual(popularVendors(all).map((v) => v.id), ["groq", "togetherai"]);
-  assert.equal(hostOf("https://api.groq.com/openai/v1"), "api.groq.com");
-  assert.equal(hostOf("https://${ACCOUNT}.example/v1".replace("https://", "")), "${ACCOUNT}.example/v1");
+test("built-in vendors are found too, those with a tile included", () => {
+  assert.deepEqual(ids("openai"), ["openai", "azure"]);
+  assert.deepEqual(ids("deep"), ["deepseek"]);
+  // By what they are known for, after names that match.
+  assert.deepEqual(ids("claude"), ["anthropic"]);
+  assert.deepEqual(ids("router"), ["openrouter"]);
+  assert.deepEqual(ids("custom"), []);
+});
+
+test("the list starts with the built-in vendors that have no tile", () => {
+  const pinned = VENDOR_PRESETS.filter((v) => isPinned(v.id));
+  assert.deepEqual(pinned.map((v) => v.id), ["openai", "anthropic", "gemini", "openrouter", "custom"]);
+  const { builtin, popular, rest } = vendorSections(entries);
+  assert.deepEqual(
+    [...pinned.map((v) => v.id), ...builtin.map((v) => v.id)].sort(),
+    VENDOR_PRESETS.map((v) => v.id).sort(),
+  );
+  assert.deepEqual(popular.map((v) => [v.id, v.detail]), [["groq", "groq.example"], ["togetherai", "togetherai.example"]]);
+  assert.deepEqual(rest.map((v) => v.id), ["ai-groq-proxy"]);
 });
 
 test("a catalog vendor is set up like a built-in one", () => {

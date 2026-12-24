@@ -45,6 +45,7 @@
 .vendor-row:hover:not(:disabled) { background: var(--bg-hover); }
 .vendor-row:focus-visible { outline-offset: -2px; }
 .vendor-row.on { background: var(--accent-soft); }
+.vendor-row > svg { flex: none; margin-left: auto; color: var(--accent); }
 .vendor-row-logo { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--bg-elevated); color: var(--text-primary); }
 .vendor-row-text { display: flex; flex-direction: column; min-width: 0; }
 .vendor-row-text > span { overflow: hidden; text-overflow: ellipsis; }

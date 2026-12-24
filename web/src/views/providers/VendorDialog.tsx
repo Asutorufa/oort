@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../api";
-import { modelCatalog, type CatalogVendor, type CatalogVendors } from "../../api/modelCatalog";
+import { modelCatalog, type CatalogVendors } from "../../api/modelCatalog";
 import type { Vendor } from "../../api/types";
-import { RefreshIcon, SearchIcon, Spinner } from "../../brand/Icons";
+import { CheckIcon, RefreshIcon, SearchIcon, Spinner } from "../../brand/Icons";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { Modal } from "../../components/common";
 import { useI18n } from "../../i18n";
-import { hostOf, popularVendors, searchVendors } from "./vendorSearch";
+import { searchVendors, type VendorEntry, vendorSections } from "./vendorSearch";
 
-/** Every vendor of the catalog: the well-known ones first, the rest by name, or what was searched for. */
-export function VendorDialog({ value, catalog, onCatalog, onPick, onClose }: {
+/** Every vendor: the built-in ones without a tile, then those of the catalog, or what was searched for. */
+export function VendorDialog({ value, entries, catalog, onCatalog, onPick, onClose }: {
   value: Vendor;
+  entries: VendorEntry[];
   catalog: CatalogVendors | null;
   onCatalog: (c: CatalogVendors) => void;
   onPick: (v: Vendor) => void;
@@ -19,9 +20,15 @@ export function VendorDialog({ value, catalog, onCatalog, onPick, onClose }: {
   const { t, fmt } = useI18n();
   const [query, setQuery] = useState("");
   const [state, setState] = useState<"idle" | "loading" | { error: string }>("idle");
-  const all = catalog?.vendors ?? [];
   const searching = query.trim() !== "";
-  const found = searchVendors(all, query);
+  const found = searching ? searchVendors(entries, query) : [];
+  const { builtin, popular, rest } = vendorSections(entries);
+  const list = useRef<HTMLDivElement>(null);
+  // Opened to change the choice: start where it is.
+  useEffect(() => {
+    // Braces matter: newer browsers return a promise, which React would take for a cleanup.
+    list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "center" });
+  }, []);
 
   const refresh = async () => {
     setState("loading");
@@ -33,7 +40,7 @@ export function VendorDialog({ value, catalog, onCatalog, onPick, onClose }: {
     }
   };
 
-  const rows = (vendors: CatalogVendor[]) => (
+  const rows = (vendors: VendorEntry[]) => (
     <div className="vendor-rows">
       {vendors.map((v) => (
         <button key={v.id} type="button" className={`vendor-row ${v.id === value ? "on" : ""}`} aria-pressed={v.id === value} onClick={() => onPick(v.id)}>
@@ -42,8 +49,9 @@ export function VendorDialog({ value, catalog, onCatalog, onPick, onClose }: {
           </span>
           <span className="vendor-row-text">
             <span className="vendor-row-name">{v.name}</span>
-            <span className="vendor-row-host">{hostOf(v.base_url)}</span>
+            <span className="vendor-row-host">{v.detail}</span>
           </span>
+          {v.id === value && <CheckIcon size={15} />}
         </button>
       ))}
     </div>
@@ -66,15 +74,17 @@ export function VendorDialog({ value, catalog, onCatalog, onPick, onClose }: {
         />
       </div>
       {/* A new search starts at its best match. */}
-      <div className="vendor-list" key={query}>
+      <div className="vendor-list" ref={list} key={query}>
         {searching ? (
           found.length ? rows(found) : <p className="vendor-none">{t("cat.none", { query: query.trim() })}</p>
         ) : (
           <>
-            <h4>{t("cat.popular")}</h4>
-            {rows(popularVendors(all))}
-            <h4>{t("cat.all")}</h4>
-            {rows(all)}
+            <h4>{t("cat.builtin")}</h4>
+            {rows(builtin)}
+            {popular.length > 0 && <h4>{t("cat.popular")}</h4>}
+            {rows(popular)}
+            {rest.length > 0 && <h4>{t("cat.rest")}</h4>}
+            {rows(rest)}
           </>
         )}
       </div>

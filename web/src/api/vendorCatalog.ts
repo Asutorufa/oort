@@ -558,8 +558,6 @@ export function getVendorPreset(vendor: Vendor): VendorPreset {
   return VENDOR_PRESETS.find((v) => v.id === vendor) ?? VENDOR_PRESETS[VENDOR_PRESETS.length - 1];
 }
 
-export const isBuiltin = (vendor: Vendor): vendor is BuiltinVendor => VENDOR_PRESETS.some((v) => v.id === vendor);
-
 /** A vendor of the models.dev catalog, in the form of the built-in ones. */
 export function catalogPreset(v: CatalogVendor): VendorPreset {
   const known = getVendorPreset("custom").protocols;
