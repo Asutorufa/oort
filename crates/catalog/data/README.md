@@ -1,8 +1,9 @@
 `models-dev.json.gz` is <https://models.dev/api.json> as it is served, compressed. It is used offline
-and until the server has fetched a newer one. To refresh it:
+and until the server has fetched a newer one. Every Monday `.github/workflows/update-catalog.yml` opens
+a pull request with the current one. To refresh it by hand:
 
 ```bash
-curl -sSfL --compressed https://models.dev/api.json | gzip -9n > crates/catalog/data/models-dev.json.gz
+python3 scripts/update_models_dev.py
 cargo test -p oort-catalog
 ```
 
