@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use oort_agent::StoreError;
 use serde::{Deserialize, Serialize};
 
+use super::BotChat;
 use crate::notifications::ChannelBinding;
 use crate::{SqliteSessionStore, backend, classify, now_ms};
 
@@ -33,6 +34,21 @@ pub struct ProactiveSettings {
     pub heartbeats_per_day: u32,
     /// Goes over the day's conversations at night, whether it may write first or not.
     pub dreaming: bool,
+    /// The chat those looks go to while it can be written to (all `None`: the one last heard
+    /// from). See [`Self::heartbeat_chat`].
+    pub heartbeat_channel_id: Option<String>,
+    pub heartbeat_chat_id: Option<String>,
+    pub heartbeat_thread_id: Option<String>,
+}
+
+impl ProactiveSettings {
+    pub fn heartbeat_chat(&self) -> Option<ChatKey> {
+        Some(ChatKey {
+            channel_id: self.heartbeat_channel_id.clone()?,
+            chat_id: self.heartbeat_chat_id.clone()?,
+            thread_id: self.heartbeat_thread_id.clone().unwrap_or_default(),
+        })
+    }
 }
 
 impl Default for ProactiveSettings {
@@ -47,6 +63,9 @@ impl Default for ProactiveSettings {
             daily_budget_usd: None,
             heartbeats_per_day: 0,
             dreaming: false,
+            heartbeat_channel_id: None,
+            heartbeat_chat_id: None,
+            heartbeat_thread_id: None,
         }
     }
 }
@@ -71,7 +90,7 @@ impl From<&ChannelBinding> for ChatKey {
 }
 
 /// How things stand between a bot and a chat.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct ChatState {
     pub muted: bool,
     /// As counted when the last message was sent.
@@ -126,8 +145,11 @@ pub trait OutreachStore: Send + Sync {
         bot_id: &str,
         s: &ProactiveSettings,
     ) -> Result<(), StoreError>;
-    /// The chats bound to sessions with the bot, the one last heard from first.
-    async fn bot_chats(&self, bot_id: &str) -> Result<Vec<ChannelBinding>, StoreError>;
+    /// The messaging-app chats bound to sessions with the bot and its chats in the web UI, the
+    /// one last heard from first.
+    async fn bot_chats(&self, bot_id: &str) -> Result<Vec<BotChat>, StoreError>;
+    /// The session as a chat of the web UI; `None` when it is none a bot may write to first.
+    async fn web_chat(&self, session_id: &str) -> Result<Option<ChannelBinding>, StoreError>;
     async fn chat_state(&self, bot_id: &str, chat: &ChatKey) -> Result<ChatState, StoreError>;
     async fn set_chat_muted(&self, chat: &ChatKey, muted: bool) -> Result<(), StoreError>;
     /// When a session last got a message that is really the user's (Unix milliseconds).
@@ -188,7 +210,8 @@ impl OutreachStore for SqliteSessionStore {
         sqlx::query(
             "INSERT OR REPLACE INTO proactive_settings (bot_id, enabled, timezone, quiet_hours, \
              daily_limit, cooldown_secs, max_unanswered, daily_budget_usd, \
-             heartbeats_per_day, dreaming, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             heartbeats_per_day, dreaming, heartbeat_channel_id, heartbeat_chat_id, \
+             heartbeat_thread_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(bot_id)
         .bind(s.enabled)
@@ -200,6 +223,9 @@ impl OutreachStore for SqliteSessionStore {
         .bind(s.daily_budget_usd)
         .bind(s.heartbeats_per_day)
         .bind(s.dreaming)
+        .bind(&s.heartbeat_channel_id)
+        .bind(&s.heartbeat_chat_id)
+        .bind(&s.heartbeat_thread_id)
         .bind(now_ms())
         .execute(&self.write_pool)
         .await
@@ -207,16 +233,12 @@ impl OutreachStore for SqliteSessionStore {
         Ok(())
     }
 
-    async fn bot_chats(&self, bot_id: &str) -> Result<Vec<ChannelBinding>, StoreError> {
-        sqlx::query_as(
-            "SELECT b.* FROM channel_session_bindings b JOIN sessions s ON s.id = b.session_id \
-             WHERE json_extract(s.config_json, '$.memory.bot_id') = ? \
-             ORDER BY COALESCE(b.last_inbound_at, 0) DESC, b.updated_at DESC",
-        )
-        .bind(bot_id)
-        .fetch_all(&self.read_pool)
-        .await
-        .map_err(classify)
+    async fn bot_chats(&self, bot_id: &str) -> Result<Vec<BotChat>, StoreError> {
+        self.read_bot_chats(bot_id).await
+    }
+
+    async fn web_chat(&self, session_id: &str) -> Result<Option<ChannelBinding>, StoreError> {
+        self.read_web_chat(session_id).await
     }
 
     async fn chat_state(&self, bot_id: &str, chat: &ChatKey) -> Result<ChatState, StoreError> {

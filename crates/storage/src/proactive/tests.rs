@@ -6,7 +6,7 @@ use oort_agent::{
 };
 
 use super::*;
-use crate::notifications::ChannelStore;
+use crate::notifications::{ChannelStore, WEB_CHANNEL};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -102,6 +102,16 @@ impl Fixture {
 
     /// With the message `hi`.
     async fn session(&self, forked_from: Option<&str>) -> String {
+        self.session_with(serde_json::json!({}), forked_from).await
+    }
+
+    /// The same, with the bot.
+    async fn talk(&self) -> String {
+        self.session_with(serde_json::json!({ "memory": { "bot_id": "b" } }), None)
+            .await
+    }
+
+    async fn session_with(&self, config: serde_json::Value, forked_from: Option<&str>) -> String {
         let tools = FrozenToolset::freeze(&LocalToolExecutor::new()).unwrap();
         let mut messages = vec![Message::user("hi")];
         if let Some(from) = forked_from {
@@ -116,7 +126,7 @@ impl Fixture {
             title_source: Default::default(),
             provider: "mock".into(),
             model: "m".into(),
-            config: serde_json::json!({}),
+            config,
             approval_policy: Default::default(),
             lineage: Lineage {
                 forked_from: forked_from.map(str::to_string),
@@ -302,4 +312,173 @@ async fn a_fork_takes_the_tags_along() {
     let fork = f.session(Some(&id)).await;
     let tags = f.s.message_tags(&fork).await.unwrap();
     assert_eq!(tags, BTreeMap::from([(1, tag)]));
+}
+
+impl Fixture {
+    async fn sql(&self, q: &str, id: &str) {
+        let q = sqlx::query(q).bind(id);
+        q.execute(self.s.pool()).await.unwrap();
+    }
+
+    /// The sessions of the bot's chats in the web UI, after checking that each is found alone.
+    async fn web(&self) -> Vec<String> {
+        let mut out = vec![];
+        for c in self.s.bot_chats("b").await.unwrap() {
+            if c.key() != web(&c.binding.session_id) {
+                continue;
+            }
+            let found = self.s.web_chat(&c.binding.session_id).await.unwrap();
+            assert_eq!(found, Some(c.binding.clone()));
+            out.push(c.binding.session_id);
+        }
+        out
+    }
+}
+
+fn web(session: &str) -> ChatKey {
+    ChatKey {
+        channel_id: WEB_CHANNEL.into(),
+        chat_id: session.into(),
+        thread_id: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn sessions_where_only_the_user_talks_to_the_bot_are_chats() {
+    let f = Fixture::new().await;
+    f.session(None).await;
+    let id = f.talk().await;
+    let chats = f.s.bot_chats("b").await.unwrap();
+    assert_eq!(chats.len(), 1, "not the one without the bot");
+    let c = &chats[0];
+    assert_eq!((c.key(), &*c.title), (web(&id), "t"));
+    assert_eq!((c.binding.is_direct, c.archived), (Some(true), false));
+    assert_eq!(
+        c.last_user_at,
+        f.s.last_user_message(&id).await.unwrap(),
+        "as the limits read it"
+    );
+    assert!(c.last_user_at.is_some());
+    assert!(f.s.bot_chats("other").await.unwrap().is_empty());
+
+    for (what, q) in [
+        ("archived", "UPDATE sessions SET archived = 1 WHERE id = ?"),
+        (
+            "branch",
+            "UPDATE sessions SET is_branch_hidden = 1 WHERE id = ?",
+        ),
+        ("deleted", "UPDATE sessions SET deleting = 1 WHERE id = ?"),
+        (
+            "group",
+            "INSERT INTO group_sessions (session_id) VALUES (?)",
+        ),
+        (
+            "schedule",
+            "INSERT INTO session_automation (session_id, source, source_id, source_name, run_id, \
+             tool_policy, max_turns, status, started_at) \
+             VALUES (?, 'schedule', 's', 's', 'r', 'none', 1, 'ok', '')",
+        ),
+    ] {
+        let other = f.talk().await;
+        assert_eq!(f.web().await.len(), 2, "{what}");
+        f.sql(q, &other).await;
+        assert_eq!(f.web().await, [id.as_str()], "{what}");
+        assert_eq!(f.s.web_chat(&other).await.unwrap(), None, "{what}");
+    }
+    let deciding = serde_json::json!({ "memory": { "bot_id": "b" },
+        "prefix_source": { "outreach": "decide" } });
+    f.session_with(deciding, None).await;
+    assert_eq!(f.web().await, [id.as_str()]);
+
+    // Bound to a messaging app it is that chat, and only that one.
+    let (ch, chat) = (&f.chat.channel_id, &f.chat.chat_id);
+    f.s.bind_chat(ch, chat, "", &id).await.unwrap();
+    let chats = f.s.bot_chats("b").await.unwrap();
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].key(), f.chat);
+    assert_eq!(f.s.web_chat(&id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_chat_last_heard_from_is_first_wherever_it_is() {
+    let f = Fixture::new().await;
+    let (ch, chat) = (&f.chat.channel_id, &f.chat.chat_id);
+    let first = async || f.s.bot_chats("b").await.unwrap().remove(0);
+    let bound = f.talk().await;
+    f.s.bind_chat(ch, chat, "", &bound).await.unwrap();
+    f.s.note_inbound(ch, chat, "", true, true).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let id = f.talk().await;
+    assert_eq!(first().await.key(), web(&id));
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    f.s.note_inbound(ch, chat, "", true, true).await.unwrap();
+    assert_eq!(first().await.key(), f.chat);
+
+    // What the bot wrote by itself is not the user's, and it all shows in the list.
+    let (heard, note) = (first().await.last_user_at, Message::user("note"));
+    let tag = MessageTag {
+        source: OUTREACH.into(),
+        text: "note".into(),
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    f.s.append_tagged_message(&id, 1, &note, &tag)
+        .await
+        .unwrap();
+    f.s.set_chat_muted(&web(&id), true).await.unwrap();
+    f.run("a").await;
+    assert!(f.claim("a", 1).await);
+    let chats = f.s.bot_chats("b").await.unwrap();
+    assert_eq!(
+        (chats[0].key(), chats[0].last_user_at),
+        (f.chat.clone(), heard)
+    );
+    assert_eq!(chats[0].state, f.state().await);
+    assert_eq!(chats[0].state.unanswered, 1);
+    assert!(chats[1].state.muted);
+}
+
+#[tokio::test]
+async fn a_web_chat_stays_the_same_across_branches_until_it_is_deleted() {
+    let mut f = Fixture::new().await;
+    let old = f.talk().await;
+    f.chat = web(&old);
+    let mut settings = ProactiveSettings {
+        heartbeat_channel_id: Some(WEB_CHANNEL.into()),
+        heartbeat_chat_id: Some(old.clone()),
+        ..Default::default()
+    };
+    f.s.save_proactive_settings("b", &settings).await.unwrap();
+    assert_eq!(settings.heartbeat_chat(), Some(web(&old)));
+    f.run("a").await;
+    assert!(f.claim("a", 1).await);
+    f.plan("f", Some("exam")).await;
+    f.s.set_chat_muted(&f.chat, true).await.unwrap();
+    let before = f.state().await;
+
+    // A message was edited.
+    let new = f.talk().await;
+    f.s.set_branch_root(&old, &old).await.unwrap();
+    f.s.set_branch_root(&new, &old).await.unwrap();
+    f.s.switch_active_branch(&old, &new).await.unwrap();
+    assert_eq!(f.state().await, ChatState::default());
+    f.chat = web(&new);
+    assert_eq!(f.state().await, before);
+    assert_eq!(f.followup("f").await.chat(), f.chat);
+    let sent = f.s.recent_outreach("b", &f.chat, 5).await.unwrap();
+    assert_eq!(sent.len(), 1);
+    settings.heartbeat_chat_id = Some(new.clone());
+    let stored = async || f.s.proactive_settings("b").await.unwrap().unwrap();
+    assert_eq!(stored().await, settings);
+
+    // The branch shown is deleted: the other one shows again. Then that one is, too.
+    f.s.delete_session(&new).await.unwrap();
+    assert_eq!(stored().await.heartbeat_chat(), Some(web(&old)));
+    assert_eq!(f.s.chat_state("b", &web(&old)).await.unwrap(), before);
+    f.s.delete_session(&old).await.unwrap();
+    assert_eq!(stored().await, ProactiveSettings::default());
+    assert!(f.s.pending_followups("b").await.unwrap().is_empty());
+    assert_eq!(
+        f.s.chat_state("b", &web(&old)).await.unwrap(),
+        ChatState::default()
+    );
 }

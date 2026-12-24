@@ -1,11 +1,11 @@
 //! Whether a bot may write to a chat now, asked before spending a token and again right before
 //! sending.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use oort_agent::StoreError;
 use oort_channels::rules::parse_quiet_hours;
 use oort_proactive::{Block, Facts, check, clock, unanswered};
 use oort_storage::notifications::ChannelBinding;
@@ -84,7 +84,7 @@ pub async fn standing(
     let state = store.chat_state(&bot.id, &ChatKey::from(chat)).await?;
     let since = clock::day_start(now, bot.tz).timestamp_millis();
     let (sent_today, spent_today_usd) = store.outreach_since(&bot.id, since).await?;
-    // In the chat, also before a `/new`, or in the web UI.
+    // In the chat, also before a `/new`, or in its session.
     let last_user_at = time(
         store
             .last_user_message(&chat.session_id)
@@ -180,12 +180,30 @@ pub async fn send(
     sent.map(drop)
 }
 
-/// The direct chat of the bot that was last heard from.
-pub async fn last_chat(m: &SessionManager, bot: &str) -> Result<Option<DirectChat>, StoreError> {
-    for b in m.registry().outreach.bot_chats(bot).await? {
-        if let Ok(c) = DirectChat::of(m, b).await {
-            return Ok(Some(c));
-        }
-    }
-    Ok(None)
+/// The chats of the bot it may write to, the one last heard from first: direct ones, neither
+/// muted nor archived.
+pub async fn open_chats(m: &SessionManager, bot: &str) -> Result<Vec<DirectChat>, ApiError> {
+    let reg = m.registry();
+    let channels = reg.channels.store.list_channels().await?.into_iter();
+    let channels: HashMap<_, _> = channels.map(|c| (c.id.clone(), c)).collect();
+    let chats = reg.outreach.bot_chats(bot).await?.into_iter();
+    Ok(chats
+        .filter(|c| !c.state.muted && !c.archived)
+        .filter_map(|c| {
+            let channel = channels.get(&c.binding.channel_id).cloned();
+            DirectChat::on(channel, c.binding).ok()
+        })
+        .collect())
+}
+
+/// Where the bot looks whether there is something to say: the chat chosen for it, or while that
+/// one is not open the one last heard from.
+pub async fn heartbeat_chat(m: &SessionManager, bot: &Bot) -> Result<Option<DirectChat>, ApiError> {
+    let mut chats = open_chats(m, &bot.id).await?;
+    let chosen = bot.settings.heartbeat_chat();
+    let i = chats
+        .iter()
+        .position(|c| chosen.as_ref() == Some(&ChatKey::from(&c.binding)))
+        .unwrap_or(0);
+    Ok((i < chats.len()).then(|| chats.swap_remove(i)))
 }

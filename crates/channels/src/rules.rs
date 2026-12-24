@@ -5,13 +5,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// The lifecycle events notifications are made for.
-pub const EVENTS: [&str; 5] = [
+pub const EVENTS: [&str; 6] = [
     "turn_completed",
     "needs_approval",
     // A running tool asks something (MCP elicitation, #282).
     "elicitation_required",
     "session_halted",
     "scheduled_run_completed",
+    // A bot wrote to a chat of the web UI by itself (#293).
+    "proactive_message",
 ];
 
 /// Shown instead of a secret, and recognized when it comes back unchanged.

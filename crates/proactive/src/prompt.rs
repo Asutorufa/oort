@@ -118,8 +118,8 @@ impl Bundle {
             None => "It is not known when the user last wrote.".into(),
         };
         let mut out = format!(
-            "Decide whether to write to the user now, in the messaging-app chat you have with \
-             them. They did not ask, and nobody sees this session: only what you pass to \
+            "Decide whether to write to the user now, in the chat you have with them. They \
+             did not ask, and nobody sees this session: only what you pass to \
              `{tool}` reaches the chat.\n\n\
              It is {}. {last}\n{reason}\n\n\
              - Stay silent if the matter is settled, was answered already, no longer fits the \

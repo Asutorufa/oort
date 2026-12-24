@@ -6,12 +6,13 @@ use chrono::{DateTime, Duration, Utc};
 use oort_agent::SessionStatus;
 use oort_proactive::prompt::Why;
 use oort_proactive::{check, when};
+use oort_storage::notifications::WEB_CHANNEL;
 use oort_storage::proactive::FollowUp;
 
 use super::decide::{Decided, decide};
 use super::gate::{Bot, standing};
 use crate::api::ApiError;
-use crate::channels::proactive::DirectChat;
+use crate::channels::proactive::{self as chats, DirectChat};
 use crate::manager::SessionManager;
 
 const KIND: &str = "follow_up";
@@ -86,11 +87,11 @@ async fn look(m: &Arc<SessionManager>, f: &FollowUp, now: DateTime<Utc>) -> Resu
         }
         Err(e) => return Err(e),
     };
-    let chats = &m.registry().channels.store;
-    let bound = chats
-        .find_binding(&f.channel_id, &f.chat_id, &f.thread_id)
-        .await?;
-    let Some(binding) = bound else {
+    let Some(binding) = chats::find(m, &f.chat()).await? else {
+        if f.channel_id == WEB_CHANNEL {
+            // Its session is the chat: no other one will take its place.
+            return end("the chat was archived, or goes on in a messaging app");
+        }
         return Ok(Next::At(now + UNBOUND, "the chat has no session".into()));
     };
     // `/new` may have started another one, with another bot.

@@ -92,18 +92,20 @@ impl SessionManager {
     /// Stores `message` at the end of an idle session without running it (#280). Fails with
     /// `Conflict`, before anything is changed, while the session is in use.
     pub(crate) async fn append_idle(&self, id: &str, message: &Message) -> Result<(), ApiError> {
-        self.append(id, message, None).await
+        self.append(id, message, None, None).await
     }
 
-    /// [`SessionManager::append_idle`] with a mark of what the message is (#293).
+    /// [`SessionManager::append_idle`] with a mark of what the message is (#293). With `at`, only
+    /// as the message of that seq: a `Conflict` when others came first.
     pub(crate) async fn append_tagged(
         &self,
         id: &str,
         message: &Message,
         tag: &MessageTag,
+        at: Option<usize>,
     ) -> Result<(), ApiError> {
         super::private::reject_private(id, "outreach")?;
-        self.append(id, message, Some(tag)).await
+        self.append(id, message, Some(tag), at).await
     }
 
     async fn append(
@@ -111,6 +113,7 @@ impl SessionManager {
         id: &str,
         message: &Message,
         tag: Option<&MessageTag>,
+        at: Option<usize>,
     ) -> Result<(), ApiError> {
         let busy = || ApiError::Conflict("the session is busy".into());
         let idle = async || {
@@ -146,7 +149,13 @@ impl SessionManager {
             if active.contains_key(id) {
                 return Err(busy());
             }
-            let seq = idle().await?.state.messages().len() as u64;
+            let len = idle().await?.state.messages().len();
+            if at.is_some_and(|at| at != len) {
+                return Err(ApiError::Conflict(
+                    "the conversation went on in the meantime".into(),
+                ));
+            }
+            let seq = len as u64;
             match tag {
                 Some(tag) => {
                     let store = &self.registry.proactive;

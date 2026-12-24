@@ -1,6 +1,8 @@
 //! Proactive outreach (#293): what a bot writes to a chat by itself, over the loopback channel.
 
+#[path = "../common/mod.rs"]
 mod common;
+mod web;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -349,7 +351,11 @@ async fn what_happened_meanwhile_stops_a_message() {
     f.says("c", "/new", true).await;
     assert!(send().await.is_err());
     let v = f.proactive(&bot).await;
-    assert_eq!((&v["sent_today"], &v["chats"]), (&json!(0), &json!([])));
+    assert_eq!(v["sent_today"], 0);
+    // What is left of it is a chat of the web UI.
+    let chats = v["chats"].as_array().unwrap();
+    assert_eq!(chats.len(), 1, "{v}");
+    assert_eq!(chats[0]["is_web"], true);
     assert_eq!(v["runs"][0]["status"], "running");
     assert!(!f.outbox().await.contains(&"hi".into()));
 }
@@ -609,17 +615,15 @@ async fn planned_ones_are_capped_replaced_and_cancelled() {
 
     // Only bots that may write first have the tools, and only for a direct chat.
     let path = format!("/bots/{bot}/proactive");
-    let web = f.s.create(json!({ "preset_id": bot })).await;
-    f.s.steer(
-        &web,
-        "@schedule_followup {\"intent\": \"x\", \"in_minutes\": 60}",
-    )
-    .await;
+    let group = f.talking(&bot, "g", false).await;
+    let note = json!({ "intent": "x", "in_minutes": 60 });
+    f.s.steer(&group, &format!("@schedule_followup {note}"))
+        .await;
     let d =
-        f.s.wait_for(&web, |d| status(d) == "idle" && common::raw_len(d) == 4)
+        f.s.wait_for(&group, |d| status(d) == "idle" && common::raw_len(d) == 4)
             .await;
     let r = common::results(&d).pop().unwrap().to_string();
-    assert!(r.contains("not bound to a messaging-app chat"), "{r}");
+    assert!(r.contains("not a direct chat"), "{r}");
     f.s.ok("PUT", &path, Some(json!({ "enabled": false })))
         .await;
     let off = f.s.create(json!({ "preset_id": bot })).await;

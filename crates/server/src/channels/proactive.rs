@@ -1,7 +1,8 @@
 //! Messages a bot writes to a chat by itself (#293).
 //!
 //! What it says is decided elsewhere, in a session of its own; here it reaches the chat like an
-//! answer does, and the session the chat is bound to gets a note of it. The note has the user
+//! answer does, and the session the chat is bound to gets a note of it. In a chat of the web UI
+//! that note is the message, and the notification center tells about it. The note has the user
 //! role, because an external agent that resumes its own session is only given user messages;
 //! its tag ([`OUTREACH`]) is what tells it apart for the web UI and exports.
 
@@ -11,13 +12,13 @@ use std::time::Duration;
 use chrono::Utc;
 use chrono_tz::Tz;
 use oort_agent::{SessionStatus, is_private_session};
-use oort_channels::adapter::ChannelTarget;
+use oort_channels::adapter::{ChannelTarget, WEB};
 use oort_llm::Message;
 use oort_storage::notifications::{ChannelBinding, ChannelRecord};
-use oort_storage::proactive::{MessageTag, OUTREACH};
+use oort_storage::proactive::{ChatKey, MessageTag, OUTREACH};
 
 use super::delivery::{Delivery, answer, deliver_now};
-use super::{events, voice};
+use super::{dispatch, events, voice};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
@@ -25,6 +26,20 @@ const BLOCK: &str = "proactive_message";
 
 /// How often a session that got busy meanwhile is tried again before the note goes in as a steer.
 const NOTE_TRIES: u32 = 5;
+
+/// The chat as it is now: the session it is bound to, or a session of the web UI itself.
+pub async fn find(m: &SessionManager, chat: &ChatKey) -> Result<Option<ChannelBinding>, ApiError> {
+    let reg = m.registry();
+    Ok(match &*chat.channel_id {
+        WEB => reg.outreach.web_chat(&chat.chat_id).await?,
+        channel => {
+            let store = &reg.channels.store;
+            store
+                .find_binding(channel, &chat.chat_id, &chat.thread_id)
+                .await?
+        }
+    })
+}
 
 /// A direct chat a message may go to.
 #[derive(Debug, Clone)]
@@ -37,15 +52,17 @@ impl DirectChat {
     /// `Err` says why nothing may be sent there. A chat not known to be a direct one is refused
     /// like a group.
     pub async fn of(m: &SessionManager, binding: ChannelBinding) -> Result<Self, ApiError> {
+        let store = &m.registry().channels.store;
+        let channel = store.get_channel(&binding.channel_id).await?;
+        Self::on(channel, binding)
+    }
+
+    /// [`Self::of`] with the binding's channel, already read.
+    pub fn on(channel: Option<ChannelRecord>, binding: ChannelBinding) -> Result<Self, ApiError> {
         let refuse = |why: &str| Err(ApiError::Conflict(why.into()));
-        let channel = match m
-            .registry()
-            .channels
-            .store
-            .get_channel(&binding.channel_id)
-            .await?
-        {
-            Some(c) if c.enabled && c.mode == "bidirectional" => c,
+        let channel = match channel {
+            // The inbox may be switched off: the chat is there all the same.
+            Some(c) if c.id == WEB || (c.enabled && c.mode == "bidirectional") => c,
             _ => return refuse("the channel of the chat is switched off"),
         };
         match binding.is_direct {
@@ -57,6 +74,10 @@ impl DirectChat {
             return refuse("the chat is private");
         }
         Ok(Self { channel, binding })
+    }
+
+    fn is_web(&self) -> bool {
+        self.channel.id == WEB
     }
 
     fn target(&self) -> ChannelTarget {
@@ -101,17 +122,21 @@ pub async fn send(
         &chat.external_thread_id,
     );
     let turn = hub.turns.take(ch, room, thread).await;
-    let binding = hub
-        .store
-        .find_binding(ch, room, thread)
+    let binding = find(m, &ChatKey::from(chat))
         .await?
-        .ok_or_else(|| ApiError::Conflict("the chat is no longer bound to a session".into()))?;
+        .ok_or_else(|| ApiError::Conflict("the chat no longer has a session".into()))?;
     let to = DirectChat::of(m, binding).await?;
     let session = &to.binding.session_id;
-    if m.store().load_state(session).await?.meta.status != SessionStatus::Idle {
+    let stored = m.store().load_state(session).await?;
+    if stored.meta.status != SessionStatus::Idle {
         return Err(ApiError::Conflict("the chat's session is busy".into()));
     }
+    let seen = stored.state.messages().len();
     check(&to).await?;
+    if to.is_web() {
+        write(m, session, text, tz, seen).await?;
+        return Ok(to);
+    }
     let d = Delivery {
         msg: answer(to.target(), text.into()),
         session: Some(session.clone()),
@@ -135,15 +160,39 @@ pub async fn send(
     Ok(to)
 }
 
-async fn record(m: &SessionManager, session: &str, text: &str, tz: Tz) -> Result<(), ApiError> {
-    let body = note(text, Utc::now().with_timezone(&tz));
-    let tag = MessageTag {
+fn tag(text: &str) -> MessageTag {
+    MessageTag {
         source: OUTREACH.into(),
         text: text.into(),
-    };
+    }
+}
+
+/// Writes the message to a session of the web UI and tells the user. Nobody holds up what they
+/// type there, so it only goes in right after the `seen` messages the check knew.
+async fn write(
+    m: &Arc<SessionManager>,
+    session: &str,
+    text: &str,
+    tz: Tz,
+    seen: usize,
+) -> Result<(), ApiError> {
+    let message = Message::user(note(text, Utc::now().with_timezone(&tz)));
+    let tag = tag(text);
+    let written = m.append_tagged(session, &message, &tag, Some(seen));
+    written.await.map_err(|e| match e {
+        ApiError::Conflict(_) => e,
+        e => ApiError::BadGateway(format!("the message was not written: {e}")),
+    })?;
+    dispatch::proactive_message(m, session, text).await;
+    Ok(())
+}
+
+async fn record(m: &SessionManager, session: &str, text: &str, tz: Tz) -> Result<(), ApiError> {
+    let body = note(text, Utc::now().with_timezone(&tz));
+    let tag = tag(text);
     let message = Message::user(body.clone());
     for _ in 0..NOTE_TRIES {
-        match m.append_tagged(session, &message, &tag).await {
+        match m.append_tagged(session, &message, &tag, None).await {
             // Someone went on in the web UI at this very moment.
             Err(ApiError::Conflict(_)) => tokio::time::sleep(Duration::from_secs(1)).await,
             r => return r,

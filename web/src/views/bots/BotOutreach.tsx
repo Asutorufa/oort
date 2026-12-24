@@ -1,18 +1,21 @@
+import { useState } from "react";
 import { proactive, type FollowUp, type Proactive, type ProactiveChat, type ProactiveRun, type ProactiveSettings } from "../../api/proactive";
 import type { Preset } from "../../api/types";
+import { GlobeIcon, PinIcon } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
 import { Switch } from "../../components/ui";
 import { href } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, useT } from "../../i18n";
 import { usd, zoned } from "../../lib/cadence";
+import { chatId, chatName, pinnedChat, shownChats } from "../../lib/outreachChats";
 import { AuField, AuPill, BudgetInput, CommitInput, CommitText, NumberInput, useChange, ZoneSelect } from "../automation/kit";
 
 /** Runs shown; the server keeps more. */
 const SHOWN = 6;
 
 /**
- * Whether and when the bot writes to a messaging-app chat first (#293). Unlike the rest of the
+ * Whether and when the bot writes to a chat first, in a messaging app or the web UI (#293). Unlike the rest of the
  * editor this is not part of the bot's form: every change is saved at once.
  */
 export function BotOutreach({ bot }: { bot: Preset }) {
@@ -67,11 +70,7 @@ export function BotOutreach({ bot }: { bot: Preset }) {
           </AuField>
           <p className="muted">{t("outreach.scratchpadHint")}</p>
           <p className="muted">{t("outreach.today", { sent: data.sent_today, cost: usd(data.spent_today_usd) })}</p>
-          <h4>{t("outreach.chats")}</h4>
-          {data.chats.length === 0 && <p className="muted">{t("outreach.noChats")}</p>}
-          {data.chats.map((c) => (
-            <ChatRow key={`${c.channel_id} ${c.chat_id} ${c.thread_id}`} chat={c} onAllow={(on) => void change(() => proactive.mute(bot.id, c, !on))} />
-          ))}
+          <Chats data={data} onAllow={(c, on) => void change(() => proactive.mute(bot.id, c, !on))} onPin={(c) => void change(() => proactive.pin(bot.id, c))} />
         </>
       )}
       <Switch
@@ -111,19 +110,86 @@ export function BotOutreach({ bot }: { bot: Preset }) {
   );
 }
 
-function ChatRow({ chat, onAllow }: { chat: ProactiveChat; onAllow: (on: boolean) => void }) {
+function Chats({ data, onAllow, onPin }: { data: Proactive; onAllow: (c: ProactiveChat, on: boolean) => void; onPin: (c: ProactiveChat | null) => void }) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  const pinned = pinnedChat(data.settings);
+  const isPinned = (c: ProactiveChat) => pinned !== null && chatId(c) === chatId(pinned);
+  const shown = shownChats(data.chats, pinned, all);
+  return (
+    <>
+      <h4>{t("outreach.chats")}</h4>
+      {data.chats.length === 0 ? <p className="muted">{t("outreach.noChats")}</p> : <p className="muted">{t("outreach.pinHint")}</p>}
+      {pinned && !data.chats.some(isPinned) && (
+        <div className="bot-outreach-foot">
+          <small>{t("outreach.pinClosed")}</small>
+          <PinButton on onClick={() => onPin(null)} />
+        </div>
+      )}
+      {shown.map((c) => (
+        <ChatRow key={chatId(c)} chat={c} pinned={isPinned(c)} onAllow={(on) => onAllow(c, on)} onPin={(on) => onPin(on ? c : null)} />
+      ))}
+      {shown.length < data.chats.length && (
+        <button type="button" className="btn small ghost" onClick={() => setAll(true)}>
+          {t("outreach.showAll", { n: data.chats.length })}
+        </button>
+      )}
+    </>
+  );
+}
+
+function PinButton({ on, chat, onClick }: { on: boolean; chat?: string; onClick: () => void }) {
+  const t = useT();
+  return (
+    <button type="button" className="btn small ghost" onClick={onClick} aria-label={chat && t(on ? "outreach.unpinChat" : "outreach.pinChat", { chat })}>
+      <PinIcon size={14} />
+      {t(on ? "outreach.unpin" : "outreach.pin")}
+    </button>
+  );
+}
+
+function ChatRow({ chat, pinned, onAllow, onPin }: { chat: ProactiveChat; pinned: boolean; onAllow: (on: boolean) => void; onPin: (on: boolean) => void }) {
   const { t, fmt } = useI18n();
-  const name = [chat.channel, chat.chat_id, chat.thread_id].filter(Boolean).join(" · ");
+  const name = chatName(chat, t("outreach.untitled"));
+  const label = (
+    <span className="bot-outreach-name">
+      <AuPill tone="plain">
+        {chat.is_web && <GlobeIcon size={12} />}
+        {chat.is_web ? t("outreach.web") : chat.channel}
+      </AuPill>
+      {chat.is_web ? <a href={href("chat", chat.session_id)}>{name}</a> : name}
+      {pinned && <AuPill>{t("outreach.pinned")}</AuPill>}
+    </span>
+  );
+  // One that was chosen can always be let go again.
+  const foot = (chat.open || pinned) && (
+    <div className="bot-outreach-foot">
+      {pinned && !chat.open && <small>{t("outreach.pinClosed")}</small>}
+      <PinButton on={pinned} chat={name} onClick={() => onPin(!pinned)} />
+    </div>
+  );
   if (!chat.is_direct) {
     return (
       <div className="bot-outreach-chat">
-        <span>{name}</span>
+        {label}
         <small>{chat.is_direct === null ? t("outreach.directUnknownHint") : t("outreach.group")}</small>
+        {foot}
       </div>
     );
   }
   const about = [chat.last_sent_at !== null && t("outreach.lastSent", { when: fmt.relative(chat.last_sent_at) }), chat.unanswered > 0 && t("outreach.unanswered", { n: chat.unanswered })];
-  return <Switch size="sm" label={name} ariaLabel={t("outreach.allow", { chat: name })} description={about.filter(Boolean).join(" · ") || undefined} checked={!chat.muted} onChange={onAllow} />;
+  return (
+    <div className="bot-outreach-chat">
+      <div className="bot-outreach-allow">
+        <div>
+          {label}
+          {about.some(Boolean) && <small>{about.filter(Boolean).join(" · ")}</small>}
+        </div>
+        <Switch size="sm" ariaLabel={t("outreach.allow", { chat: name })} checked={!chat.muted} onChange={onAllow} />
+      </div>
+      {foot}
+    </div>
+  );
 }
 
 /** `Dec 24, 18:30` where the bot is. */

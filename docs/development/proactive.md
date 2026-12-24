@@ -2,15 +2,16 @@
 
 [← Developer guide](../DEVELOPMENT.md)
 
-A Named Bot writes to a messaging-app chat first (#293): to follow up on something, not to report
-like a cron job. What it says is decided in a session of its own; only what was really sent
-reaches the chat and its session.
+A Named Bot writes to a chat first (#293), in a messaging app or in the web UI: to follow up on
+something, not to report like a cron job. What it says is decided in a session of its own; only
+what was really sent reaches the chat and its session.
 
 ## Where the code lives
 
 | Path | What it does |
 |---|---|
-| `crates/server/src/channels/proactive.rs` | Sends a message to a direct chat and records it in the bound session |
+| `crates/server/src/channels/proactive.rs` | Sends a message to a direct chat and records it in the bound session; writes it to a chat of the web UI |
+| `crates/server/src/channels/dispatch.rs` | `proactive_message`: tells the user about one in the web UI |
 | `crates/server/src/channels/turns.rs` | One thing at a time per chat |
 | `crates/proactive` | The limits, times and prompts, as plain functions of stored facts |
 | `crates/server/src/proactive/mod.rs` | Looks every 20 s at what is due, one thing at a time per bot |
@@ -23,9 +24,32 @@ reaches the chat and its session.
 | `crates/server/src/proactive/gate.rs` | Collects the facts, asks the limits, sends once per run |
 | `crates/server/src/proactive/api.rs` | `/api/bots/{id}/proactive` |
 | `crates/server/src/channels/outreach.rs` | `/proactive` in a chat |
-| `crates/storage/src/proactive.rs`, `proactive/*.rs` | Tagged messages; settings, chats, mutes, runs, follow-ups, scratchpad, nights |
+| `crates/storage/src/proactive.rs`, `proactive/*.rs` | Tagged messages; settings, chats (`chats.rs`: which ones a bot has), mutes, runs, follow-ups, scratchpad, nights |
 | `web/src/views/bots/BotOutreach.tsx` | "Writing first" in the bot editor |
 | `web/src/components/chat/OutreachTurn.tsx` | Shows a recorded message as the bot's own |
+
+## Which chats
+
+A chat is known by `(channel_id, chat_id, thread_id)`. A bot has two kinds (`bot_chats`), and the
+same limits, mutes and follow-ups are kept for both:
+
+- **Messaging-app chats**: the bindings whose session belongs to it.
+- **Chats of the web UI**: its sessions themselves, as `(web, <session id>, '')`. `web` is the
+  channel of the notification center, so nothing else had to change in the tables.
+
+A session with the bot (`$.memory.bot_id` of its config) is a web chat unless it is
+
+- archived, private, or a hidden message branch,
+- a subagent, was ever run by a schedule or trigger, or is one the bot decides in,
+- bound to a messaging-app chat: it is that chat then, and not listed twice,
+- or was ever bound to a group (`group_sessions`): others spoke there.
+
+After `/new` or `/unbind` a session that was bound to a direct chat is a web chat. `/proactive off`
+was about the messaging-app chat, so it does not carry over.
+
+Editing a message or switching branches goes on in another session. What is kept about the chat, its
+follow-ups and the choice of it [for looks](#heartbeats) go along (`move_web_chat`); deleting the
+session drops them.
 
 ## Direct chats only
 
@@ -61,6 +85,19 @@ arrives while the bot is deciding is seen by the check, and one that arrives whi
 comes after the note. If the session gets busy in between (someone wrote in the web UI), the note is
 retried and then steered into the running turn, without a tag.
 
+**In the web UI** there is no channel to go through: the note in the session *is* the message
+(`append_tagged`), and the web UI shows it as the bot's turn. What the user types there does not wait
+for the chat's lock, so the note is only written as the message right after those the check saw; if
+anything came first, nothing is sent and the right to send is given back. Nor is it ever steered into
+a running turn.
+
+Then the notification `proactive_message` calls the user: into the inbox (unread count, browser
+popup, a click opens the session) and to every enabled one-way channel whose
+[rules](notifications.md) want it, which is where a push service (FCM, Web Push) would come in.
+Two-way channels do not get it, since whether a bot may write first there is decided for each chat.
+The inbox's own rules apply as well: nothing about a session open in a foreground tab. The message is
+in the session either way, also with the inbox switched off.
+
 ## When a bot may write
 
 Off until switched on per bot (`proactive_settings`; bot editor → *Writing first*). A message has to
@@ -78,8 +115,8 @@ chat's lock right before sending:
 | the conversation | 10 minutes | after the user last wrote |
 | `cooldown_secs` | 4 hours | since the last message; doubled for each unanswered one |
 
-Which chats a bot has is the bindings whose session belongs to it; the user's last words are those in
-the chat or in its session, whichever is later. Notes of outreach are not the user's words.
+The user's last words are those in the chat or in its session, whichever is later. Notes of outreach
+are not the user's words. A web chat is muted in the bot editor.
 
 Every decision and every night is a row of `proactive_runs` (the newest 200 per bot stay, and all of
 the last 48 hours, from which the day's limits are counted): `running`, then `sent`, `silent`,
@@ -89,8 +126,9 @@ sends twice, nor after it has ended; a failed delivery gives it back and the run
 The chat must also still be as it was when the run began (`gate::Seen`: same session, no new
 message), or what the bot was about to say is dropped.
 
-`GET /api/bots/{id}/proactive` gives settings, chats and the latest runs; `PUT` changes any part of
-the settings; `POST …/mute` does what `/proactive on` and `off` do for one of the bot's chats,
+`GET /api/bots/{id}/proactive` gives settings, chats and the latest runs. A chat has `is_web`, the
+`title` of its session, and `open`: a direct chat, neither muted nor archived, whose channel is on.
+`PUT` changes any part of the settings; `POST …/mute` does what `/proactive on` and `off` do for one of the bot's chats,
 `DELETE …/followups/{id}` cancels one, `PUT …/scratchpad` writes the scratchpad.
 
 ## Follow-ups
@@ -100,7 +138,7 @@ in_minutes, topic_key?}`, `list_followups` and `cancel_followup {id | topic_key}
 `channel_react` they need no approval. They are part of the catalog frozen when the session is made,
 so after switching outreach on, an existing chat gets them with `/new` or *Refresh tools & prompt*.
 Schedules, triggers, subagents, private chats and external agents do not have them, and a call fails
-unless the session is bound to a direct chat.
+unless the session is bound to a direct chat or is a web chat. The follow-up belongs to that chat.
 
 A follow-up is a note to the bot itself, not a message: whether there still is something to say is
 decided when it is due. A pending one with the same `topic_key` is replaced, a bot has at most 10,
@@ -115,6 +153,7 @@ When one is due (`proactive_followups.next_at`):
 | Outreach off, muted, too many unanswered, or the preset is no bot any more | dropped |
 | The chat talks to another bot, or is no direct chat | dropped |
 | `/new` in the meantime | goes on with the chat's new session |
+| A web chat was archived or bound to a messaging app | dropped |
 | Quiet hours, limits, cooldown, the user is writing, the session is busy | postponed until that is over, at most 24 hours |
 | Otherwise | the bot decides |
 | The conversation went on while it was deciding, or it failed | once more after 15 minutes, then dropped |
@@ -122,12 +161,19 @@ When one is due (`proactive_followups.next_at`):
 ## Heartbeats
 
 With `heartbeats_per_day` (1–3, default 0: none) a bot also looks by itself whether there is something
-to say, in the direct chat it last heard from. The hours outside the quiet ones are cut into that many
+to say. The hours outside the quiet ones are cut into that many
 equal parts and each gets one random time, so it is never the same twice. Only the next time is
 stored (`proactive_state.next_heartbeat_at`); changing the settings it depends on plans it anew.
 
 A look that a limit stands against, or found more than 30 minutes late, is left out without asking a
 model: there is always another one. So is one in a chat whose user never wrote anything.
+
+**Where it looks** (`gate::heartbeat_chat`): in one chat, which a person can choose in the bot editor
+(`heartbeat_channel_id`, `heartbeat_chat_id` and `heartbeat_thread_id` of the settings, all `null` by
+default). Without a choice, or while the chosen chat is not `open` (muted, archived, bound elsewhere,
+its channel off, gone), it is the open chat the user last wrote in, of both kinds. The choice stays
+and counts again once the chat is open. Limits are no reason to look elsewhere: a look the chosen
+chat's cooldown stands against is left out. `PUT` refuses to choose a chat that is not open.
 
 The **scratchpad** (`proactive_state.scratchpad`, at most 4,000 characters, one per bot) is what the
 bot keeps in mind for this. It writes it with `outreach_scratchpad`, in its chats and while

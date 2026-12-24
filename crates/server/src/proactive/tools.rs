@@ -120,13 +120,13 @@ impl Tool for OutreachTool {
         match self.kind {
             Kind::Schedule => ToolDefinition::new(
                 SCHEDULE,
-                "Make a note to come back to something in this messaging-app chat later, by \
-                 yourself: an exam tomorrow, a parcel that should arrive, something the user \
-                 wanted to think about. At that time you see the note and the conversation again \
+                "Make a note to come back to something in this chat later, by yourself: an exam \
+                 tomorrow, a parcel that should arrive, something the user wanted to think \
+                 about. At that time you see the note and the conversation again \
                  and decide whether a message is still worth it, so it may be late or never \
                  come: for reminders the user relies on, say so. Use it sparingly, when a \
                  considerate person would ask again; no need to announce it. Works only in a \
-                 direct chat.",
+                 chat with nobody but the user.",
                 json!({
                     "type": "object",
                     "properties": {
@@ -188,8 +188,8 @@ impl Tool for OutreachTool {
             }
             Kind::Send => ToolDefinition::new(
                 SEND,
-                "Send the user one message in your messaging-app chat with them. Only what you \
-                 pass here reaches them. Works once.",
+                "Send the user one message in your chat with them. Only what you pass here \
+                 reaches them. Works once.",
                 json!({
                     "type": "object",
                     "properties": {
@@ -227,7 +227,7 @@ fn text(args: &Value, key: &str, max: usize) -> Result<Option<String>, ToolError
     Ok(Some(s.to_string()).filter(|s| !s.is_empty()))
 }
 
-/// The bot of a session and the direct chat it is bound to.
+/// The bot of a session and its chat: the direct one it is bound to, or itself in the web UI.
 async fn place(m: &SessionManager, session: &str) -> Result<(Bot, ChatKey), ToolError> {
     if is_private_session(session) {
         return Err(failed("not in a private chat"));
@@ -236,8 +236,12 @@ async fn place(m: &SessionManager, session: &str) -> Result<(Bot, ChatKey), Tool
     let bot = bot.ok_or_else(|| failed("this session has no bot"))?;
     let store = &m.registry().channels.store;
     let mut bindings = store.session_bindings(session).await.map_err(failed)?;
+    if bindings.is_empty() {
+        let web = m.registry().outreach.web_chat(session).await;
+        bindings.extend(web.map_err(failed)?);
+    }
     bindings.sort_by_key(|b| std::cmp::Reverse(b.last_inbound_at));
-    let mut why = "this session is not bound to a messaging-app chat".to_string();
+    let mut why = "this session is no chat with the user".to_string();
     for b in bindings {
         match DirectChat::of(m, b).await {
             Ok(c) => return Ok((bot, ChatKey::from(&c.binding))),

@@ -137,6 +137,10 @@ pub fn validate(s: &ProactiveSettings) -> Result<(), String> {
     if s.heartbeats_per_day > crate::heartbeat::MAX_PER_DAY {
         return Err("`heartbeats_per_day` must be 0-3".into());
     }
+    let pin = (&s.heartbeat_channel_id, &s.heartbeat_chat_id);
+    if pin.0.is_some() != pin.1.is_some() || (pin.0.is_none() && s.heartbeat_thread_id.is_some()) {
+        return Err("`heartbeat_channel_id` and `heartbeat_chat_id` go together".into());
+    }
     if s.daily_budget_usd
         .is_some_and(|b| !b.is_finite() || b <= 0.0)
     {
@@ -163,8 +167,7 @@ mod tests {
             cooldown_secs: 3600,
             max_unanswered: 3,
             daily_budget_usd: Some(0.5),
-            heartbeats_per_day: 0,
-            dreaming: false,
+            ..Default::default()
         }
     }
 
@@ -252,6 +255,8 @@ mod tests {
         assert!(bad(|s| s.daily_limit = 0));
         assert!(bad(|s| s.heartbeats_per_day = 4));
         assert!(bad(|s| s.max_unanswered = 0));
+        assert!(bad(|s| s.heartbeat_chat_id = Some("c".into())));
+        assert!(bad(|s| s.heartbeat_thread_id = Some("t".into())));
         assert!(bad(|s| s.daily_budget_usd = Some(0.0)));
         assert!(bad(|s| s.cooldown_secs = 8 * 86400));
     }

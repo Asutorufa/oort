@@ -9,7 +9,7 @@ use oort_proactive::prompt::Why;
 use oort_proactive::{check, heartbeat};
 
 use super::decide::decide;
-use super::gate::{Bot, last_chat, standing};
+use super::gate::{Bot, heartbeat_chat, standing};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
@@ -51,7 +51,7 @@ pub(super) async fn run_due(m: &Arc<SessionManager>, bot: &str) -> Result<(), Ap
 }
 
 async fn look(m: &Arc<SessionManager>, bot: &Bot, now: DateTime<Utc>) -> Result<(), ApiError> {
-    let Some(chat) = last_chat(m, &bot.id).await? else {
+    let Some(chat) = heartbeat_chat(m, bot).await? else {
         return Ok(());
     };
     let chat = chat.binding;
