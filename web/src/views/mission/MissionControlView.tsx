@@ -225,13 +225,13 @@ export function MissionControlView({
         onOpenMenu={onOpenMenu}
       />
 
-      <div className="mc-scroll">
+      <motion.div layoutScroll className="mc-scroll">
         <AnimatePresence mode="wait" initial={false}>
           {!loaded ? (
             <motion.p key="loading" className="mc-muted mc-empty" exit={{ opacity: 0 }} transition={fade}>
               {t("mc.drawer.loading")}
             </motion.p>
-          ) : cards.length === 0 && more === 0 ? (
+          ) : all.length === 0 && more === 0 ? (
             <motion.p key="empty" className="mc-muted mc-empty" variants={enter} initial="hidden" animate="shown" exit={{ opacity: 0 }}>
               {t("mc.empty")}
             </motion.p>
@@ -259,11 +259,12 @@ export function MissionControlView({
                 onDelete={() => setConfirming(true)}
                 stacked={!isDesktop}
                 phone={isPhone}
+                below={zones.active.map((c) => c.session_id).join()}
               />
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
+      </motion.div>
 
       <AnimatePresence>
         {toast && (

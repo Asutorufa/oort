@@ -6,7 +6,7 @@ import { AcpQuotaPill } from "../../components/chat/AcpQuotaPill";
 import type { BoardConnection } from "../../hooks/useMissionBoard";
 import { useT } from "../../i18n";
 import { formatCost, type BoardFilter, type ProtocolFilter } from "../../lib/missionBoard";
-import { spring } from "../../lib/motion";
+import { glide } from "../../lib/motion";
 import { COMMAND_PALETTE_SHORTCUT } from "../../lib/shortcuts";
 import { Count } from "./motion";
 
@@ -40,7 +40,7 @@ export function MissionHeader({
 }) {
   const t = useT();
   const reduced = useReducedMotion();
-  const slide = reduced ? { duration: 0 } : spring;
+  const slide = reduced ? { duration: 0 } : glide;
   const [searching, setSearching] = useState(false);
   const { project, protocol, query } = filter;
   const phone = tier === "phone";
