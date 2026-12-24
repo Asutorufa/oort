@@ -3,7 +3,7 @@ import { createContext, useContext, useId, useRef, useState, type ReactNode } fr
 import { APPROVAL_POLICIES, type ApprovalPolicy } from "../../api/types";
 import { ChevronLeftIcon, ChevronRightIcon, GlobeIcon, SettingsIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { fade, foldWidth, tap } from "../../lib/motion";
+import { foldWidth, glide, tap } from "../../lib/motion";
 import { AutoHeight, Popover, Switch } from "../ui";
 
 /** A titled group in the settings popover; new settings go in one of their own. */
@@ -112,14 +112,14 @@ export function ComposerSettings({ count, status, pages = [], children }: { coun
   const back = () => {
     const from = pageId;
     setPageId(null);
-    // The first page comes in once this one has left.
-    window.setTimeout(() => body.current?.querySelector<HTMLElement>(`[data-page="${from}"]`)?.focus(), 160);
+    requestAnimationFrame(() => body.current?.querySelector<HTMLElement>(`[data-page="${from}"]`)?.focus({ preventScroll: true }));
   };
   /** Pages slide towards where they are: deeper ones come from the right. */
-  const slide = (x: number) => ({
-    initial: reduced ? (false as const) : { opacity: 0, x },
-    animate: { opacity: 1, x: 0, transition: fade },
-    exit: reduced ? undefined : { opacity: 0, x, transition: { duration: 0.09 } },
+  const slide = (x: string) => ({
+    initial: reduced ? (false as const) : { x },
+    animate: { x: 0 },
+    exit: reduced ? undefined : { x, pointerEvents: "none" as const },
+    transition: glide,
   });
   const label = [t("composer.settings"), count > 0 && t("composer.settingsOn", { count }), status].filter(Boolean).join(" · ");
   return (
@@ -131,9 +131,9 @@ export function ComposerSettings({ count, status, pages = [], children }: { coun
       <Popover anchor={button} open={open} onClose={close} placement="top" role="dialog" className="tools-pop">
         <div ref={body}>
           <AutoHeight>
-            <AnimatePresence mode="wait" initial={false}>
+            <AnimatePresence mode={reduced ? "wait" : "popLayout"} initial={false}>
               {page ? (
-                <motion.div key={page.id} className="dock-page" {...slide(16)}>
+                <motion.div key={page.id} className="dock-page" {...slide("104%")}>
                   <button type="button" className="dock-page-head" aria-label={t("common.back")} title={t("common.back")} onClick={back}>
                     <ChevronLeftIcon size={14} />
                     {page.title}
@@ -141,7 +141,7 @@ export function ComposerSettings({ count, status, pages = [], children }: { coun
                   {page.content(close)}
                 </motion.div>
               ) : (
-                <motion.div key="first" className="dock-settings" {...slide(-16)}>
+                <motion.div key="first" className="dock-settings" {...slide("-104%")}>
                   <OpenPage value={setPageId}>{children}</OpenPage>
                 </motion.div>
               )}

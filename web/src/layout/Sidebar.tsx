@@ -25,7 +25,7 @@ import { useT } from "../i18n";
 import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { selectedIn, sideOfNext, slidePane } from "../lib/paneSlide";
-import { backdrop, collapse, fade, glide, instantCollapse, spring, unfold } from "../lib/motion";
+import { collapse, fade, glide, instantCollapse, sheetBackdrop, sheetMove, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { useToast } from "../components/common/Toast";
@@ -813,7 +813,7 @@ export function Sidebar({
             <motion.div
               key="sb-mobile-backdrop"
               className="sb-mobile-backdrop"
-              variants={backdrop}
+              variants={sheetBackdrop}
               initial="hidden"
               animate="shown"
               exit="exit"
@@ -828,7 +828,7 @@ export function Sidebar({
                 initial={{ x: "-100%" }}
                 animate={{ x: 0 }}
                 exit={{ x: "-100%" }}
-                transition={reduced ? { duration: 0 } : spring}
+                transition={reduced ? { duration: 0 } : sheetMove}
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="sb-panel">{panelContent}</div>

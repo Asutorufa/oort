@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { animate, motion, useReducedMotion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -811,15 +812,16 @@ function Session({
         </OfficePreviewContext.Provider>
         </CanvasOpenContext.Provider>
         {work.dialogs}
-        {acpSessionsOpen && acpView?.agent_id && (
+        <AnimatePresence>{acpSessionsOpen && acpView?.agent_id && (
           <AcpSessionsDialog
+            key="acp-sessions"
             agentId={acpView.agent_id}
             agentName={acpView.agent_name ?? "ACP agent"}
             cwd={detail.lineage.workspace_root}
             onClose={() => setAcpSessionsOpen(false)}
             onImported={onListChanged}
           />
-        )}
+        )}</AnimatePresence>
         <Composer
           draftKey={id}
           sessionId={id}

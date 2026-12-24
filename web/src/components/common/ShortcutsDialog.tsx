@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { XIcon } from "../../brand/Icons";
 import { useT, type Key } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import { formatKeycaps, SHORTCUTS, type KeyCombo, type ShortcutCategory, type ShortcutId } from "../../lib/shortcuts";
 
 const CATEGORIES: { id: ShortcutCategory; titleKey: Key }[] = [
@@ -58,6 +59,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label={t("shortcuts.title")}
+        ref={fromPress}
         variants={dialog}
       >
         <div className="shortcuts-head">

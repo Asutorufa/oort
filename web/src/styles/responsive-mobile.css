@@ -162,7 +162,7 @@
     position: fixed;
     inset: 0;
     z-index: 42;
-    background: var(--overlay);
+    background: color-mix(in srgb, var(--overlay) calc(var(--dim, 1) * 100%), transparent);
     display: flex;
   }
   .sidebar.mobile-drawer {

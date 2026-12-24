@@ -6,7 +6,8 @@ import { workspaces, type DirListing, type RecentWorkspace } from "../../api/wor
 import { ChevronRightIcon, FolderIcon, ServerIcon, StarIcon, XIcon } from "../../brand/Icons";
 import { sshUri } from "../../api/ssh";
 import { useT } from "../../i18n";
-import { backdrop, dialog as panel } from "../../lib/motion";
+import { modalBackdrop, modalCard } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import { ErrorBar } from "../common";
 import { CLOSE_POPOVERS } from "../ui/Popover";
 import { Switch } from "../ui";
@@ -73,6 +74,7 @@ export function DirectoryBrowser({
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
+    fromPress(dialog.current);
     dialog.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -112,8 +114,8 @@ export function DirectoryBrowser({
     : [];
 
   return createPortal(
-    <motion.div className="modal-backdrop wsp-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <motion.div ref={dialog} variants={panel} className="modal wsp-modal" role="dialog" aria-modal="true" aria-label={t("workspace.title")} tabIndex={-1}>
+    <motion.div className="modal-backdrop wsp-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <motion.div ref={dialog} variants={modalCard} className="modal wsp-modal" role="dialog" aria-modal="true" aria-label={t("workspace.title")} tabIndex={-1}>
         <div className="modal-head">
           <h3>{t("workspace.title")}</h3>
           {sshHostId && (

@@ -5,7 +5,7 @@ import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../.
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { MoreIcon, RefreshIcon, Spinner } from "../../../brand/Icons";
-import { collapse, instantCollapse, popover } from "../../../lib/motion";
+import { collapse, grow, instantCollapse } from "../../../lib/motion";
 import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
 import { useContextMenu } from "./useContextMenu";
@@ -64,7 +64,6 @@ export function FileExplorerTree({
   const t = useT();
   const reduced = useReducedMotion();
   const treeCollapse = reduced ? instantCollapse : collapse;
-  const menuVariants = popover("top");
   const [filter, setFilter] = useState("");
   const [showHidden, setShowHidden] = useState(loadShowHidden);
   useEffect(() => saveShowHidden(showHidden), [showHidden]);
@@ -729,8 +728,8 @@ export function FileExplorerTree({
               key="ctx-menu"
               className="wb-ctx-menu"
               role="menu"
-              style={{ top: ctxMenu.y, left: ctxMenu.x }}
-              variants={reduced ? undefined : menuVariants}
+              style={{ top: ctxMenu.y, left: ctxMenu.x, transformOrigin: "0 0" }}
+              variants={reduced ? undefined : grow}
               initial={reduced ? false : "hidden"}
               animate={reduced ? undefined : "shown"}
               exit={reduced ? undefined : "exit"}

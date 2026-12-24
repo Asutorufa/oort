@@ -4,7 +4,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { attachmentUrl } from "../../api";
 import { CopyIcon, DownloadIcon, WrapIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { backdrop, dialog } from "../../lib/motion";
+import { modalBackdrop, modalCard } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import { useToast } from "../common/Toast";
 import { Markdown } from "../chat/LazyMarkdown";
 import { displaySource, languageFor, MAX_PREVIEW_BYTES, skipHighlight, splitLines, type HastNode } from "./codeLines";
@@ -158,13 +159,13 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
       aria-modal="true"
       aria-label={file.filename}
       tabIndex={-1}
-      variants={backdrop}
+      variants={modalBackdrop}
       initial="hidden"
       animate="shown"
       exit="exit"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <motion.div className="modal cv-modal" variants={dialog}>
+      <motion.div className="modal cv-modal" ref={fromPress} variants={modalCard}>
         <div className="modal-head cv-head">
           <div className="cv-title">
             <span className="cv-lang-badge" title={language ?? undefined}>

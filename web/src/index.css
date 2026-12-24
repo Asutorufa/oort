@@ -622,7 +622,8 @@ table { border-collapse: collapse; width: 100%; }
 .warning { border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); color: var(--warn); border-radius: var(--radius); padding: 8px 10px; margin: 6px 0; }
 
 /* ----- modal ----- */
-.modal-backdrop { position: fixed; inset: 0; background: var(--overlay); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 24px; z-index: 50; }
+/* `--dim`: 0 to 1 while a phone's sheet comes and goes (lib/motion.ts) */
+.modal-backdrop { position: fixed; inset: 0; background: color-mix(in srgb, var(--overlay) calc(var(--dim, 1) * 100%), transparent); -webkit-backdrop-filter: blur(calc(var(--dim, 1) * 4px)); backdrop-filter: blur(calc(var(--dim, 1) * 4px)); display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 24px; z-index: 50; }
 .modal { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 16px; width: min(680px, 94vw); max-height: 80vh; display: flex; flex-direction: column; box-shadow: var(--shadow-modal); }
 .modal.modal-sm { width: min(448px, 94vw); }
 .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 16px 0; }
@@ -1301,7 +1302,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: var(--overlay);
+  background: color-mix(in srgb, var(--overlay) calc(var(--dim, 1) * 100%), transparent);
   display: flex;
   align-items: center;
   justify-content: center;

@@ -8,13 +8,12 @@ import { notifications as api, type NotificationFilter, type NotificationItem } 
 import { ArrowLeftIcon } from "../../brand/Icons";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type T } from "../../i18n";
+import { grow, sheetMove } from "../../lib/motion";
 import { notifyPermission, useNotifyPrefs } from "../../lib/desktopNotify";
 import { agoUnit } from "../../lib/notifyCenter";
 import { useToast } from "../common/Toast";
 import { Fold, SegmentedControl } from "../ui";
 import { closeCenter, openNotification, setFilter, useCenter } from "./store";
-
-const SPRING = { type: "spring", stiffness: 520, damping: 36, mass: 0.7 } as const;
 
 export function ago(t: T, at: number, now: number): string {
   const { unit, n } = agoUnit(at, now);
@@ -181,7 +180,7 @@ function MobileCenter() {
       initial={reduced ? { opacity: 0 } : { x: "100%" }}
       animate={reduced ? { opacity: 1 } : { x: 0 }}
       exit={reduced ? { opacity: 0 } : { x: "100%" }}
-      transition={reduced ? { duration: 0 } : SPRING}
+      transition={reduced ? { duration: 0 } : sheetMove}
     >
       <header className="nc-screen-bar">
         <div className="nc-screen-title">
@@ -216,7 +215,6 @@ export function NotificationCenter() {
   const { open, anchor, counts, live } = useCenter();
   const { isPhone } = useViewport();
   const { readAll, clearRead } = useActions();
-  const reduced = useReducedMotion();
   const box = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -253,7 +251,6 @@ export function NotificationCenter() {
   const style: CSSProperties = fromTop
     ? { left, top: r.top, maxHeight: Math.max(240, floor - r.top), transformOrigin: "top left" }
     : { left, bottom: Math.max(12, window.innerHeight - edge), maxHeight: Math.max(240, edge - 16), transformOrigin: "bottom left" };
-  const offset = 8;
   return (
     <AnimatePresence>
       {open && (
@@ -264,10 +261,10 @@ export function NotificationCenter() {
           role="dialog"
           aria-label={t("nc.title")}
           style={style}
-          initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: offset }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: offset / 2, transition: { duration: 0.12 } }}
-          transition={reduced ? { duration: 0 } : SPRING}
+          variants={grow}
+          initial="hidden"
+          animate="shown"
+          exit="exit"
         >
           <div className="nc-head">
             <div className="nc-head-row">

@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { popover } from "../../lib/motion";
+import { grow, popover } from "../../lib/motion";
 import { MARGIN, place, type Align, type Placement, type Pos } from "./popoverPlace";
 
 export type { Placement };
@@ -42,6 +42,8 @@ export function Popover({
   /** The last press inside the React tree, which includes layers this popover's content portals out. */
   const pressed = useRef<Event | null>(null);
   const [pos, setPos] = useState<Pos | null>(null);
+  /** The middle of the anchor, from the left edge of the layer: it grows out of there. */
+  const [origin, setOrigin] = useState(0);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -53,6 +55,7 @@ export function Popover({
     const a = el.getBoundingClientRect();
     const content = { width: box.current?.offsetWidth ?? a.width, height: box.current?.scrollHeight ?? 240 };
     const next = place(a, content, placement, align, { width: document.documentElement.clientWidth || window.innerWidth, height: window.innerHeight });
+    setOrigin(Math.round(a.left + a.width / 2 - next.left));
     // Skip no-op updates (scroll/resize fire often; equal positions must not re-render).
     setPos((cur) => (cur && (Object.keys(next) as (keyof Pos)[]).every((k) => cur[k] === next[k]) ? cur : next));
   }, [anchor, placement, align]);
@@ -72,7 +75,18 @@ export function Popover({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     if (el.offsetParent) ro.observe(el.offsetParent);
-    return () => ro.disconnect();
+    // Its own width: a wider page can need another place on a narrow screen.
+    let width = box.current?.offsetWidth;
+    const own = new ResizeObserver(() => {
+      if (box.current?.offsetWidth === width) return;
+      width = box.current?.offsetWidth;
+      update();
+    });
+    if (box.current) own.observe(box.current);
+    return () => {
+      ro.disconnect();
+      own.disconnect();
+    };
   }, [open, anchor, update]);
 
   useEffect(() => {
@@ -114,7 +128,7 @@ export function Popover({
           aria-labelledby={labelledBy}
           className={`pop ${className}`}
           onMouseDownCapture={(e) => (pressed.current = e.nativeEvent)}
-          variants={popover(pos?.side === "top" ? "bottom" : "top")}
+          variants={align === "stretch" ? popover((pos?.side ?? placement) === "top" ? "bottom" : "top") : grow}
           initial="hidden"
           animate="shown"
           exit="exit"
@@ -127,7 +141,7 @@ export function Popover({
             minWidth: pos?.minWidth,
             maxHeight: pos?.maxHeight,
             maxWidth: `calc(100vw - ${MARGIN * 2}px)`,
-            transformOrigin: `${pos?.side === "top" ? "bottom" : "top"} ${align === "end" ? "right" : "left"}`,
+            transformOrigin: `${origin}px ${pos?.side === "top" ? "100%" : "0%"}`,
           }}
         >
           {children}

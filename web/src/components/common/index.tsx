@@ -2,7 +2,8 @@ import { motion } from "motion/react";
 import { useEffect, type ReactNode } from "react";
 import { TrashIcon, XIcon } from "../../brand/Icons";
 import { currentLocale, translate } from "../../i18n";
-import { backdrop, dialog } from "../../lib/motion";
+import { modalBackdrop, modalCard } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 
 export type Tone = "ok" | "warn" | "error" | "info" | "muted";
 
@@ -63,8 +64,8 @@ export function Modal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <motion.div className="modal-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <motion.div className={`modal ${size === "sm" ? "modal-sm" : size === "lg" ? "modal-lg" : ""}`} role="dialog" aria-modal="true" variants={dialog}>
+    <motion.div className="modal-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <motion.div className={`modal ${size === "sm" ? "modal-sm" : size === "lg" ? "modal-lg" : ""}`} role="dialog" aria-modal="true" ref={fromPress} variants={modalCard}>
         <div className="modal-head">
           <div className="modal-head-text">
             <h3>{title}</h3>
@@ -106,8 +107,8 @@ export function ConfirmModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <motion.div className="modal-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <motion.div className="modal modal-sm modal-confirm" role="dialog" aria-modal="true" variants={dialog}>
+    <motion.div className="modal-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <motion.div className="modal modal-sm modal-confirm" role="dialog" aria-modal="true" ref={fromPress} variants={modalCard}>
         <div className="modal-confirm-top">
           <div className={`modal-confirm-icon ${danger ? "is-danger" : ""}`}>{icon ?? <TrashIcon size={18} />}</div>
           <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label={translate(currentLocale(), "common.close")}>

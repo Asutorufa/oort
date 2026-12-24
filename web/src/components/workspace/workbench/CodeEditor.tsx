@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import {
   forwardRef,
   useEffect,
@@ -923,8 +924,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         />
       )}
 
-      {menu && (
+      <AnimatePresence>{menu && (
         <EditorContextMenu
+          key="menu"
           menuRef={menuRef}
           x={menu.x}
           y={menu.y}
@@ -934,7 +936,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
             taRef.current?.focus({ preventScroll: true });
           }}
         />
-      )}
+      )}</AnimatePresence>
     </div>
   );
 });

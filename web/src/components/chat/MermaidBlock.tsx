@@ -13,7 +13,8 @@ import {
 } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { useOpenInCanvas } from "../canvas/context";
-import { fade, spring, tap } from "../../lib/motion";
+import { modalBackdrop, modalCard, spring, tap } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { loadMermaid } from "../../lib/mermaid";
 import { copyText } from "../common";
@@ -503,18 +504,16 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
           {fullscreen && svg && (
             <motion.div
               className="mermaid-modal-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={fade}
+              variants={modalBackdrop}
+              initial="hidden"
+              animate="shown"
+              exit="exit"
               onClick={() => setFullscreen(false)}
             >
               <motion.div
                 className="mermaid-modal"
-                initial={{ opacity: 0, scale: 0.96, y: 8 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.97, y: 4 }}
-                transition={spring}
+                ref={fromPress}
+                variants={modalCard}
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="mermaid-modal-head">

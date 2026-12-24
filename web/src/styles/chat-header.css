@@ -139,7 +139,7 @@ button.chat-head-summary.danger { background: transparent; border-color: transpa
 }
 
 /* Bottom sheet */
-.sheet-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: flex-end; background: var(--overlay); }
+.sheet-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: flex-end; background: color-mix(in srgb, var(--overlay) calc(var(--dim, 1) * 100%), transparent); }
 .sheet {
   display: flex; flex-direction: column; gap: 12px; max-height: 85dvh; overflow-y: auto;
   padding: 8px 16px calc(24px + env(safe-area-inset-bottom));

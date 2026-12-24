@@ -6,7 +6,8 @@ import { sideAsk } from "../../api/sideAsk";
 import { XIcon } from "../../brand/Icons";
 import { useMediaQuery } from "../../hooks/useQuoteSelection";
 import { useT } from "../../i18n";
-import { fade } from "../../lib/motion";
+import { grow, sheet as sheetMotion } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import type { Selected } from "../../lib/selectionMarkdown";
 import { copyText } from "../common";
 import { Markdown } from "./LazyMarkdown";
@@ -92,7 +93,10 @@ export function SideAskCard({
     };
   }, [onClose]);
 
-  useEffect(() => card.current?.focus(), []);
+  useEffect(() => {
+    fromPress(card.current);
+    card.current?.focus();
+  }, []);
 
   const text = answer.trim();
   return createPortal(
@@ -107,10 +111,10 @@ export function SideAskCard({
       dragControls={drag}
       dragListener={false}
       dragMomentum={false}
-      initial={{ opacity: 0, scale: 0.97 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.98, pointerEvents: "none" }}
-      transition={fade}
+      variants={sheet ? sheetMotion : grow}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
     >
       <div className="side-ask-head" onPointerDown={(e) => !sheet && drag.start(e)}>
         <strong>{t("side.title")}</strong>

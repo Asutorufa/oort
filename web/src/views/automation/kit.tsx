@@ -9,7 +9,8 @@ import type { Preset, ToolPolicy } from "../../api/types";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
-import { backdrop, dialog } from "../../lib/motion";
+import { modalBackdrop, modalCard } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 
 /** Shared by Schedules (#53), Triggers (#205) and Plugins (#43): one list, one column of sections. */
 
@@ -372,13 +373,14 @@ export function AuDialog({ icon, title, sub, foot, onClose, onSubmit, submitLabe
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <motion.div className="modal-backdrop au-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <motion.div className="modal-backdrop au-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <motion.form
         className="modal au-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        variants={dialog}
+        ref={fromPress}
+        variants={modalCard}
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy && !disabled) onSubmit();

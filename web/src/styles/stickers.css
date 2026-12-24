@@ -22,8 +22,7 @@
 
 /* ----- the picker ----- */
 /* The search, tabs and footer keep their height; the grid takes what the popover has left. */
-.pop.sticker-pop { display: flex; flex-direction: column; width: 384px; padding: 0; border-radius: 14px; overflow: hidden; }
-.sticker-picker { display: flex; flex-direction: column; min-height: 0; }
+.sticker-picker { display: flex; flex-direction: column; flex: 0 1 auto; width: min(384px, calc(100vw - 34px)); min-height: 0; }
 .sticker-picker > :not(.sticker-grid) { flex: none; }
 .sticker-search {
   display: flex; align-items: center; gap: 8px; padding: 9px 12px;
