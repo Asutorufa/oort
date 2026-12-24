@@ -9,7 +9,7 @@ import {
   type ServerToolConfig,
   type Vendor,
 } from "../api/types";
-import { modelCatalog, type CatalogModel, type CatalogVendors } from "../api/modelCatalog";
+import { modelCatalog, type CatalogVendors } from "../api/modelCatalog";
 import {
   catalogPreset,
   detectRegion,
@@ -26,6 +26,7 @@ import { KeyValueEditor, SecretInput } from "../components/forms";
 import { Checkbox, Collapse, Combobox, SegmentedControl, Switch } from "../components/ui";
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
+import { forgetListedModels, useListedModels } from "../hooks/useListedModels";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
 import { enter, spring, tap } from "../lib/motion";
@@ -52,16 +53,20 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const [advanced, setAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
   const [catalog, setCatalog] = useState<CatalogVendors | null>(null);
-  const [listed, setListed] = useState<CatalogModel[]>([]);
   const ids = { name: useId(), base: useId(), model: useId(), temp: useId(), timeout: useId() };
 
-  useEffect(() => {
+  // While rendering and not in an effect, so the last provider's values are never drawn on this one's page.
+  const page = current ? current.id : isNew ? "new" : null;
+  const version = `${page} ${current?.updated_at}`;
+  const [shown, setShown] = useState<string | null>(null);
+  if (shown !== version) {
+    setShown(version);
     setForm(current ? toForm(current) : blank);
     setFormTest(null);
     setError(null);
     setModels([]);
     setModelsState("idle");
-  }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   useEffect(() => {
     let live = true;
@@ -73,17 +78,8 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   }, []);
 
   // The models known without a key; the provider's own list replaces them.
-  useEffect(() => {
-    setListed([]);
-    if (form.kind === "mock" || (!current && !isNew)) return;
-    let live = true;
-    const load = () => modelCatalog.models(form.vendor, form.base_url.trim()).then((m) => live && setListed(m), () => {});
-    const timer = setTimeout(load, 300);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [form.vendor, form.kind, form.base_url, current?.id, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  const known = useListedModels(form.kind === "mock" ? null : page, form.vendor, form.base_url.trim());
+  const listed = known ?? [];
 
   const info = useModelInfo(current?.id ?? null, current || isNew ? form.default_model.trim() : "", toInput(form));
   const reasoning = useReasoning(info, form.defaults.reasoning_effort);
@@ -94,6 +90,10 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const dirty = !!current && JSON.stringify(form) !== JSON.stringify(toForm(current));
   const setD = <K extends keyof ProviderDefaults>(k: K, v: ProviderDefaults[K]) => setForm((f) => ({ ...f, defaults: { ...f.defaults, [k]: v } }));
   const { t, fmt } = useI18n();
+  const renewed = (c: CatalogVendors) => {
+    forgetListedModels();
+    setCatalog(c);
+  };
   const presetOf = (vendor: Vendor): VendorPreset => {
     const listed = catalog?.vendors.find((v) => v.id === vendor);
     return listed ? catalogPreset(listed) : getVendorPreset(vendor);
@@ -305,7 +305,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
             )}
             {!current && (
               <div className="pf-vendor">
-                <VendorPicker value={form.vendor} name={vendorName} catalog={catalog} onCatalog={setCatalog} onPick={selectVendor} />
+                <VendorPicker value={form.vendor} name={vendorName} catalog={catalog} onCatalog={renewed} onPick={selectVendor} />
                 <Collapse open={preset.protocols.length > 1}>
                   <div className="pf-protocol-bar">
                     <Label>{t("prov.protocol")}</Label>
@@ -521,7 +521,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 <Combobox value={form.default_model} onChange={(v) => set("default_model", v)} options={modelIds} placeholder={preset.defaultModel ? t("prov.example", { value: preset.defaultModel }) : "model-id"} />
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span
-                    key={typeof modelsState === "object" ? "err" : models.length ? "n" : listed.length ? "known" : "none"}
+                    key={typeof modelsState === "object" ? "err" : models.length ? "n" : listed.length ? "known" : known || isMock ? "none" : "wait"}
                     className={`field-hint ${typeof modelsState === "object" ? "error-text" : ""}`}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
@@ -534,7 +534,9 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                         ? t("prov.modelsFound", { count: models.length })
                         : listed.length
                           ? t("cat.modelsKnown", { count: listed.length })
-                          : t("prov.modelsHint")}
+                          : known || isMock
+                            ? t("prov.modelsHint")
+                            : "\u00a0"}
                   </motion.span>
                 </AnimatePresence>
               </div>

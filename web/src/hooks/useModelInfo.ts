@@ -1,33 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { modelCatalog, type ModelInfo } from "../api/modelCatalog";
 import type { ProviderInput, ReasoningEffort } from "../api/types";
 import { useT } from "../i18n";
+import { Answers } from "../lib/answers";
 import { reasoningChoices } from "../lib/reasoning";
 
-const cache = new Map<string, Promise<ModelInfo>>();
-/** The answers in `cache` that have arrived, to be had while rendering. */
-const resolved = new Map<string, ModelInfo>();
+const answers = new Answers<ModelInfo>();
 const watchers = new Set<() => void>();
 
 /** Asks again, after a setting was refused or a provider may have changed. */
 export function forgetModelInfo() {
-  cache.clear();
-  resolved.clear();
+  answers.forget();
   watchers.forEach((w) => w());
-}
-
-function ask(key: string, load: () => Promise<ModelInfo>): Promise<ModelInfo> {
-  const known = cache.get(key);
-  if (known) return known;
-  const answer = load();
-  cache.set(key, answer);
-  // An answer that was forgotten while on its way is not kept.
-  const current = () => cache.get(key) === answer;
-  answer.then(
-    (info) => current() && resolved.set(key, info),
-    () => current() && cache.delete(key),
-  );
-  return answer;
 }
 
 /**
@@ -41,6 +25,8 @@ export function useModelInfo(providerId: string | null | undefined, model: strin
   const key = model && (providerId || form) ? JSON.stringify([providerId ?? null, model, form]) : null;
   const [known, setKnown] = useState<ModelInfo>();
   const [round, setRound] = useState(0);
+  /** Whose model was asked about last. */
+  const last = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     const again = () => setRound((n) => n + 1);
@@ -55,21 +41,23 @@ export function useModelInfo(providerId: string | null | undefined, model: strin
       setKnown(undefined);
       return;
     }
+    const typing = last.current === providerId;
+    last.current = providerId;
     let live = true;
     const load = () => {
-      ask(key, () => modelCatalog.modelInfo(providerId ?? null, model, form ? (JSON.parse(form) as ProviderInput) : undefined)).then(
+      answers.ask(key, () => modelCatalog.modelInfo(providerId ?? null, model, form ? (JSON.parse(form) as ProviderInput) : undefined)).then(
         (info) => live && setKnown(info),
         () => live && setKnown(undefined),
       );
     };
-    const timer = form && !cache.has(key) ? setTimeout(load, 300) : void load();
+    const timer = form && typing && !answers.has(key) ? setTimeout(load, 300) : void load();
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [key, round]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return key ? (resolved.get(key) ?? known) : undefined;
+  return key ? (answers.get(key) ?? known) : undefined;
 }
 
 /** The thinking levels of a model with their texts, and what the saved one comes to. */
