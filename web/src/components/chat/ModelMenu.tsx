@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from "react";
-import { ChevronDown } from "../../brand/Icons";
+import { ChevronDown, Spinner } from "../../brand/Icons";
+import { usePendingPick, type Saving } from "../../hooks/usePendingPick";
 import { useT } from "../../i18n";
 import { PickList, Popover, SegmentedControl, type PickItem, type Segment } from "../ui";
 
@@ -8,7 +9,8 @@ export interface ModelLevels {
   label: string;
   value: string;
   options: Segment<string>[];
-  onChange: (v: string) => void;
+  /** A promise while it is saved: the level is marked at once, with a spinner until then. */
+  onChange: (v: string) => Saving;
   /** Shown beside the model on the button; unset while the level is the default. */
   badge?: string;
   /** What the default resolves to. */
@@ -33,7 +35,7 @@ export function ModelMenu({ open, onOpen, icon, label, title, side, source, head
   /** More models are on their way. */
   loading?: boolean;
   value: string | undefined;
-  onPick: (value: string) => void;
+  onPick: (value: string) => Saving;
   /** Any model id may be typed in. */
   custom?: boolean;
   note?: string;
@@ -41,13 +43,16 @@ export function ModelMenu({ open, onOpen, icon, label, title, side, source, head
 }) {
   const t = useT();
   const trigger = useRef<HTMLButtonElement>(null);
+  const model = usePendingPick(value, (v) => (v === undefined ? undefined : onPick(v)));
+  const level = usePendingPick(levels?.value ?? "", (v) => levels?.onChange(v));
+  const busy = model.busy || level.busy;
 
   const close = () => {
     onOpen(false);
     trigger.current?.focus();
   };
   const pick = (v: string) => {
-    if (v !== value) onPick(v);
+    if (v !== model.shown) model.pick(v);
     close();
   };
 
@@ -59,11 +64,12 @@ export function ModelMenu({ open, onOpen, icon, label, title, side, source, head
         className={`select-trigger tool dock-model-pick ${open ? "open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-busy={busy || undefined}
         aria-label={`${t("picker.model")}: ${[label, levels?.badge].filter(Boolean).join(" · ")}`}
         title={title}
         onClick={() => (open ? close() : onOpen(true))}
       >
-        <span className="select-icon">{icon}</span>
+        <span className="select-icon">{busy ? <Spinner size={13} /> : icon}</span>
         <span className="select-value">{label}</span>
         {levels?.badge && <span className="dock-level">{levels.badge}</span>}
         <span className="select-chev">
@@ -78,7 +84,7 @@ export function ModelMenu({ open, onOpen, icon, label, title, side, source, head
               label={t("picker.model")}
               placeholder={t(custom ? "picker.customModelPlaceholder" : "picker.filter")}
               items={items}
-              value={value}
+              value={model.shown}
               onPick={pick}
               source={source}
               heading={heading}
@@ -92,9 +98,14 @@ export function ModelMenu({ open, onOpen, icon, label, title, side, source, head
           <div className="model-pop-levels">
             <div className="model-pop-levels-head">
               <span>{levels.label}</span>
-              {levels.note && <span className="model-pop-levels-note">{levels.note}</span>}
+              {level.busy && (
+                <span className="model-pop-levels-busy" role="status" aria-label={t("common.saving")}>
+                  <Spinner size={12} />
+                </span>
+              )}
+              {levels.note && level.shown === levels.value && <span className="model-pop-levels-note">{levels.note}</span>}
             </div>
-            <SegmentedControl full size="sm" ariaLabel={levels.label} value={levels.value} options={levels.options} onChange={levels.onChange} />
+            <SegmentedControl full size="sm" ariaLabel={levels.label} value={level.shown} options={levels.options} onChange={(v) => v !== level.shown && level.pick(v)} />
           </div>
         )}
       </Popover>

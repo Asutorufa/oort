@@ -14,7 +14,6 @@ import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
-import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useResetOn } from "../hooks/useResetOn";
 import { useViewport } from "../hooks/useViewport";
 import { useT } from "../i18n";
@@ -61,7 +60,6 @@ const toForm = (p: Project): ProjectForm => ({
 });
 
 export function ProjectsView({ selected }: { selected: string | null }) {
-  const detailRef = useSlideOnSelect<HTMLDivElement>(selected);
   const t = useT();
   const toast = useToast();
   const { isPhone } = useViewport();
@@ -357,7 +355,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const projectsList = list.data ?? [];
 
   const detailContent = (current || isNew) && (
-    <div ref={detailRef} className="proj-detail">
+    <div data-pane="" className="proj-detail">
       <ErrorBar error={error ?? list.error} onDismiss={() => setError(null)} />
 
       {current && (

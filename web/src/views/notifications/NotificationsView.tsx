@@ -11,7 +11,6 @@ import { useToast } from "../../components/common/Toast";
 import { HeaderActions, ItemHighlight, SettingsLoading } from "../../components/settings/MasterDetail";
 import { Popover } from "../../components/ui";
 import { href, navigate, replace } from "../../hooks/useHashRoute";
-import { useSlideOnSelect } from "../../hooks/useSlideOnSelect";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { ChannelEditor, isPluginKind } from "./ChannelEditor";
@@ -73,7 +72,6 @@ export function NotificationsView({ selected }: { selected: string | null }) {
   }, [toast]);
 
   const current = selected ?? WEB_CHANNEL;
-  const detail = useSlideOnSelect<HTMLDivElement>(current);
   const channel = list?.find((c) => c.id === current);
   useEffect(() => {
     // Not while sliding out: the route has moved on by then.
@@ -169,7 +167,7 @@ export function NotificationsView({ selected }: { selected: string | null }) {
             </button>
           ))}
         </div>
-        <div ref={detail}>
+        <div data-pane="">
           {channel && <ChannelEditor key={current} channel={channel} kind={kinds.find((k) => k.kind === channel.kind && k.available)} onSaved={saved} onDelete={() => setDeleting(channel)} />}
         </div>
       </div>

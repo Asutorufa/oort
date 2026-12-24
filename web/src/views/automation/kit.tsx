@@ -7,7 +7,6 @@ import { useToast } from "../../components/common/Toast";
 import { errorText, presets } from "../../api";
 import type { Preset, ToolPolicy } from "../../api/types";
 import { useResource } from "../../hooks/useResource";
-import { useSlideOnSelect } from "../../hooks/useSlideOnSelect";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
@@ -23,7 +22,6 @@ export interface AuItem {
 
 export function AuShell({ items, selected, onSelect, label, children }: { items: AuItem[]; selected: string | null; onSelect: (id: string) => void; label: string; children: ReactNode }) {
   const { isPhone } = useViewport();
-  const detail = useSlideOnSelect<HTMLDivElement>(selected);
   if (isPhone)
     return (
       <div className="au au-phone">
@@ -35,7 +33,7 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
             </button>
           ))}
         </nav>
-        <div ref={detail} className="au-detail">
+        <div data-pane="" className="au-detail">
           {children}
         </div>
       </div>
@@ -54,7 +52,7 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
           </button>
         ))}
       </nav>
-      <div ref={detail} className="au-detail">
+      <div data-pane="" className="au-detail">
         {children}
       </div>
     </div>

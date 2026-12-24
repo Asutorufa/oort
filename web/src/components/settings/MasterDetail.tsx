@@ -48,7 +48,8 @@ export function useAutoSelect<T extends { id: string }>(view: SettingsView, item
 
 /**
  * The highlight behind the selected entry of a list or a row of pills; it travels to the next one as
- * the details slide in (`useSlideOnSelect`). `id` tells apart two lists on one page.
+ * the details (marked `data-pane`) slide the same way (SettingsWorkspace). `id` tells apart two lists
+ * on one page.
  */
 export const ItemHighlight = ({ id = "item-active" }: { id?: string }) => <motion.span layoutId={id} className="nav-highlight item-highlight" transition={glide} aria-hidden="true" />;
 

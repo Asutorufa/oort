@@ -41,16 +41,19 @@
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 6px 8px; border-bottom: 1px solid var(--border-subtle);
 }
-.sticker-tabs { display: flex; flex: 1; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sticker-tabs { isolation: isolate; display: flex; flex: 1; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .sticker-tabs::-webkit-scrollbar { display: none; }
 .sticker-tabs button {
   flex: none; border: 0; background: transparent; padding: 4px 9px; border-radius: 8px;
   font-size: 12px; font-weight: 500; color: var(--text-secondary);
-  max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  position: relative; max-width: 130px;
   transition: background 150ms ease-out, color 150ms ease-out;
 }
+/* The name is cut off, not the button: the pill travels in from outside of it. */
+.sticker-tab-name { position: relative; z-index: 1; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-tab-pill { position: absolute; inset: 0; border-radius: inherit; background: var(--bg-muted); }
 .sticker-tabs button:hover { background: var(--bg-surface); color: var(--text-primary); }
-.sticker-tabs button.on { background: var(--bg-muted); color: var(--text-primary); }
+.sticker-tabs button.on { background: transparent; color: var(--text-primary); }
 .sticker-manage-btn {
   flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
   background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center;
@@ -59,7 +62,8 @@
 .sticker-manage-btn:hover { background: var(--bg-muted); color: var(--text-primary); }
 .sticker-grid {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
-  padding: 8px; flex: 0 1 auto; min-height: 0; max-height: 276px; overflow-y: auto;
+  /* The same height for every tab: one slides past the other, and the tabs stay where they are. */
+  padding: 8px; flex: 0 1 276px; min-height: 0; align-content: start; overflow-y: auto;
 }
 .sticker-cell {
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px;

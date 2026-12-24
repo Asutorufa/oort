@@ -4,9 +4,10 @@ import { BotIcon, LayersIcon, SettingsIcon } from "../../brand/Icons";
 import { useT, type T } from "../../i18n";
 import { Select } from "../ui";
 import { AcpQuotaPill } from "./AcpQuotaPill";
+import type { Saving } from "../../hooks/usePendingPick";
 import { ModelMenu, type ModelLevels } from "./ModelMenu";
 
-export type AcpConfigChange = (id: string, value: string | boolean) => void;
+export type AcpConfigChange = (id: string, value: string | boolean) => Saving;
 type SelectOption = Extract<AcpConfigOption, { type: "select" }>;
 
 const isSelect = (o: AcpConfigOption): o is SelectOption => o.type === "select";
@@ -59,7 +60,7 @@ export function agentMenu(t: T, options: AcpConfigOption[] | undefined, onConfig
     label: t("reasoning.label"),
     value: level ?? "",
     options: thinking.options.map((c) => ({ value: c.value, label: c.name, title: c.description ?? undefined })),
-    onChange: (v) => v !== level && onConfig(thinking.id, v),
+    onChange: (v) => (v !== level ? onConfig(thinking.id, v) : undefined),
     badge: thinking.options.find((c) => c.value === level)?.name ?? level,
   };
   return {
@@ -67,7 +68,7 @@ export function agentMenu(t: T, options: AcpConfigOption[] | undefined, onConfig
     value,
     /** The model's name. */
     current: model && (model.options.find((c) => c.value === value)?.name ?? value),
-    onPick: (v: string) => model && onConfig(model.id, v),
+    onPick: (v: string) => (model ? onConfig(model.id, v) : undefined),
     levels,
   };
 }

@@ -372,6 +372,7 @@ export function FileExplorerTree({
         <div key={entry.path} className="wb-tree-node">
           <div
             draggable={!readOnly && !isRen}
+            aria-current={isSelected || undefined}
             className={`wb-tree-row ${entry.is_dir ? "is-dir" : "is-file"} ${isSelected ? "selected" : ""} ${isCtxTarget ? "ctx-target" : ""} ${entry.ignored ? "ignored" : ""} ${isDragging ? "is-dragging" : ""} ${isCut ? "is-cut" : ""} ${isDropHere ? "drop-target" : ""}`}
             onContextMenu={(e) => openContextMenu(e, root, readOnly, entry)}
             onDragStart={(e) => {

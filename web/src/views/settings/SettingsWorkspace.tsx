@@ -5,10 +5,12 @@ import { HeaderSlot } from "../../components/settings/MasterDetail";
 import { ArrowLeftIcon, BoltIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, ClockIcon, FolderIcon, LayersIcon, BellIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, PuzzleIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
+import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
 import { PagerPane, useSlide } from "../../layout/Pager";
 import { fade, glide } from "../../lib/motion";
+import { selectedIn, sideOfNext } from "../../lib/paneSlide";
 import { useSimplified } from "../../lib/uiMode";
 import { AcpAgentsView } from "../AcpAgentsView";
 import { ApprovalRulesView } from "../ApprovalRulesView";
@@ -95,7 +97,10 @@ const EVERYDAY_PAGES: SettingsView[] = ["general", "desktop", "usage", "notifica
 
 const BAR_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
 
-function SettingsPage({ view, id, page, barSlot }: { view: SettingsView; id: string | null; page: Page; barSlot: HTMLElement | null | undefined }) {
+/** The details of the page's list; the list stands beside them. */
+const detailsIn = (page: HTMLElement | null) => page?.querySelector<HTMLElement>("[data-pane]") ?? null;
+
+function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView; id: string | null; page: Page; barSlot: HTMLElement | null | undefined }) {
   const t = useT();
   const [ownSlot, setSlot] = useState<HTMLDivElement | null>(null);
   // `undefined`: the page has its usual header.
@@ -103,10 +108,20 @@ function SettingsPage({ view, id, page, barSlot }: { view: SettingsView; id: str
   // The bar belongs to one page at a time: on its way out a page takes its buttons with it.
   const present = useIsPresent();
   const slot = !inBar ? ownSlot : present ? barSlot : null;
+  const root = useRef<HTMLDivElement>(null);
+  // The first item opens with the page, and a new one that was just saved stays where it is.
+  const id = usePaneSlide(picked, String, (from, to) => {
+    const pane = () => detailsIn(root.current);
+    const entry = () => selectedIn([pane()?.parentElement], pane());
+    if (!to || (!from && !entry()) || (from === "new" && pane()?.contains(document.activeElement))) return null;
+    // The button for a new one stands above the list.
+    if (from === "new" || to === "new") return { pane, side: () => (to === "new" ? "above" : "below") };
+    return { pane, side: sideOfNext(entry) };
+  });
   const widthClass = view === "general" ? "" : view === "usage" ? "usage-page" : view === "mcp" ? "widest" : "wide";
 
   return (
-    <div className={`settings-container ${widthClass} ${BAR_PAGES.includes(view) ? "au-page" : ""}`}>
+    <div ref={root} className={`settings-container ${widthClass} ${BAR_PAGES.includes(view) ? "au-page" : ""}`}>
       {!inBar && (
         <header className="settings-head">
           <div>

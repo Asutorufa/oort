@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { ExportDialogHost } from "./components/chat/ExportDialog";
@@ -78,6 +78,7 @@ export function App() {
 
   const listed = inPrivate.current ? null : chatId.current;
   const list = useSidebarSessions(listed, simplified);
+  const chatOrder = useMemo(() => (list.items ?? []).map((s) => s.id), [list.items]);
   useSessionNotifications(list.items, listed);
   useNotificationFeed();
   useAttentionTracking();
@@ -287,11 +288,12 @@ export function App() {
         />
         <main className="view">
           {/* The chat stays mounted: the stream, the scroll position and the draft survive a visit elsewhere. */}
-          <motion.div className={`view-pane ${chatAway.gone ? "gone" : ""}`} inert={shellMain !== null} {...chatAway.slide}>
+          <motion.div className={`view-pane chat-pane ${chatAway.gone ? "gone" : ""}`} inert={shellMain !== null} {...chatAway.slide}>
             <ChatView
               selected={inPrivate.current ? privateChat : chatId.current}
               isPrivate={inPrivate.current}
               visible={!settingsOpen && !mainView}
+              order={chatOrder}
               onListChanged={list.reload}
               onSessionHandle={setActiveSession}
               onOpenMenu={openMobileSidebar}

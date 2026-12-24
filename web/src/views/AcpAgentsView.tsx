@@ -28,7 +28,6 @@ import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from ".
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
-import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useResetOn } from "../hooks/useResetOn";
 import { useI18n, useT } from "../i18n";
 
@@ -273,7 +272,6 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
 }
 
 export function AcpAgentsView({ selected }: { selected: string | null }) {
-  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const t = useT();
   const toast = useToast();
   const list = useResource(acp.list);
@@ -500,7 +498,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main ref={detailRef} className="pane detail">
+      <main data-pane="" className="pane detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">

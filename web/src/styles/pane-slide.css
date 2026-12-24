@@ -1,0 +1,29 @@
+/* The content of a pane sliding past the content before it (lib/paneSlide.ts): a view transition of
+   that pane alone. The rest of the page is left out of it, so it stays live. */
+html[data-pane-slide] { view-transition-name: none; }
+/* What may lie over the pane has to be in it as well, or the sliding content would cover it. */
+html[data-pane-slide] .toasts { view-transition-name: over-toasts; }
+::view-transition-old(over-toasts) { display: none; }
+/* The drawer and the palette close with the pick that starts the slide. A transition ends early when
+   something in it leaves the page, so only a picture of them takes part, and closes the same way. */
+html[data-pane-slide="before"] .sb-mobile-backdrop { view-transition-name: over-backdrop; }
+html[data-pane-slide="before"] .sidebar.mobile-drawer { view-transition-name: over-drawer; }
+html[data-pane-slide="before"] .cmdk-backdrop { view-transition-name: over-palette; }
+
+/* The next thing can be clicked while this is still moving. */
+::view-transition { pointer-events: none; }
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; mix-blend-mode: normal; }
+html[data-pane-slide]::view-transition-old(over-backdrop), html[data-pane-slide]::view-transition-old(over-palette) { animation: pane-over-fade 160ms both ease-out; }
+html[data-pane-slide]::view-transition-old(over-drawer) { animation: pane-over-left 480ms both var(--pane-spring); }
+@keyframes pane-over-fade { to { opacity: 0; } }
+@keyframes pane-over-left { to { transform: translateX(-100%); } }
+
+::view-transition-group(pane) { clip-path: var(--pane-clip); }
+::view-transition-old(pane) { display: none; }
+
+/* `--pane-x/y` point to where the new content comes from; `--pane-spring` is `glide` of
+   lib/motion.ts as a curve, so panes move like pages do. */
+html[data-pane-slide="moving"]::view-transition-old(pane) { display: block; animation: pane-out 480ms both var(--pane-spring); }
+html[data-pane-slide="moving"]::view-transition-new(pane) { animation: pane-in 480ms both var(--pane-spring); }
+@keyframes pane-out { to { transform: translate(calc(-1 * var(--pane-x)), calc(-1 * var(--pane-y))); } }
+@keyframes pane-in { from { transform: translate(var(--pane-x), var(--pane-y)); } }

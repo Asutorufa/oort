@@ -24,7 +24,7 @@ import { Popover } from "../components/ui";
 import { useT } from "../i18n";
 import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
-import { backdrop, collapse, fade, instantCollapse, snappy, spring, unfold } from "../lib/motion";
+import { backdrop, collapse, fade, glide, instantCollapse, snappy, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { useToast } from "../components/common/Toast";
@@ -294,6 +294,7 @@ export function Sidebar({
       <div
         key={s.id}
         role="button"
+        data-session={s.id}
         tabIndex={isRenaming ? -1 : 0}
         aria-current={isSelected ? "page" : undefined}
         className={`conv ${isSelected ? "active" : ""} ${isUnread ? "unread" : ""} ${menu === s.id ? "menu-open" : ""}`}
@@ -307,7 +308,7 @@ export function Sidebar({
         }}
         title={s.title || t("common.untitled")}
       >
-        {isSelected && <motion.span layoutId="sidebar-conv-active" className="nav-highlight" transition={spring} />}
+        {isSelected && <motion.span layoutId="sidebar-conv-active" className="nav-highlight" transition={glide} />}
         {s.failed ? (
           <span className="dot error" title={t("sidebar.failed")} />
         ) : s.status === "running" ? (

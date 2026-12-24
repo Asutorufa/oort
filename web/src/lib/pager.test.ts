@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comesFrom, nextSlide, offset, restingSlide } from "./pager.ts";
+import { chatSide, nextSlide, offset, restingSlide, sideOf } from "./pager.ts";
 
 test("pages stand above or below as their position says", () => {
   assert.equal(offset(0, 2), "-100%");
@@ -33,9 +33,32 @@ test("pages under a cover swap without sliding", () => {
 });
 
 test("details come in the way the highlight went", () => {
-  assert.deepEqual(comesFrom({ x: 10, y: 40 }, { x: 10, y: 120 }, 24), { x: 0, y: 24 });
-  assert.deepEqual(comesFrom({ x: 10, y: 120 }, { x: 10, y: 40 }, 24), { x: 0, y: -24 });
+  assert.equal(sideOf({ x: 10, y: 40 }, { x: 10, y: 120 }), "below");
+  assert.equal(sideOf({ x: 10, y: 120 }, { x: 10, y: 40 }), "above");
   // A row of pills on a phone; pills of different heights do not turn it into a list.
-  assert.deepEqual(comesFrom({ x: 10, y: 40 }, { x: 90, y: 42 }, 24), { x: 24, y: 0 });
-  assert.equal(comesFrom({ x: 10, y: 40 }, { x: 10, y: 40 }, 24), null);
+  assert.equal(sideOf({ x: 10, y: 40 }, { x: 90, y: 42 }), "right");
+  assert.equal(sideOf({ x: 10, y: 40 }, { x: 10, y: 40 }), null);
+});
+
+test("chats go the way of their rows, else of the list", () => {
+  const chat = (id: string | null, isPrivate = false) => ({ id, isPrivate });
+  const none = () => null;
+  assert.equal(chatSide(chat("a"), chat("b"), ["a", "b"], none), "below");
+  assert.equal(chatSide(chat("b"), chat("a"), ["a", "b"], none), "above");
+  // Grouped by project the rows stand in another order than the list.
+  const top = (id: string) => ({ a: 200, b: 100 })[id] ?? null;
+  assert.equal(chatSide(chat("a"), chat("b"), ["a", "b"], top), "above");
+  // One row is folded away.
+  assert.equal(chatSide(chat("a"), chat("c"), ["a", "b", "c"], top), "below");
+  assert.equal(chatSide(chat("a"), chat("gone"), ["a", "b"], top), null);
+});
+
+test("a new or private chat stands above the list", () => {
+  const none = () => null;
+  assert.equal(chatSide({ id: "a", isPrivate: false }, { id: "new", isPrivate: false }, ["a"], none), "above");
+  assert.equal(chatSide({ id: null, isPrivate: false }, { id: "a", isPrivate: false }, ["a"], none), "below");
+  assert.equal(chatSide({ id: "a", isPrivate: false }, { id: "private_1", isPrivate: true }, ["a"], none), "above");
+  // Just created from the new-chat screen, or two new chats: nothing to slide past.
+  assert.equal(chatSide({ id: "new", isPrivate: false }, { id: "b", isPrivate: false }, ["a"], none), null);
+  assert.equal(chatSide({ id: null, isPrivate: false }, { id: null, isPrivate: true }, ["a"], none), null);
 });

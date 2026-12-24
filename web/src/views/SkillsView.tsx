@@ -12,7 +12,6 @@ import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useT } from "../i18n";
 import { MemoryIcon, RefreshIcon, SparkIcon, ToolIcon } from "../brand/Icons";
-import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { McpSkillsPanel } from "./McpSkillsPanel";
 import { SkillHistory, SkillSuggestToggle } from "./SkillHistory";
 
@@ -59,7 +58,6 @@ const toInput = (f: Form): SkillInput => ({ ...f, allowed_tools: list(f.allowed_
 
 /** SKILL.md files (read-only here) and skills created in the app, with preview and editor. */
 export function SkillsView({ selected }: { selected: string | null }) {
-  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const all = useResource(skills.list);
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<Form>(blank);
@@ -184,7 +182,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
         <McpSkillsPanel onChanged={() => void all.reload()} />
       </aside>
 
-      <main ref={detailRef} className="pane detail">
+      <main data-pane="" className="pane detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form wide">

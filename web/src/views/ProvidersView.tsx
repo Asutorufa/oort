@@ -29,7 +29,6 @@ import { navigate } from "../hooks/useHashRoute";
 import { forgetListedModels, useListedModels } from "../hooks/useListedModels";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
-import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useResetOn } from "../hooks/useResetOn";
 import { spring, tap } from "../lib/motion";
 import { editText, parseExtraBody, setPath, type JsonObject } from "./providers/extraBody";
@@ -42,7 +41,6 @@ import { VendorPicker } from "./providers/VendorPicker";
 // ----- view ----------------------------------------------------------------------------------
 
 export function ProvidersView({ selected }: { selected: string | null }) {
-  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const list = useResource(providers.list);
   const current = list.data?.find((p) => p.id === selected) ?? null;
   const isNew = selected === "new";
@@ -275,7 +273,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main ref={detailRef} className="pane detail pf-pane">
+      <main data-pane="" className="pane detail pf-pane">
         {current || isNew ? (
           <div className="pf" key={current?.id ?? "new"}>
             <header className="pf-head">

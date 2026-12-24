@@ -8,6 +8,7 @@ export const en = {
   "common.deleteConfirm": "Delete",
   "common.keep": "Keep",
   "common.save": "Save changes",
+  "common.saving": "Saving…",
   "common.create": "Create",
   "common.add": "Add",
   "common.loading": "Loading…",

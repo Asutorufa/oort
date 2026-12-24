@@ -26,7 +26,8 @@ import {
   Spinner,
   UndoIcon,
 } from "../../../brand/Icons";
-import { collapse, instantCollapse, snappy, unfold } from "../../../lib/motion";
+import { collapse, glide, instantCollapse, unfold } from "../../../lib/motion";
+import { selectedIn, sideOfNext, slidePane } from "../../../lib/paneSlide";
 import { Select } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
 import { GitBranchSyncBar } from "./GitBranchSyncBar";
@@ -122,6 +123,14 @@ export function GitPanel({
   const [sidebarWidth, setSidebarWidth] = useState(() => loadSize(SIZE_KEYS.gitSidebarPx, 296, 180, 480));
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
+
+  const layoutRef = useRef<HTMLDivElement>(null);
+  /** Shows another diff; it slides in from the side its entry of `list` lies on. */
+  const slideDiff = (list: string, change: () => void) => {
+    const part = (selector: string) => layoutRef.current?.querySelector<HTMLElement>(selector) ?? null;
+    slidePane({ pane: () => part(".wb-git-main"), side: sideOfNext(() => selectedIn([part(list)])), change });
+  };
+  const showView = (next: typeof view) => next !== view && slideDiff(".wb-git-view-switch", () => setView(next));
 
   const effectiveReadOnly = !!status?.read_only || forceReadOnly;
 
@@ -377,8 +386,10 @@ export function GitPanel({
     if (sha === selectedSha) {
       setExpandedSha((prev) => (prev === sha ? null : sha));
     } else {
-      setSelectedSha(sha);
-      setExpandedSha(sha);
+      slideDiff(".wb-commit-list", () => {
+        setSelectedSha(sha);
+        setExpandedSha(sha);
+      });
     }
   };
 
@@ -492,7 +503,10 @@ export function GitPanel({
                         className="wb-git-row-btn mono"
                         title={entry.path}
                         onClick={() => {
-                          setSelected({ path: entry.path, staged: kind === "staged", untracked: kind === "untracked" });
+                          if (isSel) return;
+                          slideDiff(".wb-git-changes-scroll", () =>
+                            setSelected({ path: entry.path, staged: kind === "staged", untracked: kind === "untracked" }),
+                          );
                         }}
                       >
                         <FileNodeIcon name={name} />
@@ -600,7 +614,7 @@ export function GitPanel({
     : t("wb.compareLabel");
 
   return (
-    <div className={`wb-git-layout view-${view} ${sidebarHidden ? "sidebar-collapsed" : ""}`}>
+    <div ref={layoutRef} className={`wb-git-layout view-${view} ${sidebarHidden ? "sidebar-collapsed" : ""}`}>
       <AnimatePresence initial={false}>
         {!sidebarHidden && (
           <motion.div
@@ -652,13 +666,14 @@ export function GitPanel({
                     key={tab}
                     type="button"
                     className={view === tab ? "active" : ""}
-                    onClick={() => setView(tab)}
+                    aria-current={view === tab || undefined}
+                    onClick={() => showView(tab)}
                   >
                     {view === tab && (
                       <motion.span
                         layoutId="wb-git-view-pill"
                         className="wb-seg-pill"
-                        transition={reduced ? { duration: 0 } : snappy}
+                        transition={reduced ? { duration: 0 } : glide}
                       />
                     )}
                     <span className="wb-seg-label">
@@ -695,7 +710,7 @@ export function GitPanel({
                 historyRef={historyRef}
                 onHistoryRefChange={setHistoryRef}
                 onSelectCommit={handleSelectCommit}
-                onSelectFile={setActiveCommitFile}
+                onSelectFile={(f) => f !== activeCommitFile && slideDiff(".wb-commit-files-drawer", () => setActiveCommitFile(f))}
                 onCollapse={isPhone ? undefined : () => setHistoryCollapsed(true)}
               />
             ) : view === "compare" ? (
@@ -706,7 +721,7 @@ export function GitPanel({
                 baseRef={compareBase || compare?.base || ""}
                 onBaseChange={setCompareBase}
                 activeFile={activeCompareFile}
-                onSelectFile={setActiveCompareFile}
+                onSelectFile={(f) => f !== activeCompareFile && slideDiff(".wb-git-changes-scroll", () => setActiveCompareFile(f))}
               />
             ) : (
               <>
@@ -765,7 +780,7 @@ export function GitPanel({
                   )}
                 </div>
 
-                <button type="button" className="wb-log-footer" onClick={() => setView("history")}>
+                <button type="button" className="wb-log-footer" onClick={() => showView("history")}>
                   <span className="wb-log-footer-left">
                     <HistoryIcon size={14} />
                     <span>

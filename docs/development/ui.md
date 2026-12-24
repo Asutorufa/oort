@@ -79,7 +79,14 @@ The batch button appears from two pending approvals on and counts all of them, b
 
 The chat, Mission Control, My Bots, Connect My Apps and settings stand one below the other in that order (`SHELL_PAGES` in `web/src/lib/pager.ts`), and so do the settings pages, in the order of their navigation: the navigation is vertical, so pages move the same way as its highlight. Changing pages slides the old and the new one together, on phones and desktops alike (`layout/Pager.tsx`: `PagerPane` for pages that mount, `useAway` for the chat and the shell, which stay mounted). The navigation highlight uses the same spring (`glide` in `lib/motion.ts`), so it travels with the page. With reduced motion pages swap at once.
 
-Inside a settings page the list's highlight (`ItemHighlight` in `components/settings/MasterDetail.tsx`) travels to the picked entry and the details beside it slide in 24 px from the same side (`hooks/useSlideOnSelect.ts`). The direction is measured from the entries, so it follows when a narrow screen turns the list into a row of pills; the entries need `aria-current`, and the list and the details a common parent.
+Content that is swapped inside a pane moves the same way: another chat, another item of a settings list, another file, diff, page or terminal tab of the workspace pane, another tab of the sticker picker. The old content leaves on one side while the new one follows from the side its entry lies on (`slidePane` in `lib/paneSlide.ts`, `styles/pane-slide.css`). Only one of the two is mounted, so there are never two streams, forms or editors: the old one is a picture taken by a [view transition](https://developer.mozilla.org/docs/Web/API/View_Transition_API) of that pane alone, and everything else on the page stays live. Browsers without view transitions slide just the new content in; with reduced motion it is swapped at once.
+
+- State that is picked by the route goes through `usePaneSlide` (`hooks/usePaneSlide.ts`), which draws the new pick as soon as the picture is taken: `SettingsPage` does it for every settings list, `useChatSlide` for chats. State that is set by a click is wrapped in `slidePane({ pane, side, change })`.
+- `sideOfNext` measures the direction from the selected entries, so it follows when a narrow screen turns a list into a row of pills. The entries need `aria-current` (or `aria-selected`), and the details of a settings list `data-pane`, next to the list.
+- What lies over a sliding pane has to be named in `pane-slide.css`, or the pane is drawn above it.
+- An entrance animation of its own would play on top of the slide: skip it while `paneSliding()`.
+
+The model menu marks a picked model or thinking level at once and shows a spinner while saving takes a moment (`hooks/usePendingPick.ts`); its handlers return a promise, `false` meaning that it failed and the mark goes back.
 
 A page stays mounted while it slides out, so an effect that corrects the route must first check that the address is still its own (as `useAutoSelect` does), and a page's window-level shortcuts must stop with `useIsPresent`.
 

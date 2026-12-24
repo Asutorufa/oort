@@ -25,13 +25,49 @@ export function nextSlide(s: Slide, current: number, covered: boolean): Slide {
 /** Where the page at `at` stands while `current` fills the frame. */
 export const offset = (at: number, current: number) => (at === current ? "0%" : at < current ? "-100%" : "100%");
 
+/** Where new content comes in from. */
+export type Side = "above" | "below" | "left" | "right";
+
+/** `distance` pixels to that side. */
+export const towards = (side: Side, distance: number): [x: number, y: number] =>
+  side === "left" ? [-distance, 0] : side === "right" ? [distance, 0] : side === "above" ? [0, -distance] : [0, distance];
+
 /**
- * Where the details of a newly picked list item come in from: the way the highlight went, down a
- * list or along a row of pills. `null` when it did not move.
+ * The side on which a newly picked entry lies: the way the highlight goes, down a list or along a
+ * row of pills. `null` when it does not move.
  */
-export function comesFrom(was: { x: number; y: number }, now: { x: number; y: number }, distance: number): { x: number; y: number } | null {
+export function sideOf(was: { x: number; y: number }, now: { x: number; y: number }): Side | null {
   const dx = now.x - was.x;
   const dy = now.y - was.y;
   if (!dx && !dy) return null;
-  return Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx) * distance, y: 0 } : { x: 0, y: Math.sign(dy) * distance };
+  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? "right" : "left";
+  return dy > 0 ? "below" : "above";
+}
+
+/** A chat, `"new"`, or nothing picked (which is a new chat as well). */
+export interface Chat {
+  id: string | null;
+  isPrivate: boolean;
+}
+
+/**
+ * The side a chat comes from when another one is open: "below" when its row is further down. A new chat stands
+ * above the whole list, like its button. Rows that are drawn decide, else the order of the list;
+ * `null` when neither knows both (a chat that was just made, or is gone).
+ */
+export function chatSide(
+  from: Chat,
+  to: Chat,
+  order: readonly string[],
+  rowTop: (id: string) => number | null,
+): Side | null {
+  const listed = (c: Chat) => (c.id && c.id !== "new" && !c.isPrivate ? c.id : null);
+  const a = listed(from);
+  const b = listed(to);
+  const known = (id: string) => rowTop(id) !== null || order.includes(id);
+  if (!a || !b) return a && known(a) ? "above" : b && known(b) ? "below" : null;
+  const tops = [rowTop(a), rowTop(b)];
+  const [x, y] = tops[0] !== null && tops[1] !== null ? (tops as number[]) : [order.indexOf(a), order.indexOf(b)];
+  if (x === y || (tops.includes(null) && (x < 0 || y < 0))) return null;
+  return y > x ? "below" : "above";
 }
