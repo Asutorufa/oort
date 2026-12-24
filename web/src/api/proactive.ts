@@ -13,6 +13,10 @@ export interface ProactiveSettings {
   cooldown_secs: number;
   max_unanswered: number;
   daily_budget_usd: number | null;
+  /** Looks a day at whether there is something to say, 0–3. */
+  heartbeats_per_day: number;
+  /** Goes over the day's conversations at night. */
+  dreaming: boolean;
 }
 
 /** Times are Unix milliseconds. */
@@ -31,9 +35,9 @@ export interface ProactiveChat {
 
 export interface ProactiveRun {
   id: string;
-  kind: string;
+  kind: "follow_up" | "heartbeat" | "dreaming";
   session_id: string | null;
-  status: "running" | "sent" | "silent" | "error" | "cancelled";
+  status: "running" | "sent" | "silent" | "done" | "error" | "cancelled";
   detail: string | null;
   text: string | null;
   sent_at: number | null;
@@ -61,11 +65,15 @@ export interface Proactive {
   chats: ProactiveChat[];
   followups: FollowUp[];
   runs: ProactiveRun[];
+  next_heartbeat_at: number | null;
+  next_dream_at: number | null;
+  scratchpad: string;
 }
 
 export const proactive = {
   get: (bot: string) => request<Proactive>("GET", `/bots/${seg(bot)}/proactive`),
   update: (bot: string, patch: Partial<ProactiveSettings>) => request<Proactive>("PUT", `/bots/${seg(bot)}/proactive`, patch),
+  scratchpad: (bot: string, text: string) => request<Proactive>("PUT", `/bots/${seg(bot)}/proactive/scratchpad`, { text }),
   cancel: (bot: string, followup: string) => request<Proactive>("DELETE", `/bots/${seg(bot)}/proactive/followups/${seg(followup)}`),
   mute: (bot: string, c: ProactiveChat, muted: boolean) =>
     request<Proactive>("POST", `/bots/${seg(bot)}/proactive/mute`, { channel_id: c.channel_id, chat_id: c.chat_id, thread_id: c.thread_id, muted }),

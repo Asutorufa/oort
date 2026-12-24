@@ -4,7 +4,9 @@
 //! spends a token on what to say, and again right before it sends.
 
 pub mod clock;
+pub mod dream;
 mod gate;
+pub mod heartbeat;
 pub mod prompt;
 pub mod when;
 

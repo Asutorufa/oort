@@ -2,7 +2,9 @@
 //!
 //! - [`tools`] lets a bot make notes to come back to something, [`followups`] looks at them when
 //!   they are due;
+//! - [`heartbeat`] has it look a few times a day whether there is something to say;
 //! - [`decide`] asks the bot, in a session of its own, whether to write and what;
+//! - [`dream`] goes over the day's conversations at night;
 //! - [`gate`] says from stored facts whether a bot may write to a chat now, and sends under the
 //!   same check;
 //! - [`api`] serves a bot's settings and what it did.
@@ -10,12 +12,16 @@
 //! The limits, times and prompts are the `oort-proactive` crate; the way into the chat and its
 //! session is [`crate::channels::proactive`].
 
+mod apart;
 pub mod api;
 mod decide;
+mod dream;
 mod followups;
 pub mod gate;
+mod heartbeat;
 pub mod tools;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -50,13 +56,17 @@ pub async fn start(m: &Arc<SessionManager>) -> Result<(), ApiError> {
 pub async fn tick(m: &Arc<SessionManager>) -> Vec<JoinHandle<()>> {
     let reg = m.registry();
     let now = Utc::now().timestamp_millis();
-    let bots = match reg.followups.bots_with_due_followups(now).await {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!(error = %e, "due follow-ups not read");
-            return vec![];
+    let mut bots = BTreeSet::new();
+    for due in [
+        reg.followups.bots_with_due_followups(now).await,
+        reg.bot_state.bots_with_due_heartbeat(now).await,
+        reg.dreams.bots_with_due_dream(now).await,
+    ] {
+        match due {
+            Ok(b) => bots.extend(b),
+            Err(e) => tracing::warn!(error = %e, "due outreach not read"),
         }
-    };
+    }
     let mut tasks = vec![];
     for bot in bots {
         let Some(turn) = reg.decisions.take(&bot) else {
@@ -67,6 +77,12 @@ pub async fn tick(m: &Arc<SessionManager>) -> Vec<JoinHandle<()>> {
             let _turn = turn;
             if let Err(e) = followups::run_due(&m, &bot).await {
                 tracing::warn!(%bot, error = %e, "follow-ups not looked at");
+            }
+            if let Err(e) = heartbeat::run_due(&m, &bot).await {
+                tracing::warn!(%bot, error = %e, "heartbeat failed");
+            }
+            if let Err(e) = dream::run_due(&m, &bot).await {
+                tracing::warn!(%bot, error = %e, "the day was not gone over");
             }
         }));
     }

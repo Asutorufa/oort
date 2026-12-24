@@ -209,7 +209,8 @@ impl Registry {
         }
         // Reactions in the chat the session is, or later gets, bound to (#288). Private chats
         // cannot be bound to one.
-        let deciding = sel.outreach == crate::proactive::tools::Offer::Decide;
+        use crate::proactive::tools::Offer;
+        let deciding = matches!(sel.outreach, Offer::Decide | Offer::Dream);
         if discovery && !sel.private && !deciding {
             let target = sel
                 .runtime
