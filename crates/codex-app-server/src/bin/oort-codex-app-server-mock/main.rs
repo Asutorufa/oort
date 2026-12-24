@@ -654,6 +654,15 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                 state.respond(id, json!({ "data": data })).await;
             }
         }
+        // Fails for as long as the file named by this variable exists.
+        "thread/compact/start"
+            if std::env::var_os("OORT_CODEX_MOCK_FAIL_COMPACT")
+                .is_some_and(|f| std::path::Path::new(&f).exists()) =>
+        {
+            if let Some(id) = id {
+                state.respond_error(id, -32603, "compaction failed").await;
+            }
+        }
         "review/start" | "thread/compact/start" => {
             let tid = params.get("threadId").and_then(Value::as_str).unwrap_or("");
             let item = match params.get("target") {

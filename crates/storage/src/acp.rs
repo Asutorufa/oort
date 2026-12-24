@@ -267,6 +267,9 @@ pub struct AcpSessionBinding {
     /// What the agent last reported with `usage_update` (`used`, `size`, `cost`).
     #[serde(default)]
     pub acp_usage: Option<Value>,
+    /// `seq` of the last message the agent has taken in a turn that completed.
+    #[serde(default)]
+    pub acp_consumed_seq: Option<i64>,
 }
 
 impl AcpSessionBinding {
@@ -306,6 +309,8 @@ pub trait AcpStore: Send + Sync {
     ) -> Result<(), StoreError>;
     /// Records the agent's latest `usage_update`.
     async fn set_acp_usage(&self, session_id: &str, usage: &Value) -> Result<(), StoreError>;
+    /// Records that a completed turn took every message up to `seq`; never moves back.
+    async fn set_acp_consumed_seq(&self, session_id: &str, seq: i64) -> Result<(), StoreError>;
     /// The Oort sessions bound to `agent_id`, by the agent's session id (imported or created).
     async fn acp_sessions_of(&self, agent_id: &str)
     -> Result<BTreeMap<String, String>, StoreError>;
@@ -430,8 +435,8 @@ impl AcpStore for SqliteSessionStore {
 
     async fn acp_binding(&self, session_id: &str) -> Result<AcpSessionBinding, StoreError> {
         let row = sqlx::query(
-            "SELECT backend, acp_agent_id, acp_session_id, acp_mode, acp_config, acp_usage \
-             FROM sessions WHERE id = ?",
+            "SELECT backend, acp_agent_id, acp_session_id, acp_mode, acp_config, acp_usage, \
+             acp_consumed_seq FROM sessions WHERE id = ?",
         )
         .bind(session_id)
         .fetch_optional(&self.read_pool)
@@ -450,6 +455,7 @@ impl AcpStore for SqliteSessionStore {
                 acp_usage: r
                     .get::<Option<String>, _>("acp_usage")
                     .and_then(|j| serde_json::from_str(&j).ok()),
+                acp_consumed_seq: r.get("acp_consumed_seq"),
             },
             None => AcpSessionBinding {
                 backend: "native".into(),
@@ -524,6 +530,19 @@ impl AcpStore for SqliteSessionStore {
             .execute(&self.write_pool)
             .await
             .map_err(classify)?;
+        found(done.rows_affected(), session_id)
+    }
+
+    async fn set_acp_consumed_seq(&self, session_id: &str, seq: i64) -> Result<(), StoreError> {
+        let done = sqlx::query(
+            "UPDATE sessions SET acp_consumed_seq = MAX(COALESCE(acp_consumed_seq, -1), ?) \
+             WHERE id = ?",
+        )
+        .bind(seq)
+        .bind(session_id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 
@@ -641,6 +660,14 @@ mod tests {
             bind.acp_config,
             BTreeMap::from([("model".to_string(), serde_json::json!("big"))])
         );
+
+        assert_eq!(bind.acp_consumed_seq, None);
+        for (seq, kept) in [(0, 0), (4, 4), (2, 4)] {
+            store.set_acp_consumed_seq(&sid, seq).await.unwrap();
+            let bind = store.acp_binding(&sid).await.unwrap();
+            assert_eq!(bind.acp_consumed_seq, Some(kept));
+        }
+        assert!(store.set_acp_consumed_seq("nope", 0).await.is_err());
 
         store.delete_acp_agent(&a.id).await.unwrap();
         assert_eq!(store.acp_binding(&sid).await.unwrap().acp_agent_id, None);

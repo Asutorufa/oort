@@ -4,6 +4,7 @@
 mod channels;
 #[path = "../common/mod.rs"]
 mod common;
+mod consumed;
 mod defaults;
 mod goal;
 mod handoff;

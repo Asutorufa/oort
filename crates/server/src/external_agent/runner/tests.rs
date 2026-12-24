@@ -198,3 +198,19 @@ fn local_image_helpers_handle_multibyte_utf8_across_byte_7() {
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].1, "/tmp/pic.jpg");
 }
+
+#[test]
+fn messages_a_completed_turn_took_are_not_sent_again() {
+    let user = |t: &str| Message::user(t);
+    let history = [user("hello"), Message::assistant("hi"), user("/compact")];
+    // Without a record (an older chat), all that came after the last answer.
+    assert_eq!(super::unsent_from(&history, None), 2);
+    assert_eq!(super::unsent_from(&history, Some(1)), 2);
+    // `/compact` was taken but left no answer.
+    assert_eq!(super::unsent_from(&history, Some(2)), 3);
+    let next = [&history[..], &[user("next")]].concat();
+    assert_eq!(super::unsent_from(&next, Some(2)), 3);
+    // An answer counts even when the record is behind, and a record never points past the end.
+    assert_eq!(super::unsent_from(&history, Some(-1)), 2);
+    assert_eq!(super::unsent_from(&history[..1], Some(9)), 1);
+}

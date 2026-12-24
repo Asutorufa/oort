@@ -129,6 +129,13 @@ impl SessionManager {
                     .set_acp_mode(&new_id, Some(mode))
                     .await?;
             }
+            // Its messages are the same, so the same ones are still to be sent.
+            if let Some(seq) = binding.acp_consumed_seq {
+                self.registry
+                    .acp_agents
+                    .set_acp_consumed_seq(&new_id, seq)
+                    .await?;
+            }
             for (k, v) in &binding.acp_config {
                 self.registry
                     .acp_agents
