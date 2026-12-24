@@ -143,7 +143,7 @@
   .app {
     grid-template-columns: minmax(0, 1fr);
   }
-  .view {
+  .view-pane {
     padding: 0;
   }
   .chat-main,

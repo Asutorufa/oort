@@ -69,7 +69,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
   },
 ];
 
-/** Top to bottom in the rail; the pages themselves stand side by side in this order. */
+/** Top to bottom in the rail; the pages themselves slide in the same order. */
 const ORDER = GROUPS.flatMap((g) => g.pages);
 
 /** Where this month stands against the budget (`null` until known); only shown as a quiet dot. */
@@ -184,10 +184,10 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       aria-modal="true"
       aria-label={t("settings.title")}
       tabIndex={-1}
-      // Follows the shell, which leaves to the left at the same pace (App).
-      initial={{ x: "100%" }}
-      animate={{ x: "0%" }}
-      exit={{ x: "100%" }}
+      // Follows the shell, which leaves to the top at the same pace (App).
+      initial={{ y: "100%" }}
+      animate={{ y: "0%" }}
+      exit={{ y: "100%" }}
       transition={glide}
       // The chat can be used at once, not only when this has left.
       inert={!present}

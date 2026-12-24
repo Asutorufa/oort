@@ -26,8 +26,8 @@ import { hydrateUiMode, useSimplified, useUiMode } from "./lib/uiMode";
 import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 
 /**
- * Oort shell: the conversation sidebar and the chat, with settings as a full-viewport page to their
- * right: opening them slides the whole shell out to the left.
+ * Oort shell: the conversation sidebar and the chat, with settings as a full-viewport page below
+ * them: opening it slides the whole shell out to the top.
  * The route lives in the URL hash. The chat stays mounted underneath settings, so the stream,
  * scroll position and unsent draft survive a visit.
  */

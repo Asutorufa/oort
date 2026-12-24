@@ -1,13 +1,13 @@
-/** Pages of the shell from left to right; settings stand to the right of all of them. */
+/** Pages of the shell from top to bottom, like the navigation; settings stand below all of them. */
 export const SHELL_PAGES = ["chat", "mission", "bots", "apps"] as const;
 export type ShellPage = (typeof SHELL_PAGES)[number];
 
-/** How a row of pages is moving; positions count from the left. */
+/** How a column of pages is moving; positions count from the top. */
 export interface Slide {
   current: number;
   /** The page that was current before: a new page comes in from its side. */
   from: number;
-  /** Something covered the row while it changed, so there is nothing to show: swap at once. */
+  /** Something covered the column while it changed, so there is nothing to show: swap at once. */
   instant: boolean;
   covered: boolean;
 }

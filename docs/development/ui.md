@@ -77,7 +77,7 @@ The batch button appears from two pending approvals on and counts all of them, b
 
 ## Moving between pages
 
-The chat, Mission Control, My Bots, Connect My Apps and settings stand side by side in that order (`SHELL_PAGES` in `web/src/lib/pager.ts`), and so do the settings pages, in the order of their navigation. Changing pages slides the old and the new one together, on phones and desktops alike (`layout/Pager.tsx`: `PagerPane` for pages that mount, `useAway` for the chat and the shell, which stay mounted). The navigation highlight uses the same spring (`glide` in `lib/motion.ts`), so it travels with the page. With reduced motion pages swap at once.
+The chat, Mission Control, My Bots, Connect My Apps and settings stand one below the other in that order (`SHELL_PAGES` in `web/src/lib/pager.ts`), and so do the settings pages, in the order of their navigation: the navigation is vertical, so pages move the same way as its highlight. Changing pages slides the old and the new one together, on phones and desktops alike (`layout/Pager.tsx`: `PagerPane` for pages that mount, `useAway` for the chat and the shell, which stay mounted). The navigation highlight uses the same spring (`glide` in `lib/motion.ts`), so it travels with the page. With reduced motion pages swap at once.
 
 A page stays mounted while it slides out, so an effect that corrects the route must first check that the address is still its own (as `useAutoSelect` does), and a page's window-level shortcuts must stop with `useIsPresent`.
 

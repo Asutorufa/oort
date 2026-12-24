@@ -107,8 +107,9 @@ svg.spinner { display: block; flex: none; }
 .app { display: grid; grid-template-columns: auto 1fr; height: 100vh; background: var(--bg-shell); }
 /* Its pages share one grid cell and slide past each other (layout/Pager). `clip`, not `hidden`:
    focusing something in a page that is still outside must not scroll the frame. */
-.view { min-width: 0; min-height: 0; overflow: clip; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 8px 0; }
-.view-pane { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.view { min-width: 0; min-height: 0; overflow: clip; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+/* The padding is the pane's, so the cards keep a gap between them while they slide. */
+.view-pane { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 8px 0; }
 .view-pane > * { flex: 1; min-height: 0; }
 .view-pane.gone { display: none; }
 /* The floating cards: the conversation and, beside it, the inspector. */

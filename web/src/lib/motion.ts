@@ -9,9 +9,9 @@ export const spring: Transition = { type: "spring", stiffness: 450, damping: 34,
 /** For small knobs and pills that should feel snappy. */
 export const snappy: Transition = { type: "spring", stiffness: 600, damping: 38, mass: 0.6 };
 /**
- * Whole pages sliding side by side, and the navigation highlight that travels with them: both use
+ * Whole pages sliding one after the other, and the navigation highlight that travels with them: both use
  * this one, so they move together. About 300ms to the eye. The rest limits are in percent of a page;
- * the default ones would let a wide page jump its last few pixels.
+ * the default ones would let a tall page jump its last few pixels.
  */
 export const glide: Transition = { type: "spring", stiffness: 240, damping: 28, mass: 1, restDelta: 0.05, restSpeed: 1 };
 export const fade: Transition = { duration: 0.16, ease: [0.2, 0, 0, 1] };

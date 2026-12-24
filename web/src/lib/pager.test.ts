@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nextSlide, offset, restingSlide } from "./pager.ts";
 
-test("pages stand to the side their position says", () => {
+test("pages stand above or below as their position says", () => {
   assert.equal(offset(0, 2), "-100%");
   assert.equal(offset(2, 2), "0%");
   assert.equal(offset(3, 2), "100%");
