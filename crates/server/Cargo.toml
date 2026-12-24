@@ -42,6 +42,7 @@ oort-skills = { path = "../skills" }
 oort-terminal = { path = "../terminal" }
 oort-tools = { path = "../tools" }
 oort-sandbox = { path = "../sandbox" }
+oort-share = { path = "../share" }
 oort-tray = { path = "../tray" }
 oort-workbench = { path = "../workbench" }
 oort-widgets = { path = "../widgets" }

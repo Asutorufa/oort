@@ -1,0 +1,19 @@
+[package]
+name = "oort-share"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Share formats: sanitized conversation snapshots, standalone HTML, portable bundles and PNG cards"
+
+[dependencies]
+oort-llm = { path = "../llm" }
+base64 = "0.22"
+chrono = { workspace = true }
+crc32fast = "1"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+pulldown-latex = "0.8.0"

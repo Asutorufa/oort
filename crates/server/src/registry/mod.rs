@@ -140,6 +140,8 @@ pub struct Registry {
     pub analytics: Arc<dyn AnalyticsStore>,
     /// Configuration backup and restore (#72).
     pub backup: Arc<dyn oort_storage::backup::ConfigBackupStore>,
+    /// Snapshots shared by link (#305).
+    pub shares: Arc<dyn oort_storage::shares::ShareStore>,
     /// Local SQLite storage & FTS5 indexing settings (#231).
     pub storage_settings: Arc<dyn oort_storage::storage_maintenance::StorageSettingsStore>,
     /// Persistent tool approval rules and optional reviewer settings.
@@ -281,6 +283,7 @@ pub trait Stores:
     + oort_storage::proactive::FollowUpStore
     + oort_storage::proactive::BotStateStore
     + oort_storage::proactive::DreamStore
+    + oort_storage::shares::ShareStore
     + 'static
 {
 }
@@ -318,6 +321,7 @@ impl<
         + oort_storage::proactive::FollowUpStore
         + oort_storage::proactive::BotStateStore
         + oort_storage::proactive::DreamStore
+        + oort_storage::shares::ShareStore
         + 'static,
 > Stores for T
 {
@@ -468,6 +472,7 @@ impl Registry {
             deliveries: DeliveryOptions::default(),
             analytics: store.clone(),
             backup: store.clone(),
+            shares: store.clone(),
             storage_settings: store.clone(),
             approval_rules: store.clone(),
             reviewer_model_dir: None,

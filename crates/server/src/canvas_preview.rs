@@ -5,7 +5,6 @@
 //! so scripts inside a Canvas execute in an opaque origin, matching the frontend's
 //! `<iframe sandbox="allow-scripts">` isolation.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -13,14 +12,11 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use oort_llm::{ContentPart, Message, Role, ToolResult};
+use oort_share::canvas::{CanvasSource, derive_versions};
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::api::ApiError;
-use crate::canvas;
 use crate::manager::SessionManager;
-use crate::session_tools::RENDER_CANVAS;
 
 pub(crate) fn routes() -> Router<Arc<SessionManager>> {
     Router::new().route("/sessions/{id}/canvas/preview/{canvas_id}", get(preview))
@@ -34,139 +30,6 @@ struct PreviewQuery {
     /// Optional theme hint (`light` | `dark`, default `light`).
     #[serde(default)]
     mode: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum CanvasSource {
-    Inline(String),
-    LiveFile { path: String, root: Option<String> },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct DerivedVersion {
-    title: String,
-    kind: String,
-    source: CanvasSource,
-}
-
-fn apply_patches(base: &str, patches: &[(&str, &str)]) -> String {
-    let mut content = base.to_string();
-    for &(search, replace) in patches {
-        if search.is_empty() {
-            continue;
-        }
-        if let Some(idx) = content.find(search) {
-            content.replace_range(idx..idx + search.len(), replace);
-        }
-    }
-    content
-}
-
-fn opt_nonempty<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-/// Replays `render_canvas` tool calls for `canvas_id` from a session's message history.
-fn derive_versions(messages: &[Message], canvas_id: &str) -> Vec<DerivedVersion> {
-    let mut results: HashMap<&str, &ToolResult> = HashMap::new();
-    for msg in messages {
-        if msg.role != Role::Tool {
-            continue;
-        }
-        for part in &msg.content {
-            if let ContentPart::ToolResult(r) = part {
-                results.insert(r.tool_call_id.as_str(), r);
-            }
-        }
-    }
-
-    let mut versions: Vec<DerivedVersion> = Vec::new();
-    for msg in messages {
-        if msg.role != Role::Assistant {
-            continue;
-        }
-        for part in &msg.content {
-            let ContentPart::ToolCall(call) = part else {
-                continue;
-            };
-            let res = results.get(call.id.as_str()).copied();
-            let (name, args) = match res.and_then(|r| r.ui_call.as_ref()) {
-                Some(ui) => (ui.name.as_str(), &ui.arguments),
-                None => (call.name.as_str(), &call.arguments),
-            };
-            if name != RENDER_CANVAS || res.is_some_and(|r| r.is_error) {
-                continue;
-            }
-            let Some(obj) = args.as_object() else {
-                continue;
-            };
-            if opt_nonempty(obj, "id") != Some(canvas_id) {
-                continue;
-            }
-
-            let prev = versions.last();
-            let title = opt_nonempty(obj, "title")
-                .map(str::to_string)
-                .or_else(|| prev.map(|p| p.title.clone()))
-                .unwrap_or_else(|| canvas_id.to_string());
-            let path = opt_nonempty(obj, "path").map(str::to_string);
-            let root = opt_nonempty(obj, "root").map(str::to_string);
-            let explicit_kind = opt_nonempty(obj, "kind")
-                .filter(|k| canvas::CANVAS_KINDS.contains(k))
-                .map(str::to_string);
-            let kind = explicit_kind
-                .or_else(|| {
-                    path.as_deref()
-                        .and_then(canvas::kind_for_path)
-                        .map(str::to_string)
-                })
-                .or_else(|| prev.map(|p| p.kind.clone()))
-                .unwrap_or_else(|| "html".to_string());
-
-            let content = obj.get("content").and_then(Value::as_str);
-            let patches: Vec<(&str, &str)> = obj
-                .get("patches")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            let rec = item.as_object()?;
-                            let s = rec.get("search")?.as_str()?;
-                            let r = rec.get("replace")?.as_str()?;
-                            (!s.is_empty()).then_some((s, r))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let source = if let Some(path) = path
-                && content.is_none()
-                && patches.is_empty()
-            {
-                CanvasSource::LiveFile { path, root }
-            } else if !patches.is_empty() && content.is_none() {
-                let prev_text = match prev.map(|p| &p.source) {
-                    Some(CanvasSource::Inline(s)) => s.as_str(),
-                    _ => "",
-                };
-                CanvasSource::Inline(apply_patches(prev_text, &patches))
-            } else if let Some(c) = content {
-                CanvasSource::Inline(c.to_string())
-            } else {
-                continue;
-            };
-
-            versions.push(DerivedVersion {
-                title,
-                kind,
-                source,
-            });
-        }
-    }
-    versions
 }
 
 fn escape_html(s: &str) -> String {
@@ -265,7 +128,8 @@ async fn preview(
     Query(q): Query<PreviewQuery>,
 ) -> Result<Response, ApiError> {
     let stored = m.store().load_state(&session_id).await?;
-    let versions = derive_versions(stored.state.messages(), &canvas_id);
+    let mut versions = derive_versions(stored.state.messages());
+    versions.retain(|v| v.canvas_id == canvas_id);
     if versions.is_empty() {
         return Err(ApiError::NotFound(format!(
             "canvas `{canvas_id}` not found"
@@ -283,11 +147,12 @@ async fn preview(
 
     let content = match &version.source {
         CanvasSource::Inline(s) => s.clone(),
-        CanvasSource::LiveFile { path, root } => {
+        CanvasSource::LiveFile(live) => {
             let ws = m.session_workspace_set(&session_id).await?;
-            let file = crate::canvas_file::read(ws.as_deref(), root.as_deref(), path, None)
-                .await
-                .map_err(ApiError::BadRequest)?;
+            let file =
+                crate::canvas_file::read(ws.as_deref(), live.root.as_deref(), &live.path, None)
+                    .await
+                    .map_err(ApiError::BadRequest)?;
             file.content.unwrap_or_default()
         }
     };
@@ -314,90 +179,6 @@ async fn preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oort_llm::ToolCall;
-    use serde_json::json;
-
-    #[test]
-    fn replays_content_and_patches_and_skips_errors() {
-        let msgs = vec![
-            Message::new(
-                Role::Assistant,
-                vec![ContentPart::ToolCall(ToolCall {
-                    id: "c1".into(),
-                    name: RENDER_CANVAS.into(),
-                    arguments: json!({
-                        "id": "demo",
-                        "title": "Demo",
-                        "kind": "html",
-                        "content": "<h1>v1</h1>"
-                    }),
-                    signature: None,
-                })],
-            ),
-            Message::new(
-                Role::Tool,
-                vec![ContentPart::ToolResult(ToolResult::ok(
-                    "c1",
-                    Some(RENDER_CANVAS),
-                    "ok",
-                ))],
-            ),
-            Message::new(
-                Role::Assistant,
-                vec![ContentPart::ToolCall(ToolCall {
-                    id: "c2".into(),
-                    name: RENDER_CANVAS.into(),
-                    arguments: json!({
-                        "id": "demo",
-                        "title": "Demo",
-                        "patches": [{ "search": "v1", "replace": "bad" }]
-                    }),
-                    signature: None,
-                })],
-            ),
-            Message::new(
-                Role::Tool,
-                vec![ContentPart::ToolResult(ToolResult::error(
-                    "c2",
-                    Some(RENDER_CANVAS),
-                    "failed",
-                ))],
-            ),
-            Message::new(
-                Role::Assistant,
-                vec![ContentPart::ToolCall(ToolCall {
-                    id: "c3".into(),
-                    name: RENDER_CANVAS.into(),
-                    arguments: json!({
-                        "id": "demo",
-                        "title": "Demo v2",
-                        "patches": [{ "search": "v1", "replace": "v2" }]
-                    }),
-                    signature: None,
-                })],
-            ),
-            Message::new(
-                Role::Tool,
-                vec![ContentPart::ToolResult(ToolResult::ok(
-                    "c3",
-                    Some(RENDER_CANVAS),
-                    "ok",
-                ))],
-            ),
-        ];
-
-        let versions = derive_versions(&msgs, "demo");
-        assert_eq!(versions.len(), 2);
-        assert_eq!(
-            versions[0].source,
-            CanvasSource::Inline("<h1>v1</h1>".into())
-        );
-        assert_eq!(versions[1].title, "Demo v2");
-        assert_eq!(
-            versions[1].source,
-            CanvasSource::Inline("<h1>v2</h1>".into())
-        );
-    }
 
     #[test]
     fn html_preview_injects_theme_and_oort_stub_into_full_doc() {

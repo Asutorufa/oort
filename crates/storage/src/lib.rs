@@ -46,6 +46,7 @@ pub mod project_docs;
 pub mod projects;
 pub mod sandbox;
 mod session_prefix;
+pub mod shares;
 mod skills;
 pub mod ssh_hosts;
 pub mod stickers;

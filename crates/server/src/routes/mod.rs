@@ -168,6 +168,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::projects_api::routes())
         .merge(crate::sandbox_api::routes())
         .merge(crate::session_mentions::routes())
+        .merge(crate::share::routes())
         .merge(crate::side_ask::routes())
         .merge(crate::ssh_api::routes())
         .merge(crate::stickers::api::routes())
@@ -177,6 +178,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::worktree_api::routes());
     let app = Router::new()
         .nest("/api", api)
+        .merge(crate::share::links::public_routes())
         .with_state(manager)
         .layer(TraceLayer::new_for_http());
     crate::web::mount(app, web_dist).layer(compression())
@@ -364,6 +366,12 @@ pub(super) struct ExportParams {
     include_thinking: bool,
     #[serde(default)]
     include_tools: bool,
+    /// First `seq` of each turn to include, separated by commas (`md` only; default: all).
+    #[serde(default)]
+    turns: Option<String>,
+    /// Removes credentials and local paths (`md` only).
+    #[serde(default)]
+    redact: bool,
 }
 
 /// `?format=json` (default): the debug export. `?format=md`: clean Markdown. Both download as
@@ -373,20 +381,23 @@ pub(super) async fn export_session(
     Path(id): Path<String>,
     axum::extract::Query(p): axum::extract::Query<ExportParams>,
 ) -> Result<axum::response::Response, ApiError> {
-    use crate::export_md::{content_disposition, file_stem};
+    use crate::export_md::content_disposition;
     use axum::http::header;
     use axum::response::IntoResponse;
+    use oort_share::file_stem;
     match p.format.as_deref().unwrap_or("json") {
         "md" | "markdown" => {
-            let (name, md) = m
-                .export_markdown(
-                    &id,
-                    crate::export_md::MarkdownOptions {
-                        include_thinking: p.include_thinking,
-                        include_tools: p.include_tools,
-                    },
-                )
-                .await?;
+            let turns = p
+                .turns
+                .map(|list| list.split(',').map(|s| s.trim().parse()).collect())
+                .transpose()
+                .map_err(|_| ApiError::BadRequest("`turns` must be numbers: 0,4,7".into()))?;
+            let opts = oort_share::markdown::MarkdownOptions {
+                include_thinking: p.include_thinking,
+                include_tools: p.include_tools,
+                turns,
+            };
+            let (name, md) = m.export_markdown(&id, opts, p.redact).await?;
             Ok((
                 [
                     (

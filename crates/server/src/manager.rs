@@ -437,7 +437,8 @@ impl SessionManager {
     pub async fn export_markdown(
         &self,
         id: &str,
-        opts: crate::export_md::MarkdownOptions,
+        opts: oort_share::markdown::MarkdownOptions,
+        redact: bool,
     ) -> Result<(String, String), ApiError> {
         let stored = self.store.load_state(id).await?;
         let cfg = session_settings(&stored.meta)?;
@@ -452,28 +453,25 @@ impl SessionManager {
             None => None,
         };
         let meta = &stored.meta;
-        // What the bot sent by itself reads as its own words.
-        let mut messages = stored.state.messages().to_vec();
-        for (seq, tag) in self.registry.proactive.message_tags(id).await? {
-            if let Some(m) = messages.get_mut(seq) {
-                *m = oort_llm::Message::assistant(tag.text);
-            }
-        }
-        let md = crate::export_md::render(
-            &crate::export_md::Header {
+        let messages = crate::share::shown_messages(self, id, stored.state.messages()).await?;
+        let clean = match redact {
+            true => Some(crate::share::sanitizer(self, Some(id), true).await?),
+            false => None,
+        };
+        let md = oort_share::markdown::render(
+            &oort_share::markdown::Header {
                 title: &meta.title,
                 model: &meta.model,
                 provider: provider.as_deref(),
                 created_at: meta.created_at,
                 updated_at: meta.updated_at,
+                now: crate::now_ms(),
             },
             &messages,
-            opts,
+            &opts,
+            clean.as_ref(),
         );
-        Ok((
-            format!("{}.md", crate::export_md::file_stem(&meta.title)),
-            md,
-        ))
+        Ok((format!("{}.md", oort_share::file_stem(&meta.title)), md))
     }
 
     pub async fn export(&self, id: &str) -> Result<SessionExport, ApiError> {

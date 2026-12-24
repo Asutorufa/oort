@@ -851,3 +851,4 @@ pub(crate) async fn provider_crud_masks_secrets_and_tests_connectivity() {
 
 mod more;
 mod private;
+mod share;

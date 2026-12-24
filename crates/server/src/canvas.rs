@@ -5,9 +5,8 @@
 //! Everything here is deterministic: the schema is frozen into the session's tool catalog and
 //! canvas state/version history is derived directly from append-only `tool_call` payloads.
 
+pub use oort_share::canvas::{CANVAS_KINDS, kind_for_path};
 use serde_json::{Value, json};
-
-pub const CANVAS_KINDS: [&str; 4] = ["html", "svg", "mermaid", "markdown"];
 
 pub const DESCRIPTION: &str = r#"Render or incrementally update a standalone interactive Canvas artifact in the side pane.
 
@@ -82,21 +81,6 @@ pub struct ValidatedCanvas<'a> {
     /// A live workspace file (with `kind` inferred from it when not given).
     pub path: Option<&'a str>,
     pub root: Option<&'a str>,
-}
-
-/// The canvas kind of a file, from its extension.
-pub fn kind_for_path(path: &str) -> Option<&'static str> {
-    let ext = std::path::Path::new(path.trim())
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "html" | "htm" => Some("html"),
-        "svg" => Some("svg"),
-        "mmd" | "mermaid" => Some("mermaid"),
-        "md" | "markdown" => Some("markdown"),
-        _ => None,
-    }
 }
 
 fn opt_str<'a>(
