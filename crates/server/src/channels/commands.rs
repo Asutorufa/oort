@@ -14,7 +14,7 @@ use crate::api::{ApiError, CreateSessionRequest, InputRequest, PendingApproval};
 use crate::manager::SessionManager;
 
 /// Name, arguments, and what it does.
-const COMMANDS: [(&str, &str, &str); 19] = [
+const COMMANDS: [(&str, &str, &str); 20] = [
     ("new", "<prompt>", "Start a session here"),
     (
         "sessions",
@@ -51,6 +51,11 @@ const COMMANDS: [(&str, &str, &str); 19] = [
     ("approve", "[number]", "Approve a waiting tool call"),
     ("deny", "[number] [reason]", "Deny a waiting tool call"),
     ("answer", "<text>", "Answer a question"),
+    (
+        "proactive",
+        "[on|off|cancel <number>]",
+        "Whether the bot may write here first",
+    ),
     ("help", "", "List the commands"),
     // Also sent by platforms when a chat is opened.
     ("start", "", ""),
@@ -106,6 +111,7 @@ pub(super) async fn run(chat: &mut Chat<'_>, cmd: &str) -> Result<InboundOutcome
         "preset" => return pickers::preset(chat, rest).await,
         "project" => return pickers::project(chat, rest).await,
         "agent" => return pickers::agent(chat, rest).await,
+        "proactive" => return Ok(say(super::outreach::run(chat, rest).await?, None)),
         "unbind" | "status" | "usage" | "model" | "compact" | "retry" | "stop" | "approve"
         | "deny" | "answer" => {}
         _ => return Ok(say(help(), None)),

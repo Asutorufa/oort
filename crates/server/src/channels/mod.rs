@@ -27,6 +27,7 @@ pub mod dispatch;
 mod events;
 pub mod inbound;
 pub mod media;
+mod outreach;
 mod pickers;
 mod presence;
 pub mod proactive;

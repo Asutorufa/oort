@@ -14,6 +14,7 @@ pub mod triggers;
 
 pub use cron::{Cron, parse_zone};
 pub use run::{RunRequest, RunResult};
+pub(crate) use schedules::merged;
 
 use std::sync::{Arc, Weak};
 
@@ -75,7 +76,7 @@ pub async fn start(manager: &Arc<SessionManager>) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn every<F, Fut>(manager: Weak<SessionManager>, secs: u64, f: F)
+pub(crate) async fn every<F, Fut>(manager: Weak<SessionManager>, secs: u64, f: F)
 where
     F: Fn(Arc<SessionManager>) -> Fut,
     Fut: Future<Output = ()>,

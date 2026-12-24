@@ -523,7 +523,7 @@ impl ScheduleBody {
 }
 
 /// The stored record with the fields of a `PATCH` replaced.
-pub(super) fn merged<T: serde::de::DeserializeOwned>(
+pub(crate) fn merged<T: serde::de::DeserializeOwned>(
     current: &impl Serialize,
     patch: Value,
 ) -> Result<T, ApiError> {

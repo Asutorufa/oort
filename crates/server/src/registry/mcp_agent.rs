@@ -209,7 +209,9 @@ impl Registry {
         }
         // Reactions in the chat the session is, or later gets, bound to (#288). Private chats
         // cannot be bound to one.
-        if discovery && !sel.private {
+        use crate::proactive::tools::Offer;
+        let deciding = matches!(sel.outreach, Offer::Decide | Offer::Dream);
+        if discovery && !sel.private && !deciding {
             let target = sel
                 .runtime
                 .as_ref()
@@ -218,6 +220,13 @@ impl Registry {
                 Namespace::None,
                 Arc::new(crate::channels::react::executor(target)),
             );
+        }
+        if let Some(tools) = crate::proactive::tools::executor(
+            sel.outreach,
+            self,
+            sel.runtime.as_ref().map(|r| r.session_id.as_str()),
+        ) {
+            b = b.add(Namespace::None, Arc::new(tools));
         }
         // Read-only knowledge-base tools over the session's project (#109).
         if let Some(scope) = &sel.project_docs {
@@ -638,6 +647,9 @@ impl Registry {
                     memory: cfg.memory.clone(),
                     private: oort_agent::is_private_session(session_id),
                     native_web_search: false,
+                    outreach: crate::proactive::tools::Offer::of(
+                        state.tool_snapshot().unwrap_or_default(),
+                    ),
                 },
                 false,
             )

@@ -1,5 +1,6 @@
 //! Server and per-session configuration.
 
+use crate::proactive::tools::Offer;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -382,6 +383,10 @@ pub struct PrefixSource {
     pub widgets: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sticker_packs: Option<Vec<String>>,
+    /// What a bot is alone with itself for here (#293), e.g. to decide whether to write to a
+    /// chat first.
+    #[serde(default, skip_serializing_if = "Offer::is_nothing")]
+    pub outreach: Offer,
 }
 
 impl SessionConfig {

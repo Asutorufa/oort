@@ -231,7 +231,8 @@ export function CommitInput({ value, onCommit, label, prefix, suffix, mono = tru
   );
 }
 
-export function CommitText({ value, onCommit, label, mono }: { value: string; onCommit: (v: string) => void; label: string; mono?: boolean }) {
+/** Left empty, it goes back to what it was unless it is `clearable`. */
+export function CommitText({ value, onCommit, label, mono, clearable }: { value: string; onCommit: (v: string) => void; label: string; mono?: boolean; clearable?: boolean }) {
   const [draft, setDraft] = useDraft(value);
   return (
     <textarea
@@ -240,7 +241,7 @@ export function CommitText({ value, onCommit, label, mono }: { value: string; on
       aria-label={label}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => draft.trim() !== value.trim() && (draft.trim() ? onCommit(draft.trim()) : setDraft(value))}
+      onBlur={() => draft.trim() !== value.trim() && (draft.trim() || clearable ? onCommit(draft.trim()) : setDraft(value))}
     />
   );
 }
@@ -287,6 +288,21 @@ export function BudgetInput({ value, onCommit }: { value?: number | null; onComm
       }}
     />
   );
+}
+
+const ZONES: string[] = (() => {
+  try {
+    const all = Intl.supportedValuesOf("timeZone");
+    return all.includes("UTC") ? all : ["UTC", ...all];
+  } catch {
+    return ["UTC"];
+  }
+})();
+
+export function ZoneSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const t = useT();
+  const zones = ZONES.includes(value) ? ZONES : [value, ...ZONES];
+  return <Select className="mono" value={value} onChange={onChange} ariaLabel={t("sched.zone")} options={zones.map((z) => ({ value: z, label: z }))} />;
 }
 
 const POLICIES: ToolPolicy[] = ["none", "read_only", "approval_rules"];
