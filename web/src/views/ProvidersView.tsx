@@ -282,13 +282,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
             <header className="pf-head">
               <div>
                 <h2>{current ? current.name : t("prov.add")}</h2>
-                <p>
-                  {current
-                    ? isMock
-                      ? `Mock · ${t("prov.sub.mock")}`
-                      : `${vendorName} · ${proto.label}`
-                    : t("prov.addSub")}
-                </p>
+                {(isMock || !current) && <p>{current ? `Mock · ${t("prov.sub.mock")}` : t("prov.addSub")}</p>}
               </div>
               <div className="pf-head-aside">
                 <span className="pf-status">{form.is_enabled ? t("common.enabled") : t("common.disabled")}</span>
@@ -297,28 +291,36 @@ export function ProvidersView({ selected }: { selected: string | null }) {
             </header>
             <ErrorBar error={error} onDismiss={() => setError(null)} />
 
-            {!isMock && (
+            {current && !isMock && (
+              <div className="pf-type">
+                <span className="vendor-row-logo">
+                  <ProviderIcon vendor={form.vendor} size={18} />
+                </span>
+                <span className="vendor-row-text">
+                  <span className="vendor-row-name">{vendorName}</span>
+                  <span className="vendor-row-host">{proto.label}</span>
+                </span>
+                <span className="pf-type-note">{t("prov.typeLocked")}</span>
+              </div>
+            )}
+            {!current && (
               <div className="pf-vendor">
-                <VendorPicker value={form.vendor} name={vendorName} locked={!!current} catalog={catalog} onCatalog={setCatalog} onPick={selectVendor} />
+                <VendorPicker value={form.vendor} name={vendorName} catalog={catalog} onCatalog={setCatalog} onPick={selectVendor} />
                 <Collapse open={preset.protocols.length > 1}>
                   <div className="pf-protocol-bar">
-                    <Label hint={current ? <span className="field-hint">{t("prov.protocolLocked")}</span> : undefined}>
-                      {t("prov.protocol")}
-                    </Label>
+                    <Label>{t("prov.protocol")}</Label>
                     <SegmentedControl<ProviderKind>
                       full
                       ariaLabel={t("prov.protocol")}
                       value={form.kind}
-                      onChange={(k) => !current && selectProtocol(k)}
+                      onChange={selectProtocol}
                       options={preset.protocols.map((p) => ({
                         value: p.kind,
                         label: p.recommended ? `${p.label} (${t("prov.protocolRecommended")})` : p.label,
-                        disabled: !!current && p.kind !== form.kind,
                       }))}
                     />
                   </div>
                 </Collapse>
-                {current && <p className="pf-note">{t("prov.kindLockedNote")}</p>}
               </div>
             )}
 

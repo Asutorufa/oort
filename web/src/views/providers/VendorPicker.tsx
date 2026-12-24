@@ -10,13 +10,11 @@ import { spring } from "../../lib/motion";
 import { VendorDialog } from "./VendorDialog";
 import { popularVendors } from "./vendorSearch";
 
-/** The vendor of a provider: the built-in ones, and a tile that opens everything models.dev lists. */
-export function VendorPicker({ value, name, locked, catalog, onCatalog, onPick }: {
+/** The vendor of a new provider: the built-in ones, and a tile that opens everything models.dev lists. */
+export function VendorPicker({ value, name, catalog, onCatalog, onPick }: {
   value: Vendor;
   /** What to call `value` when it is not built in. */
   name: string;
-  /** Saved providers keep their vendor. */
-  locked: boolean;
   catalog: CatalogVendors | null;
   onCatalog: (c: CatalogVendors) => void;
   onPick: (v: Vendor) => void;
@@ -36,10 +34,8 @@ export function VendorPicker({ value, name, locked, catalog, onCatalog, onPick }
               key={v.id}
               type="button"
               aria-pressed={on}
-              disabled={locked && !on}
               className={`kind-tile ${on ? "on" : ""}`}
               onClick={() => onPick(v.id)}
-              title={locked && !on ? t("prov.kindLocked") : undefined}
             >
               {on && ring}
               <span className="kind-tile-icon">
@@ -51,16 +47,14 @@ export function VendorPicker({ value, name, locked, catalog, onCatalog, onPick }
           );
         })}
         {/* The chosen one takes the tile's place, so the choice is always seen among the others. */}
-        {(other || !locked) && (
-          <button type="button" className={`kind-tile ${other ? "on" : ""}`} aria-pressed={other} aria-haspopup={locked ? undefined : "dialog"} onClick={() => !locked && setOpen(true)}>
-            {other && ring}
-            <span className="kind-tile-icon vendor-more-icons">
-              {other ? <ProviderIcon vendor={value} size={20} /> : popularVendors(catalog?.vendors ?? []).slice(0, 4).map((v) => <ProviderIcon key={v.id} vendor={v.id} size={16} />)}
-            </span>
-            <span className="kind-tile-name">{other ? name : t("cat.more")}</span>
-            <span className="kind-tile-sub">{other ? (locked ? null : t("cat.change")) : catalog && t("cat.count", { count: fmt.number(catalog.vendors.length) })}</span>
-          </button>
-        )}
+        <button type="button" className={`kind-tile ${other ? "on" : ""}`} aria-pressed={other} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          {other && ring}
+          <span className="kind-tile-icon vendor-more-icons">
+            {other ? <ProviderIcon vendor={value} size={20} /> : popularVendors(catalog?.vendors ?? []).slice(0, 4).map((v) => <ProviderIcon key={v.id} vendor={v.id} size={16} />)}
+          </span>
+          <span className="kind-tile-name">{other ? name : t("cat.more")}</span>
+          <span className="kind-tile-sub">{other ? t("cat.change") : catalog && t("cat.count", { count: fmt.number(catalog.vendors.length) })}</span>
+        </button>
       </div>
       {createPortal(
         <AnimatePresence>
