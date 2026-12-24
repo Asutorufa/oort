@@ -15,7 +15,7 @@ import { useT } from "../../i18n";
 import { useOpenInCanvas } from "../canvas/context";
 import { fade, spring, tap } from "../../lib/motion";
 import { token, useTheme } from "../../theme/ThemeProvider";
-import { loadMermaid, mermaidLabelConfig } from "../../lib/mermaid";
+import { loadMermaid } from "../../lib/mermaid";
 import { copyText } from "../common";
 import { Collapse, SegmentedControl } from "../ui";
 
@@ -74,13 +74,12 @@ function parseRgb(color: string): [number, number, number, number] | null {
   const m = color.match(
     /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i,
   );
-  if (!m) return null;
-  return [
-    Number(m[1]),
-    Number(m[2]),
-    Number(m[3]),
-    m[4] === undefined ? 1 : Number(m[4]),
-  ];
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+  // Colors Mermaid derives in CSS (`color-mix()`, relative colors) compute to `color(srgb r g b / a)`.
+  const c = color.match(/^color\(srgb\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
+  if (!c) return null;
+  const channel = (v: string) => Math.max(0, Math.min(1, Number(v) || 0)) * 255;
+  return [channel(c[1]), channel(c[2]), channel(c[3]), c[4] === undefined ? 1 : Number(c[4]) || 0];
 }
 
 function relativeLuminance(r: number, g: number, b: number): number {
@@ -162,9 +161,11 @@ function buildThemeVariables(dark: boolean) {
   const accent = token("--accent") || (dark ? "#5FA987" : "#2F6B52");
 
   return {
-    background: "transparent",
+    // Mermaid picks readable label colors from the backgrounds, so they are the real ones.
+    background: surface,
     darkMode: dark,
-    fontFamily: "var(--font-sans, Inter, system-ui, sans-serif)",
+    // The resolved family: Mermaid drops `var()` here and falls back to its own font.
+    fontFamily: token("--font") || "Inter, system-ui, sans-serif",
     fontSize: "13px",
     primaryColor: surface,
     primaryTextColor: text,
@@ -288,7 +289,6 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
           suppressErrorRendering: true,
           theme: "base",
           themeVariables: buildThemeVariables(mode === "dark"),
-          ...mermaidLabelConfig(),
         });
         await mermaid.parse(code);
         const { svg: rendered } = await mermaid.render(renderId, code);

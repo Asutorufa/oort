@@ -23,7 +23,7 @@ import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
-import { loadMermaid, mermaidLabelConfig } from "../../lib/mermaid";
+import { loadMermaid } from "../../lib/mermaid";
 import { Popover, SegmentedControl, Select } from "../ui";
 import {
   canvasExtension,
@@ -276,7 +276,9 @@ export function CanvasPane({
           suppressErrorRendering: true,
           theme: "base",
           themeVariables: {
-            background: "transparent",
+            // Mermaid picks readable label colors from the backgrounds, so they are the real ones.
+            background: themeTokens.bg,
+            edgeLabelBackground: themeTokens.bg,
             darkMode: mode === "dark",
             primaryColor: themeTokens.surface,
             primaryTextColor: themeTokens.text,
@@ -288,7 +290,6 @@ export function CanvasPane({
             activeTaskBkgColor: themeTokens.accent,
             activeTaskBorderColor: themeTokens.accent,
           },
-          ...mermaidLabelConfig(),
         });
         await mermaid.parse(content);
         const { svg } = await mermaid.render(renderId, content);
