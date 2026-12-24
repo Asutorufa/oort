@@ -20,6 +20,7 @@ pub mod openai;
 pub mod openai_responses;
 pub mod router;
 pub mod sse;
+mod thinking;
 pub mod types;
 pub mod vendor;
 

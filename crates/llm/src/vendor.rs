@@ -11,7 +11,7 @@ use crate::Error;
 use crate::gateway::GatewayState;
 use crate::http::insert_header;
 use crate::models::WireProtocol;
-use crate::types::{ClientIdentity, ReasoningEffort, ServerToolConfig, Vendor};
+use crate::types::{ClientIdentity, ServerToolConfig, Vendor};
 
 pub const ZAI_BASE_URL: &str = "https://api.z.ai/api/paas/v4";
 pub const ZAI_CN_BASE_URL: &str = "https://open.bigmodel.cn/api/paas/v4";
@@ -124,6 +124,8 @@ impl ServiceTier {
 /// Client-level settings beyond URL, key and model. Vendors ignore what does not apply.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderOptions {
+    /// The models.dev provider, for one without a [`Vendor`] of its own.
+    pub catalog_id: Option<String>,
     pub identity: ClientIdentity,
     pub auth: AuthStyle,
     /// Command Code Zero Data Retention: sends `x-cmd-zdr: 1` and refuses server tools.
@@ -277,18 +279,6 @@ pub(crate) fn model_name(model: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Models that answer HTTP 400 when asked not to think: GLM-5.3 and MiniMax M3.1-Flash, on the
-/// vendors that serve them.
-pub(crate) fn forces_thinking(vendor: Vendor, model: &str) -> bool {
-    let name = model_name(model);
-    let hosted = matches!(
-        vendor,
-        Vendor::CommandCode | Vendor::OpencodeZen | Vendor::OpencodeGo
-    );
-    ((vendor == Vendor::Zai || hosted) && name.starts_with("glm-5.3"))
-        || ((vendor == Vendor::Minimax || hosted) && is_minimax_flash(model))
-}
-
 pub(crate) fn is_minimax_flash(model: &str) -> bool {
     model_name(model).starts_with("minimax-m3.1-flash")
 }
@@ -296,49 +286,4 @@ pub(crate) fn is_minimax_flash(model: &str) -> bool {
 /// MiniMax rejects `top_p` outside `(0, 1]`.
 pub(crate) fn minimax_top_p(top_p: Option<f32>) -> Option<f32> {
     top_p.filter(|p| *p > 0.0).map(|p| p.min(1.0))
-}
-
-/// The wire value of an effort level, mapped to one the vendor accepts.
-pub(crate) fn effort_str(vendor: Vendor, effort: ReasoningEffort) -> &'static str {
-    use ReasoningEffort::{High, Low, Max, Medium, XHigh};
-    match vendor {
-        Vendor::Zai => match effort {
-            Low => "low",
-            Medium | High => "high",
-            XHigh | Max => "max",
-        },
-        Vendor::Minimax => match effort {
-            Low => "low",
-            Medium => "medium",
-            High => "high",
-            XHigh => "xhigh",
-            Max => "max",
-        },
-        Vendor::Openai | Vendor::Azure | Vendor::Openrouter => match effort {
-            Low => "low",
-            Medium => "medium",
-            High => "high",
-            XHigh | Max => "xhigh",
-        },
-        _ => match effort {
-            Low => "low",
-            Medium => "medium",
-            High | XHigh | Max => "high",
-        },
-    }
-}
-
-/// [`effort_str`] for the Responses API, where GPT-6 models have a level above `xhigh`; Chat
-/// Completions rejects it.
-pub(crate) fn responses_effort(
-    vendor: Vendor,
-    model: &str,
-    effort: ReasoningEffort,
-) -> &'static str {
-    let gpt6 =
-        matches!(vendor, Vendor::Openai | Vendor::Azure) && model_name(model).starts_with("gpt-6");
-    match effort {
-        ReasoningEffort::Max if gpt6 => "max",
-        e => effort_str(vendor, e),
-    }
 }

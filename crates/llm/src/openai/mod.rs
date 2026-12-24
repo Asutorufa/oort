@@ -10,18 +10,18 @@ use crate::error::extract_error_message_from_value;
 use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
 use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
 use crate::kimi_formula::KimiFormulaClient;
-use crate::models::{ModelInfo, parse_model_list};
+use crate::models::{ModelInfo, WireProtocol, parse_model_list};
 use crate::openai_responses::{merge_extra_body, parse_url_citation};
 use crate::sse::parse_sse_stream;
+use crate::thinking::{Choice, Plan};
 use crate::types::{
     CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource,
-    ImageSource, Message, PromptCacheConfig, ReasoningEffort, Role, ServerToolConfig, StopReason,
-    StreamEvent, ThinkingConfig, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor,
-    apply_title_request, extract_domain, parse_tool_arguments, title_of,
+    ImageSource, Message, PromptCacheConfig, Role, ServerToolConfig, StopReason, StreamEvent,
+    ThinkingConfig, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor, apply_title_request,
+    extract_domain, parse_tool_arguments, title_of,
 };
 use crate::vendor::{
-    ProviderOptions, ServiceTier, effort_str, forces_thinking, is_minimax_flash, minimax_top_p,
-    split_query, with_query,
+    ProviderOptions, ServiceTier, is_minimax_flash, minimax_top_p, split_query, with_query,
 };
 
 pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
@@ -158,6 +158,14 @@ impl OpenAIClient {
         Ok(apply_headers(builder, &headers))
     }
 
+    fn post_chat(&self, request: &ChatRequest) -> Result<reqwest::RequestBuilder, Error> {
+        self.post(
+            self.chat_completions_url(),
+            request.client_identity.as_ref(),
+            cache_key(request),
+        )
+    }
+
     /// Kimi's Formula tools / Fibers API with this client's endpoint and key.
     pub fn kimi_formula(&self) -> KimiFormulaClient {
         KimiFormulaClient::new(&self.api_key)
@@ -242,10 +250,31 @@ impl OpenAIClient {
         })
     }
 
+    fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
+        Ok(Plan::new(
+            WireProtocol::OpenaiChat,
+            self.vendor,
+            &self.options,
+            self.base_url(),
+            request.resolve_model(&self.model)?,
+            request.thinking.as_ref(),
+        ))
+    }
+
+    #[cfg(test)]
     pub(crate) fn build_request_body(
         &self,
         request: &ChatRequest,
         stream: bool,
+    ) -> Result<OpenAIChatRequest, Error> {
+        self.request_body(request, stream, self.thinking(request)?.choice())
+    }
+
+    fn request_body(
+        &self,
+        request: &ChatRequest,
+        stream: bool,
+        choice: Choice,
     ) -> Result<OpenAIChatRequest, Error> {
         let model = request.resolve_model(&self.model)?.to_string();
         let (system, non_system) = request.split_system_messages();
@@ -384,10 +413,10 @@ impl OpenAIClient {
             reasoning_effort,
             thinking,
             reasoning_split,
-        } = chat_thinking(self.vendor, &model, request.thinking.as_ref());
+        } = chat_thinking(self.vendor, &model, choice, request.thinking.as_ref());
         // OpenAI-style reasoning models reject sampling parameters; GLM, MiniMax and Kimi do not.
         let keeps_sampling = matches!(self.vendor, Vendor::Zai | Vendor::Minimax | Vendor::Kimi);
-        let sampling = keeps_sampling || reasoning_effort.is_none();
+        let sampling = keeps_sampling || matches!(reasoning_effort, None | Some("none"));
         let top_p = if self.vendor == Vendor::Minimax {
             minimax_top_p(request.top_p)
         } else {
@@ -439,12 +468,22 @@ impl OpenAIClient {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn build_request_json(
         &self,
         request: &ChatRequest,
         stream: bool,
     ) -> Result<Value, Error> {
-        let body = self.build_request_body(request, stream)?;
+        self.request_json(request, stream, self.thinking(request)?.choice())
+    }
+
+    fn request_json(
+        &self,
+        request: &ChatRequest,
+        stream: bool,
+        thinking: Choice,
+    ) -> Result<Value, Error> {
+        let body = self.request_body(request, stream, thinking)?;
         let mut val = serde_json::to_value(body)?;
         apply_title_request(self.vendor, request, &mut val);
         merge_extra_body(&mut val, self.extra_body.as_ref());
@@ -469,32 +508,30 @@ impl Attach for OpenAIClient {
 
 impl LlmClient for OpenAIClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
-        let body = self.build_request_json(&request, false)?;
-        let req_builder = self
-            .post(
-                self.chat_completions_url(),
-                request.client_identity.as_ref(),
-                cache_key(&request),
-            )?
-            .json(&body);
-
-        let resp = send(req_builder, &self.options).await?;
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, false, thinking),
+                |body| Ok(self.post_chat(&request)?.json(body)),
+            )
+            .await?;
         let api_resp: OpenAIChatResponse = resp.json().await?;
         parse_chat_response(api_resp)
     }
 
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, Error> {
-        let body = self.build_request_json(&request, true)?;
-        let req_builder = self
-            .post(
-                self.chat_completions_url(),
-                request.client_identity.as_ref(),
-                cache_key(&request),
-            )?
-            .header("Accept", "text/event-stream")
-            .json(&body);
-
-        let resp = send(req_builder, &self.options).await?;
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, true, thinking),
+                |body| {
+                    let post = self.post_chat(&request)?;
+                    Ok(post.header("Accept", "text/event-stream").json(body))
+                },
+            )
+            .await?;
         let sse = parse_sse_stream(bytes_stream(resp));
         Ok(Box::pin(openai_sse_to_events(
             sse,

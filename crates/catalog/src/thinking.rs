@@ -52,6 +52,8 @@ pub struct ReasoningOption {
 /// What a model lets a request choose.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThinkingSupport {
+    /// Whether it thinks at all.
+    pub thinks: bool,
     /// Weakest first; empty when there is nothing to choose.
     pub levels: Vec<Level>,
     /// Takes `none` as a level.
@@ -62,7 +64,10 @@ pub struct ThinkingSupport {
 
 impl ThinkingSupport {
     pub(crate) fn of(options: &[ReasoningOption]) -> Self {
-        let mut out = Self::default();
+        let mut out = Self {
+            thinks: true,
+            ..Self::default()
+        };
         for option in options {
             match option.kind.as_str() {
                 "toggle" => out.toggle = true,

@@ -9,6 +9,7 @@ description = "HTTP-based Rust LLM API clients for OpenAI, Gemini, and Anthropic
 [dependencies]
 bytes = { workspace = true }
 futures-util = { workspace = true }
+oort-catalog = { path = "../catalog" }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -9,18 +9,19 @@ use crate::Error;
 use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
 use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
-use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
-use crate::models::ModelInfo;
+use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url};
+use crate::models::{ModelInfo, WireProtocol};
 use crate::openai::{
     DEFAULT_OPENAI_BASE_URL, cache_key, extract_openai_cache_fields, fetch_openai_models, model_ids,
 };
 use crate::sse::parse_sse_stream;
+use crate::thinking::{Choice, Plan};
 use crate::types::{
     ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource, ImageSource,
     Message, Role, ServerToolConfig, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition,
     Usage, Vendor, apply_title_request, extract_domain, parse_tool_arguments, title_of,
 };
-use crate::vendor::{ProviderOptions, responses_effort, split_query, with_query};
+use crate::vendor::{ProviderOptions, split_query, with_query};
 
 /// HTTP client for the OpenAI Responses API (`/v1/responses`).
 #[derive(Debug, Clone)]
@@ -123,10 +124,31 @@ impl OpenAIResponsesClient {
         Ok(apply_headers(builder, &headers))
     }
 
+    pub(crate) fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
+        Ok(Plan::new(
+            WireProtocol::OpenaiResponses,
+            self.vendor,
+            &self.options,
+            normalize_base_url(&self.base_url, DEFAULT_OPENAI_BASE_URL),
+            request.resolve_model(&self.model)?,
+            request.thinking.as_ref(),
+        ))
+    }
+
+    #[cfg(test)]
     pub(crate) fn build_request_body(
         &self,
         request: &ChatRequest,
         stream: bool,
+    ) -> Result<ResponsesApiRequest, Error> {
+        self.request_body(request, stream, self.thinking(request)?.choice())
+    }
+
+    fn request_body(
+        &self,
+        request: &ChatRequest,
+        stream: bool,
+        thinking: Choice,
     ) -> Result<ResponsesApiRequest, Error> {
         let model = request.resolve_model(&self.model)?.to_string();
         let (instructions, non_system) = request.split_system_messages();
@@ -178,19 +200,22 @@ impl OpenAIResponsesClient {
             return Err(compat_needs_chat());
         }
 
-        let thinking = request.thinking.as_ref();
-        let thinks = thinking.is_some_and(|t| t.enabled);
-        // DeepSeek thinks unless told not to; elsewhere "off" sends nothing.
+        let thinks = thinking.thinks();
         let reasoning = match thinking {
-            Some(t) if t.enabled => Some(ResponsesReasoningConfig {
-                effort: t.effort.map(|e| responses_effort(self.vendor, &model, e)),
+            Choice::On | Choice::Level(_) => Some(ResponsesReasoningConfig {
+                effort: thinking.effort(),
                 summary: Some("auto"),
             }),
-            Some(_) if self.vendor == Vendor::Deepseek => Some(ResponsesReasoningConfig {
+            Choice::None => Some(ResponsesReasoningConfig {
                 effort: Some("none"),
                 summary: None,
             }),
-            _ => None,
+            // DeepSeek thinks unless told not to; elsewhere there is no way to say it.
+            Choice::Off if self.vendor == Vendor::Deepseek => Some(ResponsesReasoningConfig {
+                effort: Some("none"),
+                summary: None,
+            }),
+            Choice::Off | Choice::Omit => None,
         };
 
         let (prompt_cache_key, prompt_cache_retention) =
@@ -213,12 +238,22 @@ impl OpenAIResponsesClient {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn build_request_json(
         &self,
         request: &ChatRequest,
         stream: bool,
     ) -> Result<Value, Error> {
-        let body = self.build_request_body(request, stream)?;
+        self.request_json(request, stream, self.thinking(request)?.choice())
+    }
+
+    fn request_json(
+        &self,
+        request: &ChatRequest,
+        stream: bool,
+        thinking: Choice,
+    ) -> Result<Value, Error> {
+        let body = self.request_body(request, stream, thinking)?;
         let mut val = serde_json::to_value(body)?;
         apply_title_request(self.vendor, request, &mut val);
         if let Some(threshold) = self.options.compact_threshold {
@@ -249,22 +284,30 @@ impl Attach for OpenAIResponsesClient {
 
 impl LlmClient for OpenAIResponsesClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
-        let body = self.build_request_json(&request, false)?;
-        let req_builder = self.post(&request)?.json(&body);
-
-        let resp = send(req_builder, &self.options).await?;
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, false, thinking),
+                |body| Ok(self.post(&request)?.json(body)),
+            )
+            .await?;
         let api_resp: ResponsesApiResponse = resp.json().await?;
         parse_responses_body(api_resp)
     }
 
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, Error> {
-        let body = self.build_request_json(&request, true)?;
-        let req_builder = self
-            .post(&request)?
-            .header("Accept", "text/event-stream")
-            .json(&body);
-
-        let resp = send(req_builder, &self.options).await?;
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, true, thinking),
+                |body| {
+                    let post = self.post(&request)?;
+                    Ok(post.header("Accept", "text/event-stream").json(body))
+                },
+            )
+            .await?;
         let sse = parse_sse_stream(bytes_stream(resp));
         Ok(Box::pin(responses_sse_to_events(sse)))
     }

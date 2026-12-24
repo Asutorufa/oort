@@ -74,7 +74,9 @@ async fn test_openai_chat_with_tools_and_thinking() {
             json!({"type": "object", "properties": {"city": {"type": "string"}}}),
         )])
         .with_tool_choice(ToolChoice::Auto)
-        .with_thinking(crate::ThinkingConfig::with_effort(ReasoningEffort::Medium));
+        .with_thinking(crate::ThinkingConfig::with_effort(
+            crate::ReasoningEffort::Medium,
+        ));
 
     let resp = client.chat(req).await.unwrap();
     mock.assert_async().await;

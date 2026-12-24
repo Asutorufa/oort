@@ -79,15 +79,20 @@ impl Catalog {
     /// What `model` can be asked about thinking; `None` when that is not known.
     pub fn thinking(&self, provider: Option<&str>, model: &str) -> Option<ThinkingSupport> {
         let support = |m: &Model| m.reasoning_options.as_deref().map(ThinkingSupport::of);
+        let maker = || self.by_maker(model).and_then(support);
         if let Some(m) = provider.and_then(|p| self.model(p, model)) {
-            // Listed, but not as a model that thinks: there is nothing to choose.
-            return support(m).or_else(|| (!m.reasoning).then(ThinkingSupport::default));
+            if !m.reasoning {
+                return Some(ThinkingSupport::default());
+            }
+            // Resellers tend to list only the levels.
+            return support(m).map(|s| ThinkingSupport {
+                toggle: s.toggle || (!s.levels.is_empty() && maker().is_some_and(|m| m.toggle)),
+                ..s
+            });
         }
-        // Someone else serves it: the levels are the model's own, but how it is switched off, or
-        // whether it takes levels at all, is up to the server.
-        self.by_maker(model)
-            .and_then(support)
-            .filter(|s| !s.levels.is_empty())
+        // Someone else serves it: the levels are the model's own, but whether a model without them
+        // takes any is up to the server.
+        maker().filter(|s| !s.levels.is_empty())
     }
 
     /// `anthropic/claude-opus-4.8`, `us.anthropic.claude-opus-5-20260601-v1:0`, …

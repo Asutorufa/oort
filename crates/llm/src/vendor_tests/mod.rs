@@ -365,15 +365,23 @@ fn zai_thinking() {
     assert_eq!(b["thinking"], json!({ "type": "disabled" }));
     assert!(b.get("reasoning_effort").is_none());
 
+    // It has a switch, but no levels.
+    let b = body("glm-5", ThinkingConfig::with_effort(ReasoningEffort::High));
+    assert_eq!(b["thinking"], json!({ "type": "enabled" }));
+    assert!(b.get("reasoning_effort").is_none());
+
     let mut t = ThinkingConfig::with_effort(ReasoningEffort::Medium);
     t.preserve_history = Some(true);
-    let b = body("glm-5", t);
+    let b = body("glm-5.3", t);
     assert_eq!(
         b["thinking"],
         json!({ "type": "enabled", "clear_thinking": false })
     );
     assert_eq!(b["reasoning_effort"], "high");
-    let b = body("glm-5", ThinkingConfig::with_effort(ReasoningEffort::XHigh));
+    let b = body(
+        "glm-5.3",
+        ThinkingConfig::with_effort(ReasoningEffort::XHigh),
+    );
     assert_eq!(b["reasoning_effort"], "max");
 
     // The Anthropic-compatible Coding Plan endpoint has the same guard.
@@ -505,6 +513,7 @@ fn minimax_anthropic() {
     tools.remote_mcp = vec![RemoteMcpToolConfig::default()];
     let request = ask()
         .with_server_tools(tools)
+        .with_model("MiniMax-M4")
         .with_thinking(ThinkingConfig::with_effort(ReasoningEffort::XHigh))
         .with_top_p(1.7);
     let body = client.build_request_json(&request, false).unwrap();
@@ -544,7 +553,7 @@ fn minimax_openai() {
             .unwrap()
     };
     let b = body(
-        "MiniMax-M3",
+        "MiniMax-M4",
         ask()
             .with_thinking(ThinkingConfig::with_effort(ReasoningEffort::Max))
             .with_top_p(0.0),

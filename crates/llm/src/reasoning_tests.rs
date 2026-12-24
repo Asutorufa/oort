@@ -21,7 +21,7 @@ fn body<T: serde::Serialize>(b: T) -> Value {
 
 #[test]
 fn anthropic_maps_effort_to_a_budget_and_drops_sampling_params() {
-    let c = AnthropicClient::new("k", "claude-x");
+    let c = AnthropicClient::new("k", "claude-opus-4-5");
     let b = body(
         c.build_request_body(
             &req(Some(ThinkingConfig::with_effort(ReasoningEffort::Medium))),
@@ -150,21 +150,22 @@ fn gemini_uses_budgets_for_2x_and_levels_for_later_models() {
         128
     );
     assert_eq!(
-        cfg("gemini-3-pro-preview", e(ReasoningEffort::High))["thinkingLevel"],
+        cfg("gemini-3.1-pro-preview", e(ReasoningEffort::High))["thinkingLevel"],
         "HIGH"
     );
     assert!(
-        cfg("gemini-3-pro-preview", e(ReasoningEffort::High))
+        cfg("gemini-3.1-pro-preview", e(ReasoningEffort::High))
             .get("thinkingBudget")
             .is_none()
     );
+    // Not listed: what was asked for, and the least there may be for "off".
     assert_eq!(
-        cfg("gemini-3-flash", ThinkingConfig::default())["thinkingLevel"],
-        "MINIMAL"
+        cfg("gemini-9-flash", e(ReasoningEffort::XHigh))["thinkingLevel"],
+        "XHIGH"
     );
     assert_eq!(
-        cfg("gemini-3-pro", ThinkingConfig::default())["thinkingLevel"],
-        "LOW"
+        cfg("gemini-9-flash", ThinkingConfig::default())["thinkingLevel"],
+        "MINIMAL"
     );
     for (model, top, off) in [
         ("gemini-4-neon", "XHIGH", "LOW"),
@@ -218,15 +219,27 @@ fn newer_claude_models_get_an_effort_level_instead_of_a_budget() {
 }
 
 #[test]
-fn only_gpt_6_on_the_responses_api_gets_max() {
-    let max = || req(Some(ThinkingConfig::with_effort(ReasoningEffort::Max)));
-    let responses = |model: &str| {
-        let c = OpenAIResponsesClient::new("k", model).with_vendor(Vendor::Openai);
-        body(c.build_request_body(&max(), false).unwrap())["reasoning"]["effort"].clone()
+fn openai_models_get_the_nearest_level_they_have() {
+    let effort = |model: &str, thinking: ThinkingConfig| {
+        let c = OpenAIResponsesClient::new("k", model);
+        let b = body(c.build_request_body(&req(Some(thinking)), false).unwrap());
+        let level = b["reasoning"]["effort"].clone();
+        // Sampling parameters are only taken by a model that does not think.
+        assert_eq!(
+            b.get("temperature").is_some(),
+            level.is_null() || level == "none",
+            "{b}"
+        );
+        level
     };
-    assert_eq!(responses("gpt-6.2-sol"), "max");
-    assert_eq!(responses("gpt-5.4"), "xhigh");
-    let c = OpenAIClient::new("k", "gpt-6.2-sol");
-    let b = body(c.build_request_body(&max(), false).unwrap());
-    assert_eq!(b["reasoning_effort"], "xhigh");
+    let level = ThinkingConfig::with_effort;
+    assert_eq!(effort("gpt-6.2-sol", level(ReasoningEffort::Max)), "max");
+    assert_eq!(effort("gpt-5.4", level(ReasoningEffort::Max)), "xhigh");
+    assert_eq!(effort("gpt-5.5-pro", level(ReasoningEffort::Low)), "medium");
+    assert_eq!(effort("gpt-5.4", ThinkingConfig::disabled()), "none");
+    // Always think: the least they have.
+    assert_eq!(effort("gpt-6.2-sol", ThinkingConfig::disabled()), "low");
+    assert_eq!(effort("gpt-5.5-pro", ThinkingConfig::disabled()), "medium");
+    // Does not think, whatever was asked for.
+    assert!(effort("gpt-4o", level(ReasoningEffort::High)).is_null());
 }

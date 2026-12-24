@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use oort_catalog::Level;
 use reqwest::Client as HttpClient;
 use reqwest::header::HeaderMap;
 use serde::Serialize;
@@ -10,18 +11,18 @@ use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
 use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
 use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
+use crate::models::WireProtocol;
 use crate::openai::cache_key;
 use crate::openai_responses::{compat_needs_chat, merge_extra_body};
 use crate::sse::parse_sse_stream;
+use crate::thinking::{Choice, Plan};
 use crate::types::{
     CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart,
     DocumentSource, ImageSource, Message, PromptCacheConfig, ReasoningEffort, Role, StopReason,
     StreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor, apply_title_request,
     extract_domain, title_of,
 };
-use crate::vendor::{
-    ProviderOptions, ServiceTier, effort_str, forces_thinking, is_minimax_flash, minimax_top_p,
-};
+use crate::vendor::{ProviderOptions, ServiceTier, is_minimax_flash, minimax_top_p};
 
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 pub const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -163,10 +164,31 @@ impl AnthropicClient {
         )
     }
 
+    fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
+        Ok(Plan::new(
+            WireProtocol::AnthropicMessages,
+            self.vendor,
+            &self.options,
+            normalize_base_url(&self.base_url, DEFAULT_ANTHROPIC_BASE_URL),
+            request.resolve_model(&self.model)?,
+            request.thinking.as_ref(),
+        ))
+    }
+
+    #[cfg(test)]
     pub(crate) fn build_request_body(
         &self,
         request: &ChatRequest,
         stream: bool,
+    ) -> Result<AnthropicMessagesRequest, Error> {
+        self.request_body(request, stream, self.thinking(request)?.choice())
+    }
+
+    fn request_body(
+        &self,
+        request: &ChatRequest,
+        stream: bool,
+        choice: Choice,
     ) -> Result<AnthropicMessagesRequest, Error> {
         let model = request.resolve_model(&self.model)?.to_string();
         let (system_text, _) = request.split_system_messages();
@@ -308,38 +330,43 @@ impl AnthropicClient {
         };
 
         let minimax = self.vendor == Vendor::Minimax;
-        let claude = Adaptive::of(&model);
-        let forced = forces_thinking(self.vendor, &model) || claude.is_some_and(|c| c.always);
+        let adaptive = claude::is_adaptive(&model);
         let mut output_config = None;
         // Thinking counts towards `max_tokens`.
         let mut headroom = None;
-        let thinking = request.thinking.as_ref().map(|t| {
-            let enabled = t.enabled || forced;
-            let effort = if t.enabled {
-                t.effort
-            } else {
-                forced.then_some(ReasoningEffort::Low)
-            };
-            if !enabled {
-                AnthropicThinkingConfig::Disabled
-            } else if minimax {
-                output_config = effort.map(|e| json!({ "effort": effort_str(Vendor::Minimax, e) }));
-                AnthropicThinkingConfig::Adaptive { display: None }
-            } else if self.vendor == Vendor::Deepseek {
-                AnthropicThinkingConfig::EnabledNoBudget
-            } else if let Some(claude) = claude {
-                output_config = effort.map(|e| json!({ "effort": claude.effort(e) }));
-                headroom = effort.map(anthropic_budget);
-                AnthropicThinkingConfig::Adaptive {
-                    // Left out by default from 4.7 on.
-                    display: Some("summarized"),
+        let thinking = request.thinking.as_ref().and_then(|t| {
+            // A Claude with a token budget can always be told not to think.
+            let off = !t.enabled && claude::is_claude(&model) && !adaptive;
+            match choice {
+                Choice::Omit => None,
+                Choice::Off | Choice::None => Some(AnthropicThinkingConfig::Disabled),
+                Choice::Level(_) if off => Some(AnthropicThinkingConfig::Disabled),
+                Choice::On | Choice::Level(_) if minimax || adaptive => {
+                    output_config = choice.effort().map(|e| json!({ "effort": e }));
+                    if let (Choice::Level(level), true) = (choice, adaptive) {
+                        headroom = Some(anthropic_budget(level));
+                    }
+                    Some(AnthropicThinkingConfig::Adaptive {
+                        // Left out by default from Claude 4.7 on.
+                        display: adaptive.then_some("summarized"),
+                    })
                 }
-            } else {
-                AnthropicThinkingConfig::Enabled {
-                    budget_tokens: t
-                        .budget_tokens
-                        .or(effort.map(anthropic_budget))
-                        .unwrap_or(DEFAULT_THINKING_BUDGET_TOKENS),
+                Choice::On | Choice::Level(_) if self.vendor == Vendor::Deepseek => {
+                    Some(AnthropicThinkingConfig::EnabledNoBudget)
+                }
+                Choice::On | Choice::Level(_) => {
+                    // Any number will do, so the level asked for need not be a listed one.
+                    let effort = if t.enabled {
+                        t.effort
+                    } else {
+                        Some(ReasoningEffort::Low)
+                    };
+                    Some(AnthropicThinkingConfig::Enabled {
+                        budget_tokens: t
+                            .budget_tokens
+                            .or(effort.map(|e| anthropic_budget(e.into())))
+                            .unwrap_or(DEFAULT_THINKING_BUDGET_TOKENS),
+                    })
                 }
             }
         });
@@ -382,7 +409,7 @@ impl AnthropicClient {
             minimax_top_p(request.top_p)
         } else {
             // The adaptive ones do not take it at all.
-            (request.top_p).filter(|p| !thinking_on || (claude.is_none() && *p >= 0.95))
+            (request.top_p).filter(|p| !thinking_on || (!adaptive && *p >= 0.95))
         };
         let service_tier = self
             .options
@@ -408,12 +435,22 @@ impl AnthropicClient {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn build_request_json(
         &self,
         request: &ChatRequest,
         stream: bool,
     ) -> Result<Value, Error> {
-        let body = self.build_request_body(request, stream)?;
+        self.request_json(request, stream, self.thinking(request)?.choice())
+    }
+
+    fn request_json(
+        &self,
+        request: &ChatRequest,
+        stream: bool,
+        thinking: Choice,
+    ) -> Result<Value, Error> {
+        let body = self.request_body(request, stream, thinking)?;
         let mut val = serde_json::to_value(body)?;
         apply_title_request(self.vendor, request, &mut val);
         merge_extra_body(&mut val, self.extra_body.as_ref());
@@ -424,14 +461,14 @@ impl AnthropicClient {
     }
 }
 
-/// Thinking budget for an effort level.
-pub(super) fn anthropic_budget(effort: crate::ReasoningEffort) -> u32 {
-    match effort {
-        crate::ReasoningEffort::Low => 4_096,
-        crate::ReasoningEffort::Medium => 10_240,
-        crate::ReasoningEffort::High => 24_576,
-        crate::ReasoningEffort::XHigh => 32_768,
-        crate::ReasoningEffort::Max => 48_000,
+/// Thinking budget for a level.
+fn anthropic_budget(level: Level) -> u32 {
+    match level {
+        Level::Minimal | Level::Low => 4_096,
+        Level::Medium => 10_240,
+        Level::High => 24_576,
+        Level::XHigh => 32_768,
+        Level::Max => 48_000,
     }
 }
 
@@ -451,22 +488,30 @@ impl Attach for AnthropicClient {
 
 impl LlmClient for AnthropicClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
-        let body = self.build_request_json(&request, false)?;
-        let req_builder = self.post(&request)?.json(&body);
-
-        let resp = send(req_builder, &self.options).await?;
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, false, thinking),
+                |body| Ok(self.post(&request)?.json(body)),
+            )
+            .await?;
         let api_resp: AnthropicMessagesResponse = resp.json().await?;
         Ok(parse_anthropic_response(api_resp))
     }
 
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, Error> {
-        let body = self.build_request_json(&request, true)?;
-        let req_builder = self
-            .post(&request)?
-            .header("Accept", "text/event-stream")
-            .json(&body);
-
-        let resp = send(req_builder, &self.options).await?;
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, true, thinking),
+                |body| {
+                    let post = self.post(&request)?;
+                    Ok(post.header("Accept", "text/event-stream").json(body))
+                },
+            )
+            .await?;
         let sse = parse_sse_stream(bytes_stream(resp));
         Ok(Box::pin(anthropic_sse_to_events(sse)))
     }
@@ -551,6 +596,5 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-use claude::Adaptive;
 use codec::*;
 use stream::*;

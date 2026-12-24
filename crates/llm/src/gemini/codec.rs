@@ -185,52 +185,39 @@ pub(super) struct GeminiListModel {
 // --- Encoding & Decoding helpers ---
 
 /// Gemini 2.x models take a token budget (`thinkingBudget`), Gemini 3 and later a level
-/// (`thinkingLevel`). Pro models and those from 3 on cannot turn thinking off: "off" becomes their
-/// lowest setting.
+/// (`thinkingLevel`). Those cannot turn thinking off: "off" is their lowest level.
 pub(super) fn gemini_thinking(
     model: &str,
+    choice: Choice,
     t: &crate::ThinkingConfig,
 ) -> Option<GeminiThinkingConfig> {
     let m = model.trim_start_matches("models/").to_ascii_lowercase();
-    let budget_based = m.starts_with("gemini-2") || m.starts_with("gemini-1");
-    let pro = m.contains("-pro");
-    if !t.enabled {
-        return match (budget_based, pro) {
-            (true, false) => Some(GeminiThinkingConfig {
-                include_thoughts: Some(false),
-                thinking_budget: Some(0),
-                thinking_level: None,
-            }),
-            (true, true) => Some(GeminiThinkingConfig {
-                include_thoughts: Some(false),
-                thinking_budget: Some(128),
-                thinking_level: None,
-            }),
-            (false, _) => Some(GeminiThinkingConfig {
-                include_thoughts: Some(false),
-                thinking_budget: None,
-                thinking_level: Some(if pro || !has_minimal_level(&m) {
-                    "LOW"
-                } else {
-                    "MINIMAL"
-                }),
-            }),
+    let (budget, level) = if m.starts_with("gemini-2") || m.starts_with("gemini-1") {
+        let budget = if t.enabled {
+            t.budget_tokens.or(t.effort.map(gemini_budget))
+        } else if m.contains("-pro") {
+            // Cannot turn it off either.
+            Some(128)
+        } else {
+            Some(0)
         };
-    }
-    let (budget, level) = match (t.budget_tokens, t.effort) {
-        (Some(b), _) => (Some(b), None),
-        (None, Some(e)) if budget_based => (Some(gemini_budget(e)), None),
-        (None, Some(e)) => (None, Some(map_gemini_thinking_level(&m, e))),
-        (None, None) => (None, None),
+        (budget, None)
+    } else {
+        match (choice, t.budget_tokens.filter(|_| t.enabled)) {
+            (Choice::Omit, _) => return None,
+            (_, Some(budget)) => (Some(budget), None),
+            (Choice::Level(level), None) => (None, Some(gemini_level(level))),
+            _ => (None, None),
+        }
     };
     Some(GeminiThinkingConfig {
-        include_thoughts: Some(true),
+        include_thoughts: Some(t.enabled),
         thinking_budget: budget,
         thinking_level: level,
     })
 }
 
-pub(super) fn gemini_budget(effort: ReasoningEffort) -> u32 {
+fn gemini_budget(effort: ReasoningEffort) -> u32 {
     match effort {
         ReasoningEffort::Low => 1_024,
         ReasoningEffort::Medium => 8_192,
@@ -238,28 +225,14 @@ pub(super) fn gemini_budget(effort: ReasoningEffort) -> u32 {
     }
 }
 
-/// Whether the model takes `MINIMAL`; Google or models.dev lists the others without it
-/// (<https://aistudio.google.com/docs/thinking>).
-fn has_minimal_level(model: &str) -> bool {
-    !["gemini-4", "gemini-3.7-flash", "gemini-3.8-flash"]
-        .iter()
-        .any(|name| model.starts_with(name))
-}
-
-/// Whether the model has `XHIGH`, Gemini's highest level (there is no `max`).
-fn has_xhigh_level(model: &str) -> bool {
-    ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"]
-        .iter()
-        .any(|name| model.starts_with(name))
-}
-
-/// `model` is lowercase, without `models/`.
-fn map_gemini_thinking_level(model: &str, effort: ReasoningEffort) -> &'static str {
-    match effort {
-        ReasoningEffort::Low => "LOW",
-        ReasoningEffort::Medium => "MEDIUM",
-        ReasoningEffort::XHigh | ReasoningEffort::Max if has_xhigh_level(model) => "XHIGH",
-        ReasoningEffort::High | ReasoningEffort::XHigh | ReasoningEffort::Max => "HIGH",
+fn gemini_level(level: Level) -> &'static str {
+    match level {
+        Level::Minimal => "MINIMAL",
+        Level::Low => "LOW",
+        Level::Medium => "MEDIUM",
+        Level::High => "HIGH",
+        Level::XHigh => "XHIGH",
+        Level::Max => "MAX",
     }
 }
 
