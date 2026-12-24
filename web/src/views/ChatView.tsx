@@ -30,6 +30,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { useOnReturn } from "../hooks/useOnReturn";
 import { useResource } from "../hooks/useResource";
 import { useSessionStream } from "../hooks/useSessionStream";
+import { forgetModelInfo } from "../hooks/useModelInfo";
 import { clearModelLists, modelList } from "../lib/modelList";
 import { deleteDraft, updateDraft, useDraft } from "../lib/drafts";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
@@ -191,6 +192,7 @@ function Session({
     reloadProviders();
     refresh();
     clearModelLists();
+    forgetModelInfo();
     if (providerId) modelList(providerId).then(setModels, () => setModels("failed"));
   });
   const { isPhone, isTablet, isCoarse } = useViewport();

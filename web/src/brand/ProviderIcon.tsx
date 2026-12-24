@@ -12,6 +12,9 @@ import openai from "@lobehub/icons-static-svg/icons/openai.svg";
 import opencode from "@lobehub/icons-static-svg/icons/opencode.svg";
 import openrouter from "@lobehub/icons-static-svg/icons/openrouter.svg";
 import qwen from "@lobehub/icons-static-svg/icons/qwen-color.svg";
+import { useState } from "react";
+import { catalogLogoUrl } from "../api/modelCatalog";
+import { isColored } from "./logoColor";
 import zhipu from "@lobehub/icons-static-svg/icons/zhipu-color.svg";
 
 /**
@@ -47,7 +50,7 @@ export function ProviderIcon({ vendor, size = 16 }: { vendor: string | null | un
     return <span className="provider-icon mono-logo" aria-hidden="true" style={{ ...box, mask, WebkitMask: mask }} />;
   }
   // No brand: the offline mock, or an endpoint of the user's own.
-  return (
+  const generic = (
     <svg className="provider-icon" style={box} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {vendor === "mock" ? (
         <rect x="4" y="4" width="16" height="16" rx="4" strokeDasharray="3 3" />
@@ -58,5 +61,34 @@ export function ProviderIcon({ vendor, size = 16 }: { vendor: string | null | un
         </>
       )}
     </svg>
+  );
+  if (!vendor || vendor === "mock" || vendor === "custom" || vendor === "acp") return generic;
+  return <CatalogLogo key={vendor} vendor={vendor} size={size} />;
+}
+
+/** A logo of the models.dev catalog. Nearly all are one-color and painted like the built-in ones; the rest are shown as they are. */
+function CatalogLogo({ vendor, size }: { vendor: string; size: number }) {
+  const [state, setState] = useState<"loading" | "mono" | "color" | "none">("loading");
+  if (state === "none") {
+    return (
+      <span className="provider-icon vendor-letter" aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.8 }}>
+        {vendor[0].toUpperCase()}
+      </span>
+    );
+  }
+  const src = catalogLogoUrl(vendor);
+  const mask = `url("${src}") center / contain no-repeat`;
+  if (state === "mono") return <span className="provider-icon mono-logo" aria-hidden="true" style={{ width: size, height: size, mask, WebkitMask: mask }} />;
+  if (state === "color") return <img className="provider-icon" src={src} alt="" width={size} height={size} />;
+  const loaded = () =>
+    fetch(src)
+      .then((r) => r.text())
+      .then((svg) => setState(isColored(svg) ? "color" : "mono"))
+      .catch(() => setState("none"));
+  // Fetched as an image, never as markup, and only once it is scrolled to.
+  return (
+    <span className="provider-icon catalog-logo" aria-hidden="true" style={{ width: size, height: size }}>
+      <img src={src} alt="" loading="lazy" width={size} height={size} onLoad={loaded} onError={() => setState("none")} />
+    </span>
   );
 }

@@ -6,6 +6,9 @@ import type { AgentEvent, Citation, ContentPart, Envelope, LiveElicitation, Live
 import { ApiError } from "../api/client";
 import { isPrivateSession } from "../lib/privateChat";
 import { computePlanDeltaIds } from "../lib/sessionGoal";
+import { useT } from "../i18n";
+import type { ReasoningName } from "../lib/reasoning";
+import { forgetModelInfo } from "./useModelInfo";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
 export interface SubagentLive {
@@ -177,6 +180,8 @@ function describe(ev: AgentEvent): string {
       return ev.info ? `${ev.info.kind}${ev.info.target ? ` (${ev.info.target})` : ""}` : "cleared";
     case "phase_changed":
       return `→ ${ev.phase}`;
+    case "thinking_adjusted":
+      return `${ev.asked} → ${ev.sent}`;
     case "notice":
       return `${ev.level}: ${ev.message}`;
     case "steer_applied":
@@ -235,6 +240,15 @@ export function useSessionStream(
   onCompactionRef.current = onCompaction;
   const onNoticeRef = useRef(onNotice);
   onNoticeRef.current = onNotice;
+  const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const onAdjusted = useRef((change: { asked: ReasoningName; sent: ReasoningName }) => {
+    // The picker shows what is sent from now on.
+    forgetModelInfo();
+    const name = (n: ReasoningName) => tRef.current(`reasoning.${n}`);
+    onNoticeRef.current?.("warning", tRef.current("reasoning.adjusted", { asked: name(change.asked), sent: name(change.sent) }));
+  });
 
   const detailRef = useRef(detail);
   detailRef.current = detail;
@@ -489,6 +503,9 @@ export function useSessionStream(
         case "compaction_skipped":
           onCompactionRef.current?.("skipped");
           return;
+        case "thinking_adjusted":
+          onAdjusted.current(ev);
+          return;
         case "notice":
           onNoticeRef.current?.(ev.level, ev.message);
           return;
@@ -602,6 +619,7 @@ export function useSessionStream(
             push(env.seq, env.resumed ? "reconnected" : "connected", env.resumed ? "missed events replayed" : "");
             if (!env.resumed) {
               setLive(fromWire(env.live));
+              if (env.live.thinking_adjusted) onAdjusted.current(env.live.thinking_adjusted);
               seedQueued.current = true;
               refresh();
             } else {

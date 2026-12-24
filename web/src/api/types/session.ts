@@ -1,3 +1,4 @@
+import type { ReasoningName } from "../../lib/reasoning";
 import type {
   ApprovalPolicy,
   Citation,
@@ -230,6 +231,8 @@ export type AgentEvent =
   | { event: "acp_state_updated"; state: Record<string, unknown> }
   | { event: "waiting"; info?: WaitingInfo | null }
   | { event: "phase_changed"; phase: string }
+  /** The provider refused the chosen thinking level, and another was used: `default`, `off`, `on` or a level. */
+  | { event: "thinking_adjusted"; asked: ReasoningName; sent: ReasoningName }
   | { event: "notice"; level: "info" | "warning"; message: string }
   /** A running tool (an MCP server) asks the user something; answered via `sessions.answerElicitation`. */
   | { event: "elicitation_requested"; call_id: string; request_id: string; request: ElicitationRequest }
@@ -272,6 +275,8 @@ export interface LiveTurnWire {
   compacting?: boolean;
   waiting?: WaitingInfo | null;
   elicitations?: LiveElicitation[];
+  /** A `thinking_adjusted` nobody was connected for. */
+  thinking_adjusted?: { asked: ReasoningName; sent: ReasoningName };
 }
 
 export type Envelope =

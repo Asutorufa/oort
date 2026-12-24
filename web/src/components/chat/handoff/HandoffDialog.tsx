@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { acp, errorText, handoff, presets, providers } from "../../../api";
 import type { HandoffBackend, HandoffPreview, HandoffTarget, PlanHandoff } from "../../../api/handoff";
-import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type HandoffWorktreeMode, type ReasoningEffort, type SessionDetail } from "../../../api/types";
+import { APPROVAL_POLICIES, type ApprovalPolicy, type HandoffWorktreeMode, type ReasoningEffort, type SessionDetail } from "../../../api/types";
 import { ArrowUpRightIcon, LockIcon, Spinner } from "../../../brand/Icons";
 import { navigate } from "../../../hooks/useHashRoute";
 import { useResource } from "../../../hooks/useResource";
+import { useModelInfo, useReasoning } from "../../../hooks/useModelInfo";
 import { useT } from "../../../i18n";
 import { modelList } from "../../../lib/modelList";
 import { Modal } from "../../common";
@@ -65,6 +66,7 @@ export function HandoffDialog({ detail, plan, onClose, onDone }: { detail: Sessi
       live = false;
     };
   }, [providerId]);
+  const reasoning = useReasoning(useModelInfo(providerId, model ?? target?.model ?? ""), effort);
   const pick = (id: string) => {
     setChosen(id);
     setModel(null);
@@ -178,7 +180,7 @@ export function HandoffDialog({ detail, plan, onClose, onDone }: { detail: Sessi
                   onChange={setModel}
                   options={[...new Set([...(target.model ? [target.model] : []), ...models])].map((m) => ({ value: m, label: m }))}
                 />
-                <Select<ReasoningEffort> value={effort} ariaLabel={t("reasoning.label")} onChange={setEffort} options={REASONING_LEVELS.map((l) => ({ value: l.value, label: t(l.value === "default" ? "handoff.effortDefault" : l.label) }))} />
+                <Select<ReasoningEffort> value={reasoning.value} ariaLabel={t("reasoning.label")} onChange={setEffort} options={reasoning.options.map((l) => ({ value: l.value, label: l.value === "default" ? t("handoff.effortDefault") : l.label }))} />
               </>
             ) : target?.group === "external" && (agentModel || thinking) ? (
               [agentModel, thinking].map(
