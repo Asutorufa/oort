@@ -11,6 +11,7 @@ import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
 import { HeaderActions, ListItem, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
+import { useViewport } from "../hooks/useViewport";
 import { StickerThumb } from "../components/stickers/Sticker";
 import { refreshStickers, useStickerCatalog } from "../components/stickers/store";
 import { PER_SHEET, startTagging, stopTagging, useTagJobs } from "../components/stickers/tagging";
@@ -319,6 +320,7 @@ function StickerEditor({ sticker }: { sticker: Sticker }) {
 
 export function StickersView({ selected }: { selected: string | null }) {
   const { t, fmt } = useI18n();
+  const { isPhone } = useViewport();
   const toast = useToast();
   const catalog = useStickerCatalog();
   const packs = catalog?.packs ?? null;
@@ -354,9 +356,9 @@ export function StickersView({ selected }: { selected: string | null }) {
   return (
     <div className="stickers-page">
       <HeaderActions>
-        <button type="button" className="head-action primary-action" onClick={() => input.current?.click()}>
+        <button type="button" className="head-action primary-action" aria-label={t("stickers.importButton")} onClick={() => input.current?.click()}>
           <UploadIcon size={14} />
-          {t("stickers.importButton")}
+          {isPhone ? t("common.add") : t("stickers.importButton")}
         </button>
         <input
           ref={input}

@@ -359,10 +359,13 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const fromPreset = (p: AcpPreset) => startNew(toForm(p.agent.name, true, p.agent.transport, p.agent.options));
 
   const headerActions = (
-    <HeaderActions>
-      <button type="button" className="head-action" onClick={() => setImporting(true)}>
-        {t("acp.import")}
-      </button>
+    <HeaderActions
+      more={
+        <button type="button" className="head-action" onClick={() => setImporting(true)}>
+          {t("acp.import")}
+        </button>
+      }
+    >
       <AddButton label={t("acp.add")} onClick={() => startNew(null)} />
     </HeaderActions>
   );

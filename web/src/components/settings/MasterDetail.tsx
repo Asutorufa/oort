@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PlusIcon, Spinner } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
+import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { glide } from "../../lib/motion";
 
@@ -16,19 +17,31 @@ export function SettingsLoading({ compact }: { compact?: boolean }) {
   );
 }
 
-/** The right side of the settings page header, where a page puts its primary action. */
-export const HeaderSlot = createContext<HTMLElement | null>(null);
+/**
+ * Where a page puts its buttons: `main` is the right side of the header, on phones of the bar with
+ * the page's name; `more` is the row below that bar, and the same place as `main` elsewhere.
+ */
+export const HeaderSlot = createContext<{ main: HTMLElement | null; more: HTMLElement | null }>({ main: null, more: null });
 
-export function HeaderActions({ children }: { children: ReactNode }) {
+/** `more`: what there is no room for next to the page's name on a phone (anything but the primary action). */
+export function HeaderActions({ more, children }: { more?: ReactNode; children?: ReactNode }) {
   const slot = useContext(HeaderSlot);
-  return slot ? createPortal(children, slot) : null;
+  if (slot.more === slot.main) return slot.main && createPortal(<>{more}{children}</>, slot.main);
+  return (
+    <>
+      {slot.more && more && createPortal(more, slot.more)}
+      {slot.main && createPortal(children, slot.main)}
+    </>
+  );
 }
 
 export function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const t = useT();
+  const { isPhone } = useViewport();
   return (
-    <button type="button" className="head-action primary-action" onClick={onClick}>
+    <button type="button" className="head-action primary-action" aria-label={label} onClick={onClick}>
       <PlusIcon size={14} />
-      {label}
+      {isPhone ? t("common.add") : label}
     </button>
   );
 }

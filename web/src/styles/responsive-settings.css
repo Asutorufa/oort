@@ -1,23 +1,25 @@
 /* Responsive layout for Settings (Tablet <= 900px, Mobile <= 767px, Coarse pointer). */
 
-/* Mobile Settings header bar: fixed back button + grouped page switcher */
+/* Mobile settings bar, the same for every page: back, the page's name (which opens the list of pages), main button */
 .settings-mobile-bar {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
   min-height: calc(48px + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
-  background: var(--bg-sidebar);
+  background: var(--bg-canvas);
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .settings-mobile-bar .settings-back {
   align-self: center;
+  justify-content: center;
+  width: 32px;
   height: 34px;
   min-height: 34px;
   margin: 0;
+  padding: 0;
   flex: none;
   background: transparent;
 }
@@ -27,32 +29,44 @@
   color: var(--text-primary);
 }
 
+.settings-mobile-bar .head-action {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 12px;
+}
+
+/* What does not fit into the bar. */
+.settings-more-actions {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.settings-more-actions:empty {
+  display: none;
+}
+
 .settings-mobile-picker {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 34px;
-  max-width: 60%;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: 9px;
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 500;
   min-width: 0;
+  margin-right: auto;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
 }
 
 .settings-mobile-picker:hover:not(:disabled),
 .settings-mobile-picker.open {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
-}
-
-.settings-mobile-picker-icon {
-  display: inline-flex;
-  flex: none;
-  color: var(--text-secondary);
 }
 
 .settings-mobile-picker-label {
@@ -236,17 +250,6 @@
 
   .settings-container {
     padding: 16px 14px 0;
-  }
-
-  .settings-head {
-    flex-wrap: wrap;
-    margin-bottom: 14px;
-    padding-bottom: 12px;
-  }
-
-  /* The actions go below the title rather than squeeze it or run over the edge. */
-  .settings-head > :first-child {
-    flex: 1 1 200px;
   }
 
   .pf-section-head {

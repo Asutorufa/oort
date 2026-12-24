@@ -1,5 +1,5 @@
 import { AnimatePresence, LayoutGroup, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
 import { ArrowLeftIcon, BoltIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, ClockIcon, FolderIcon, LayersIcon, BellIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, PuzzleIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
@@ -103,11 +103,12 @@ const detailsIn = (page: HTMLElement | null) => page?.querySelector<HTMLElement>
 function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView; id: string | null; page: Page; barSlot: HTMLElement | null | undefined }) {
   const t = useT();
   const [ownSlot, setSlot] = useState<HTMLDivElement | null>(null);
-  // `undefined`: the page has its usual header.
+  // `undefined`: the page has its own header; on phones the bar above names it.
   const inBar = barSlot !== undefined;
   // The bar belongs to one page at a time: on its way out a page takes its buttons with it.
   const present = useIsPresent();
-  const slot = !inBar ? ownSlot : present ? barSlot : null;
+  const main = !inBar ? ownSlot : present ? barSlot : null;
+  const slot = useMemo(() => ({ main, more: ownSlot }), [main, ownSlot]);
   const root = useRef<HTMLDivElement>(null);
   // The first item opens with the page, and a new one that was just saved stays where it is.
   const id = usePaneSlide(picked, String, (from, to) => {
@@ -122,7 +123,9 @@ function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView;
 
   return (
     <div ref={root} className={`settings-container ${widthClass} ${BAR_PAGES.includes(view) ? "au-page" : ""}`}>
-      {!inBar && (
+      {inBar ? (
+        <div className="settings-actions settings-more-actions" ref={setSlot} />
+      ) : (
         <header className="settings-head">
           <div>
             <h1>{t(page.label)}</h1>
@@ -177,7 +180,6 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
   const pageAt = ORDER.findIndex((p) => p.view === view);
   const page = ORDER[pageAt];
   const slide = useSlide(pageAt);
-  const ownBar = isPhone && BAR_PAGES.includes(view);
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   const hasBudgetAlert = budget === "warning" || budget === "exceeded";
   // Everyday lists only everyday pages, unless asked for all or a developer page is open (a link).
@@ -209,10 +211,9 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       inert={!present}
     >
       {isPhone ? (
-        <header className={`settings-mobile-bar ${ownBar ? "is-page" : ""}`}>
+        <header className="settings-mobile-bar">
           <button type="button" className="settings-back" onClick={onClose} aria-label={t("settings.back")}>
-            <ArrowLeftIcon size={ownBar ? 18 : 15} />
-            {!ownBar && <span>{t("settings.back")}</span>}
+            <ArrowLeftIcon size={18} />
           </button>
           <button
             ref={navMenuBtnRef}
@@ -222,7 +223,6 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             aria-haspopup="menu"
             onClick={() => setNavMenuOpen((o) => !o)}
           >
-            {!ownBar && <span className="settings-mobile-picker-icon">{page.icon}</span>}
             <motion.span key={view} className="settings-mobile-picker-label" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fade}>
               {t(page.label)}
             </motion.span>
@@ -236,7 +236,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             open={navMenuOpen}
             onClose={() => setNavMenuOpen(false)}
             placement="bottom"
-            align={ownBar ? "start" : "end"}
+            align="start"
             className="menu-pop settings-mobile-menu"
             role="menu"
           >
@@ -276,7 +276,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
               {moreToggle}
             </div>
           </Popover>
-          {ownBar && <div className="settings-actions" ref={setBarSlot} />}
+          <div className="settings-actions" ref={setBarSlot} />
         </header>
       ) : (
         <aside className="settings-rail">
@@ -312,7 +312,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
         {/* Both pages move at once (no mode="wait"), so there is never a blank frame. */}
         <AnimatePresence initial={false} custom={slide}>
           <PagerPane key={view} at={pageAt} slide={slide} className="settings-pane">
-            <SettingsPage view={view} id={id} page={page} barSlot={ownBar ? barSlot : undefined} />
+            <SettingsPage view={view} id={id} page={page} barSlot={isPhone ? barSlot : undefined} />
           </PagerPane>
         </AnimatePresence>
       </div>

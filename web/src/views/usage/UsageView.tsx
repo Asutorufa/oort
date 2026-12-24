@@ -298,17 +298,21 @@ export function UsageView() {
 
   return (
     <>
-      <HeaderActions>
-        <SegmentedControl<UsageRange>
-          ariaLabel={t("usage.range")}
-          value={range}
-          onChange={setRange}
-          options={RANGES.map((r) => ({ value: r, label: t(`usage.range.${r}`) }))}
-        />
-        <button type="button" className="head-action" onClick={() => setModal({ tab: "budget", model: "" })}>
-          {t("usage.configure")}
-        </button>
-      </HeaderActions>
+      <HeaderActions
+        more={
+          <>
+            <SegmentedControl<UsageRange>
+              ariaLabel={t("usage.range")}
+              value={range}
+              onChange={setRange}
+              options={RANGES.map((r) => ({ value: r, label: t(`usage.range.${r}`) }))}
+            />
+            <button type="button" className="head-action" onClick={() => setModal({ tab: "budget", model: "" })}>
+              {t("usage.configure")}
+            </button>
+          </>
+        }
+      />
 
       <div className={`usage ${data && shown !== range ? "is-waiting" : ""}`} aria-busy={shown !== range}>
         <ErrorBar error={error} />

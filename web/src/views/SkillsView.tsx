@@ -124,11 +124,14 @@ export function SkillsView({ selected }: { selected: string | null }) {
   if (all.data?.length === 0 && !isNew)
     return (
       <>
-        <HeaderActions>
-          <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-            <RefreshIcon size={14} />
-            {t("skills.reload")}
-          </button>
+        <HeaderActions
+          more={
+            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+              <RefreshIcon size={14} />
+              {t("skills.reload")}
+            </button>
+          }
+        >
           <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
         </HeaderActions>
         <ErrorBar error={all.error} />
@@ -144,11 +147,14 @@ export function SkillsView({ selected }: { selected: string | null }) {
 
   return (
     <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
-      <HeaderActions>
-        <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-          <RefreshIcon size={14} />
-          {t("skills.reload")}
-        </button>
+      <HeaderActions
+        more={
+          <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+            <RefreshIcon size={14} />
+            {t("skills.reload")}
+          </button>
+        }
+      >
         <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
       </HeaderActions>
       <aside className="pane left">

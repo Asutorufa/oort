@@ -13,9 +13,9 @@ import {
   type LocalReviewerStatus,
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
-import { CheckIcon, PlusIcon } from "../brand/Icons";
+import { CheckIcon } from "../brand/Icons";
 import { Modal } from "../components/common";
-import { HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
+import { AddButton, HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
 import { Collapse, SegmentedControl, Select, SlideSwap, Switch } from "../components/ui";
 import { useT } from "../i18n";
 import { fade } from "../lib/motion";
@@ -287,21 +287,20 @@ export function ApprovalRulesView() {
 
   return (
     <div className="approvals-page">
-      <HeaderActions>
-        <button type="button" className="head-action" onClick={() => void applyTemplates()}>
-          {t("approvals.applyTemplates")}
-        </button>
-        <button
-          type="button"
-          className="head-action primary-action"
+      <HeaderActions
+        more={
+          <button type="button" className="head-action" onClick={() => void applyTemplates()}>
+            {t("approvals.applyTemplates")}
+          </button>
+        }
+      >
+        <AddButton
+          label={t("approvals.addRule")}
           onClick={() => {
             resetForm();
             setShowForm(true);
           }}
-        >
-          <PlusIcon size={14} />
-          <span>{t("approvals.addRule")}</span>
-        </button>
+        />
       </HeaderActions>
 
       {error && <div className="approvals-banner">{error}</div>}
