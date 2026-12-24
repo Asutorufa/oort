@@ -16,6 +16,8 @@ export type GroupMode = "project" | "recent";
 
 const GROUP_MODE_KEY = "oort.sidebar.groupMode";
 const POLL_MS = 3000;
+/** How long opening the archive waits for its chats, so that they come in with it. */
+const ARCHIVE_WAIT_MS = 400;
 /** The server's page limit. */
 const MAX_PAGE = 200;
 
@@ -78,6 +80,8 @@ export function useSidebarSessions(selected: string | null, everyday: boolean) {
   );
   const groupMode: GroupMode = everyday ? "recent" : savedMode;
   const [inArchive, setInArchive] = useState(false);
+  /** What the archive opened with, until the list is loaded with it. */
+  const [opened, setOpened] = useState<Slice | null>(null);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // How many unpinned sessions "Show more" asked for, by group id.
   const wanted = useRef({ chats: new Map<string, number>(), archive: new Map<string, number>() });
@@ -94,9 +98,10 @@ export function useSidebarSessions(selected: string | null, everyday: boolean) {
     return { chats, archive };
   }, POLL_MS);
 
+  const archive = inArchive ? (data?.archive ?? opened) : null;
   const items = useMemo(
-    () => data && (data.archive ? mergeSessions(data.chats.items, data.archive.items) : data.chats.items),
-    [data],
+    () => data && (archive ? mergeSessions(data.chats.items, archive.items) : data.chats.items),
+    [data, archive],
   );
 
   // What to load changed: don't wait for the next poll. (Mounting loads by itself.)
@@ -112,6 +117,23 @@ export function useSidebarSessions(selected: string | null, everyday: boolean) {
   const setGroupMode = useCallback((next: GroupMode) => {
     setSavedMode(next);
     localStorage.setItem(GROUP_MODE_KEY, next);
+  }, []);
+
+  const archiveWanted = useRef(false);
+  /** Opens or leaves the archive with `swap`, which sets the state it is given. */
+  const showArchive = useCallback(async (show: boolean, swap: (change: () => void) => void) => {
+    archiveWanted.current = show;
+    const slice = show
+      ? await Promise.race([
+          loadSlice("recent", true, wanted.current.archive, []).catch(() => null),
+          new Promise<null>((done) => window.setTimeout(done, ARCHIVE_WAIT_MS, null)),
+        ])
+      : null;
+    if (archiveWanted.current !== show) return;
+    swap(() => {
+      setOpened(slice);
+      setInArchive(show);
+    });
   }, []);
 
   const showMore = useCallback(
@@ -132,7 +154,7 @@ export function useSidebarSessions(selected: string | null, everyday: boolean) {
     [inArchive, reload],
   );
 
-  const slice = inArchive ? data?.archive : data?.chats;
+  const slice = inArchive ? archive : data?.chats;
   return {
     /** `null` until the first load. */
     items,
@@ -141,7 +163,7 @@ export function useSidebarSessions(selected: string | null, everyday: boolean) {
     groupMode,
     setGroupMode,
     inArchive,
-    setInArchive,
+    showArchive,
     archivedTotal: data?.chats.archivedTotal ?? 0,
     /** The shown view (chats or archive) has been loaded. */
     loaded: !!slice,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, projects, PROJECTS_CHANGED, sessions } from "../api";
 import type { Project, SessionSearchResult, SessionSummary } from "../api/types";
 import {
@@ -20,7 +20,7 @@ import { href, navigate } from "../hooks/useHashRoute";
 import { allArchivedIds, type SidebarSessions } from "../hooks/useSidebarSessions";
 import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, Reorder, useReducedMotion, type TargetAndTransition } from "motion/react";
-import { Popover } from "../components/ui";
+import { Collapse, Popover } from "../components/ui";
 import { useT } from "../i18n";
 import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
@@ -104,7 +104,7 @@ export function Sidebar({
   /** The main view replacing the chat, if any (Everyday navigation, #255). */
   activeView?: MainView | "memories" | "schedules" | null;
 }) {
-  const { groupMode, inArchive, setInArchive, archivedTotal } = list;
+  const { groupMode, inArchive, showArchive, archivedTotal } = list;
   const items = list.items ?? NO_SESSIONS;
   const t = useT();
   const excerpt = useStickerExcerpt();
@@ -125,6 +125,18 @@ export function Sidebar({
     if (next === groupMode) return;
     slidePane({ pane: () => listRef.current, side: sideOfNext(() => selectedIn([modesRef.current])), change: () => list.setGroupMode(next) });
   };
+  /** The archive comes up from its button below the list; back, the chats come down again. */
+  const chatsScroll = useRef(0);
+  const toggleArchive = () => {
+    const show = !inArchive;
+    void showArchive(show, (change) => {
+      if (show) chatsScroll.current = listRef.current?.scrollTop ?? 0;
+      slidePane({ pane: () => listRef.current, side: () => (show ? "below" : "above"), change });
+    });
+  };
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = inArchive ? 0 : chatsScroll.current;
+  }, [inArchive]);
   const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("oort.sidebar") === "collapsed");
@@ -579,7 +591,7 @@ export function Sidebar({
           </a>
         )}
 
-        {!inArchive && !needle && !everyday && (
+        <Collapse open={!inArchive && !needle && !everyday}>
           <div ref={modesRef} className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
             {(["project", "recent"] as const).map((m) => (
               <button
@@ -603,7 +615,7 @@ export function Sidebar({
               </button>
             ))}
           </div>
-        )}
+        </Collapse>
       </div>
 
       <nav ref={listRef} className="conversations" aria-label={t("sidebar.conversations")}>
@@ -620,8 +632,8 @@ export function Sidebar({
 
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            // Not the group mode: its two lists have a slide of their own (showMode).
-            key={needle ? "search" : inArchive ? "archive" : "chats"}
+            // Not the group mode or the archive: these have a slide of their own.
+            key={needle ? "search" : "chats"}
             className="conv-view"
             initial={reduced ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -631,7 +643,7 @@ export function Sidebar({
             {needle ? (
               <div className="conv-group-list">{shown.map(renderSessionRow)}</div>
             ) : (
-              <>
+              <Fragment key={inArchive ? "archive" : "chats"}>
                 {projectGroups.length > 0 && (
                   <Reorder.Group
                     as="div"
@@ -654,7 +666,7 @@ export function Sidebar({
                   </Reorder.Group>
                 )}
                 {otherGroups.map((g) => renderGroup(g))}
-              </>
+              </Fragment>
             )}
 
             {shown.length === 0 && (needle || list.loaded) && (
@@ -674,7 +686,7 @@ export function Sidebar({
         version={APP_VERSION}
         inArchive={inArchive}
         archivedCount={archivedTotal}
-        onToggleArchive={() => setInArchive(!inArchive)}
+        onToggleArchive={toggleArchive}
         onOpenSettings={() => {
           if (isPhone) onCloseMobile?.();
           onOpenSettings();
