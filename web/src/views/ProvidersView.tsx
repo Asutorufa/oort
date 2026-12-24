@@ -29,6 +29,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { forgetListedModels, useListedModels } from "../hooks/useListedModels";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { enter, spring, tap } from "../lib/motion";
 import { editText, parseExtraBody, setPath, type JsonObject } from "./providers/extraBody";
 import { blank, contextPresets, DEFAULT_CONTEXT, KNOWN_DEFAULT_URLS, OUTPUT_PRESETS, toForm, toInput, type Form } from "./providers/form";
@@ -55,18 +56,14 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const [catalog, setCatalog] = useState<CatalogVendors | null>(null);
   const ids = { name: useId(), base: useId(), model: useId(), temp: useId(), timeout: useId() };
 
-  // While rendering and not in an effect, so the last provider's values are never drawn on this one's page.
   const page = current ? current.id : isNew ? "new" : null;
-  const version = `${page} ${current?.updated_at}`;
-  const [shown, setShown] = useState<string | null>(null);
-  if (shown !== version) {
-    setShown(version);
+  useResetOn([page, current?.updated_at], () => {
     setForm(current ? toForm(current) : blank);
     setFormTest(null);
     setError(null);
     setModels([]);
     setModelsState("idle");
-  }
+  });
 
   useEffect(() => {
     let live = true;

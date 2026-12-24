@@ -10,6 +10,7 @@ import { Select, Switch } from "../components/ui";
 import { href, navigate } from "../hooks/useHashRoute";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useI18n } from "../i18n";
 import { sortBots, botName } from "../lib/bots";
 import { MEMORY_CATEGORIES, visibilityFor, type Category } from "../lib/memories";
@@ -101,7 +102,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
     ];
   }, [list.data, projectList.data, form.scope, t]);
 
-  useEffect(() => {
+  useResetOn([current?.id, current?.updated_at, isNew], () => {
     if (isNew && duplicateDraft) {
       setForm(duplicateDraft);
       setDuplicateDraft(null);
@@ -110,7 +111,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
     }
     setTagDraft("");
     setError(null);
-  }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   useAutoSelect("memories", list.data, selected);
 

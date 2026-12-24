@@ -10,6 +10,7 @@ import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from ".
 import { SegmentedControl } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useT, type Key } from "../i18n";
 
 interface Form {
@@ -290,10 +291,10 @@ export function SshHostsView({ selected }: { selected: string | null }) {
 
   useAutoSelect("ssh", list.data, selected);
 
-  useEffect(() => {
+  useResetOn([current?.id, current?.updated_at, isNew, prefill], () => {
     setForm(current ? toForm(current) : (prefill ?? blank));
     setError(null);
-  }, [current?.id, current?.updated_at, isNew, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   const runProbe = useCallback(async (key: string, run: () => Promise<SshProbeReport>) => {
     setProbes((p) => ({ ...p, [key]: { state: "running" } }));

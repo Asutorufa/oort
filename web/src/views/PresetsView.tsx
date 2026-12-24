@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
 import { APPROVAL_POLICIES, VISUALS, type ApprovalPolicy, type BotField, type Preset, type PresetInput, type ReasoningEffort, type SessionMode, type Visuals } from "../api/types";
 import { LayersIcon } from "../brand/Icons";
@@ -11,6 +11,7 @@ import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from ".
 import { navigate } from "../hooks/useHashRoute";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useT } from "../i18n";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { useStickerCatalog } from "../components/stickers/store";
@@ -71,10 +72,12 @@ export function PresetsView({ selected }: { selected: string | null }) {
   const [starting, setStarting] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
 
-  useEffect(() => {
-    setForm(current ? toForm(current) : { ...blank, provider_id: providerList.data?.[0]?.id ?? "" });
+  // What a new preset starts with; not a reason to reset one that is being edited.
+  const firstProvider = current ? "" : (providerList.data?.[0]?.id ?? "");
+  useResetOn([current?.id, current?.updated_at, isNew, firstProvider], () => {
+    setForm(current ? toForm(current) : { ...blank, provider_id: firstProvider });
     setError(null);
-  }, [current?.id, current?.updated_at, isNew, providerList.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   useAutoSelect("presets", list.data, selected);
 
