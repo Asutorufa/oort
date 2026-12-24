@@ -202,6 +202,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
     if (!bot) return;
     try {
       await presets.remove(bot.id);
+      setConfirmDelete(false);
       await onSaved(null);
     } catch (e) {
       setError(errorText(e));

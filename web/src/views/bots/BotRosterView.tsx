@@ -6,9 +6,10 @@ import type { McpServer, Preset, Provider } from "../../api/types";
 import { MenuIcon, PlusIcon, SparkIcon, Spinner } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
 import { href, navigate } from "../../hooks/useHashRoute";
+import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useT, type Key } from "../../i18n";
 import { BOT_TEMPLATES, nextSortOrder, reorder, sortBots, uniqueName, type BotTemplate } from "../../lib/bots";
-import { enter, page, stagger, tap } from "../../lib/motion";
+import { enter, stagger, tap } from "../../lib/motion";
 import { BotCard } from "./BotCard";
 import { BotEditor } from "./BotEditor";
 import { designBotInChat } from "./chatWith";
@@ -26,7 +27,7 @@ export interface RosterData {
  * (`#/bots/<id>`, `#/bots/new`). A bot is a preset with `is_bot`, so Workbench presets and
  * schedules can use it too.
  */
-export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMenu?: () => void }) {
+export function BotRosterView({ id: picked, onOpenMenu }: { id: string | null; onOpenMenu?: () => void }) {
   const t = useT();
   const [data, setData] = useState<RosterData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -97,14 +98,34 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
     }
   };
 
-  const editing = id === "new" ? null : bots.find((b) => b.id === id);
-  const unknown = Boolean(data && id && id !== "new" && !editing);
+  const isBot = (x: string | null) => x === "new" || bots.some((b) => b.id === x);
+  const pane = useRef<HTMLDivElement>(null);
+  // The editor stands to the right of the roster: it comes in from there, and goes back there.
+  const id = usePaneSlide(picked, String, (from, to) => {
+    // A new bot that was just saved stays where it is, and there is nothing to show of one that is gone.
+    if (!data || (from === "new" && to) || (to && !isBot(to)) || (from && !inEditor)) return null;
+    return { pane: () => pane.current, side: () => (to ? "right" : "left") };
+  });
+  const found = bots.find((b) => b.id === id);
+  // One that was just deleted is drawn until its editor has left.
+  const opened = useRef<Preset | undefined>(undefined);
+  useEffect(() => {
+    if (found || !id) opened.current = found;
+  }, [found, id]);
+  const editing = id === "new" ? null : (found ?? (id && opened.current?.id === id ? opened.current : undefined));
+  const unknown = Boolean(data && id && id !== "new" && !found);
   // A link to a bot that is gone opens the list instead.
   useEffect(() => {
     // Not while sliding out: the route has moved on by then.
     if (unknown && window.location.hash === href("bots", id)) navigate("bots");
   }, [unknown, id]);
   const inEditor = Boolean(data && id && (id === "new" || editing));
+
+  // Back from the editor the roster is where it was left.
+  const scrolled = useRef(0);
+  const roster = useCallback((el: HTMLDivElement | null) => {
+    if (el) el.scrollTop = scrolled.current;
+  }, []);
 
   const header = (
     <header className="chat-top">
@@ -121,83 +142,82 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
   return (
     <div className="main-view bots-view">
       {header}
-      <AnimatePresence mode="wait" initial={false}>
+      <div ref={pane} className="bots-page">
         {!data || (id && !inEditor) ? (
-          <motion.div key="loading" className="ev-page" variants={page} initial="hidden" animate="shown" exit="exit">
+          <div className="ev-page">
             {error ? <ErrorBar error={error} onDismiss={() => setError(null)} /> : <p className="ev-empty">{t("common.loading")}</p>}
-          </motion.div>
+          </div>
         ) : inEditor ? (
-          <motion.div key={`edit:${id}`} className="bots-page" variants={page} initial="hidden" animate="shown" exit="exit">
-            <BotEditor
-              bot={editing ?? null}
-              data={data}
-              onSaved={async (saved) => {
-                await reload();
-                navigate("bots", saved?.id ?? null);
-              }}
-              onClose={() => navigate("bots")}
-            />
-          </motion.div>
+          <BotEditor
+            key={id}
+            bot={editing ?? null}
+            data={data}
+            onSaved={async (saved) => {
+              await reload();
+              navigate("bots", saved?.id ?? null);
+            }}
+            onClose={() => navigate("bots")}
+          />
         ) : (
-          <motion.div key="list" className="ev-page" variants={page} initial="hidden" animate="shown" exit="exit">
-        <div className="ev-page-head">
-          <div>
-            <h1>{t("bots.title")}</h1>
-            <p>{t("bots.subtitle")}</p>
-          </div>
-          <motion.button type="button" className="btn primary" whileTap={tap} onClick={() => navigate("bots", "new")}>
-            <PlusIcon size={14} />
-            {t("bots.new")}
-          </motion.button>
-        </div>
-        <ErrorBar error={error} onDismiss={() => setError(null)} />
+          <div ref={roster} className="ev-page" onScroll={(e) => (scrolled.current = e.currentTarget.scrollTop)}>
+            <div className="ev-page-head">
+              <div>
+                <h1>{t("bots.title")}</h1>
+                <p>{t("bots.subtitle")}</p>
+              </div>
+              <motion.button type="button" className="btn primary" whileTap={tap} onClick={() => navigate("bots", "new")}>
+                <PlusIcon size={14} />
+                {t("bots.new")}
+              </motion.button>
+            </div>
+            <ErrorBar error={error} onDismiss={() => setError(null)} />
 
-        {bots.length === 0 && <p className="ev-empty">{t("bots.empty")}</p>}
-        <motion.section className="bots-grid" variants={stagger} initial={cardsIn} animate="shown">
-          <AnimatePresence initial={false}>
-            {bots.map((b, i) => (
-              <BotCard key={b.id} bot={b} data={data} index={i} count={bots.length} moving={moving} onMove={(to) => void move(b.id, to)} />
-            ))}
-          </AnimatePresence>
-        </motion.section>
+            {bots.length === 0 && <p className="ev-empty">{t("bots.empty")}</p>}
+            <motion.section className="bots-grid" variants={stagger} initial={cardsIn} animate="shown">
+              <AnimatePresence initial={false}>
+                {bots.map((b, i) => (
+                  <BotCard key={b.id} bot={b} data={data} index={i} count={bots.length} moving={moving} onMove={(to) => void move(b.id, to)} />
+                ))}
+              </AnimatePresence>
+            </motion.section>
 
-        <motion.section className="bot-design" variants={enter} initial={cardsIn} animate="shown">
-          <span className="bot-design-icon" aria-hidden="true">
-            <SparkIcon size={18} />
-          </span>
-          <div className="grow">
-            <b>{t("bots.design.title")}</b>
-            <p>{t("bots.design.body")}</p>
-          </div>
-          <motion.button type="button" className="btn" whileTap={tap} onClick={() => designBotInChat(t("bots.design.draft"))}>
-            {t("bots.design.button")}
-          </motion.button>
-        </motion.section>
+            <motion.section className="bot-design" variants={enter} initial={cardsIn} animate="shown">
+              <span className="bot-design-icon" aria-hidden="true">
+                <SparkIcon size={18} />
+              </span>
+              <div className="grow">
+                <b>{t("bots.design.title")}</b>
+                <p>{t("bots.design.body")}</p>
+              </div>
+              <motion.button type="button" className="btn" whileTap={tap} onClick={() => designBotInChat(t("bots.design.draft"))}>
+                {t("bots.design.button")}
+              </motion.button>
+            </motion.section>
 
-        <section className="bots-templates">
-          <div className="bots-templates-head">
-            <h4>{t("bots.templates")}</h4>
-            <span className="muted">{t("bots.templatesLangs")}</span>
+            <section className="bots-templates">
+              <div className="bots-templates-head">
+                <h4>{t("bots.templates")}</h4>
+                <span className="muted">{t("bots.templatesLangs")}</span>
+              </div>
+              <motion.div className="bots-templates-grid" variants={stagger} initial={cardsIn} animate="shown">
+                {BOT_TEMPLATES.map((tpl) => (
+                  <motion.article key={tpl.id} className="bot-template" variants={enter}>
+                    <span className="bot-template-emoji" aria-hidden="true">
+                      {tpl.emoji}
+                    </span>
+                    <b>{t(`bots.tpl.${tpl.id}.name` as Key)}</b>
+                    <p>{t(`bots.tpl.${tpl.id}.bio` as Key)}</p>
+                    <motion.button type="button" className="btn small" whileTap={tap} disabled={adding !== null} onClick={() => void addTemplate(tpl)}>
+                      {adding === tpl.id && <Spinner size={12} />}
+                      {t(adding === tpl.id ? "bots.adding" : "bots.addTemplate")}
+                    </motion.button>
+                  </motion.article>
+                ))}
+              </motion.div>
+            </section>
           </div>
-          <motion.div className="bots-templates-grid" variants={stagger} initial={cardsIn} animate="shown">
-            {BOT_TEMPLATES.map((tpl) => (
-              <motion.article key={tpl.id} className="bot-template" variants={enter}>
-                <span className="bot-template-emoji" aria-hidden="true">
-                  {tpl.emoji}
-                </span>
-                <b>{t(`bots.tpl.${tpl.id}.name` as Key)}</b>
-                <p>{t(`bots.tpl.${tpl.id}.bio` as Key)}</p>
-                <motion.button type="button" className="btn small" whileTap={tap} disabled={adding !== null} onClick={() => void addTemplate(tpl)}>
-                  {adding === tpl.id && <Spinner size={12} />}
-                  {t(adding === tpl.id ? "bots.adding" : "bots.addTemplate")}
-                </motion.button>
-              </motion.article>
-            ))}
-          </motion.div>
-        </section>
-          </motion.div>
         )}
-      </AnimatePresence>
+      </div>
     </div>
   );
 }

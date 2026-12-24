@@ -4,17 +4,20 @@ html[data-pane-slide] { view-transition-name: none; }
 /* What may lie over the pane has to be in it as well, or the sliding content would cover it. */
 html[data-pane-slide] .toasts { view-transition-name: over-toasts; }
 ::view-transition-old(over-toasts) { display: none; }
-/* The drawer and the palette close with the pick that starts the slide. A transition ends early when
+/* The drawer, the palette and a dialog close with the pick that starts the slide. A transition ends early when
    something in it leaves the page, so only a picture of them takes part, and closes the same way. */
 html[data-pane-slide="before"] .sb-mobile-backdrop { view-transition-name: over-backdrop; }
 html[data-pane-slide="before"] .sidebar.mobile-drawer { view-transition-name: over-drawer; }
 html[data-pane-slide="before"] .cmdk-backdrop { view-transition-name: over-palette; }
+html[data-pane-slide="before"] .modal-backdrop { view-transition-name: over-dialog; }
 
 /* The next thing can be clicked while this is still moving. */
 ::view-transition { pointer-events: none; }
 ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; mix-blend-mode: normal; }
-html[data-pane-slide]::view-transition-old(over-backdrop), html[data-pane-slide]::view-transition-old(over-palette) { animation: pane-over-fade 160ms both ease-out; }
+html[data-pane-slide]::view-transition-old(over-backdrop), html[data-pane-slide]::view-transition-old(over-palette), html[data-pane-slide]::view-transition-old(over-dialog) { animation: pane-over-fade 160ms both ease-out; }
 html[data-pane-slide]::view-transition-old(over-drawer) { animation: pane-over-left 480ms both var(--pane-spring); }
+/* A blur would be worked out again with every frame of the slide below it. */
+::view-transition-group(over-dialog) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 @keyframes pane-over-fade { to { opacity: 0; } }
 @keyframes pane-over-left { to { transform: translateX(-100%); } }
 
