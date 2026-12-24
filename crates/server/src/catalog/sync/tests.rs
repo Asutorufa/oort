@@ -38,6 +38,7 @@ async fn models_dev(catalog: &'static str) -> (String, Arc<AtomicUsize>) {
                 hits.fetch_add(1, Ordering::SeqCst);
                 match file.as_str() {
                     "good.svg" => "<svg xmlns='http://www.w3.org/2000/svg'/>".to_string(),
+                    "unknown.svg" | "plain.svg" => "<svg><!-- stand-in --></svg>".to_string(),
                     "huge.svg" => format!("<svg>{}</svg>", " ".repeat(MAX_LOGO)),
                     _ => "<!doctype html><script>alert(1)</script>".to_string(),
                 }
@@ -121,7 +122,9 @@ async fn logos_are_fetched_once_and_checked() {
     let sync = CatalogSync::new(dir.0.clone(), &url);
     assert!(sync.logo("good").await.unwrap().starts_with(b"<svg"));
     assert!(sync.logo("good").await.is_some());
-    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    // Itself, and what is served for providers without one.
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert!(sync.logo("plain").await.is_none());
     // Offline too, once it is here.
     let offline = CatalogSync::new(dir.0.clone(), "");
     assert!(offline.logo("good").await.is_some());

@@ -138,6 +138,22 @@ impl Registry {
         }
     }
 
+    /// What can be chosen about the thinking of `model`; `None` for the offline provider.
+    pub fn thinking_options(
+        rec: &ProviderRecord,
+        model: &str,
+    ) -> Result<Option<oort_llm::ThinkingOptions>, ApiError> {
+        // Nothing is sent, so the form can ask before it has a key.
+        let rec = ProviderRecord {
+            api_key: Some("unused".into()),
+            ..rec.clone()
+        };
+        Ok(match Self::build(&rec, model)? {
+            Built::Mock => None,
+            Built::Llm(p) => Some(p.thinking_options()),
+        })
+    }
+
     /// Model ids the provider offers, sorted (`mock` for the offline provider).
     pub async fn list_models(&self, rec: &ProviderRecord) -> Result<Vec<String>, ApiError> {
         let model = rec.default_model.trim();

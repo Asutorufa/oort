@@ -15,7 +15,7 @@ use crate::openai::{
     DEFAULT_OPENAI_BASE_URL, cache_key, extract_openai_cache_fields, fetch_openai_models, model_ids,
 };
 use crate::sse::parse_sse_stream;
-use crate::thinking::{Choice, Plan};
+use crate::thinking::{Choice, Endpoint, Plan, Sent, ThinkingOptions};
 use crate::types::{
     ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource, ImageSource,
     Message, Role, ServerToolConfig, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition,
@@ -124,15 +124,19 @@ impl OpenAIResponsesClient {
         Ok(apply_headers(builder, &headers))
     }
 
+    fn thinks_at<'a>(&'a self, model: &'a str) -> Endpoint<'a> {
+        Endpoint {
+            protocol: WireProtocol::OpenaiResponses,
+            vendor: self.vendor,
+            options: &self.options,
+            base_url: normalize_base_url(&self.base_url, DEFAULT_OPENAI_BASE_URL),
+            model,
+        }
+    }
+
     pub(crate) fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
-        Ok(Plan::new(
-            WireProtocol::OpenaiResponses,
-            self.vendor,
-            &self.options,
-            normalize_base_url(&self.base_url, DEFAULT_OPENAI_BASE_URL),
-            request.resolve_model(&self.model)?,
-            request.thinking.as_ref(),
-        ))
+        let model = request.resolve_model(&self.model)?;
+        Ok(self.thinks_at(model).plan(request.thinking.as_ref()))
     }
 
     #[cfg(test)]
@@ -292,7 +296,7 @@ impl LlmClient for OpenAIResponsesClient {
                 |body| Ok(self.post(&request)?.json(body)),
             )
             .await?;
-        let api_resp: ResponsesApiResponse = resp.json().await?;
+        let api_resp: ResponsesApiResponse = resp.response.json().await?;
         parse_responses_body(api_resp)
     }
 
@@ -308,8 +312,13 @@ impl LlmClient for OpenAIResponsesClient {
                 },
             )
             .await?;
-        let sse = parse_sse_stream(bytes_stream(resp));
-        Ok(Box::pin(responses_sse_to_events(sse)))
+        let adjusted = resp.adjusted();
+        let sse = parse_sse_stream(bytes_stream(resp.response));
+        Ok(Sent::stream(adjusted, responses_sse_to_events(sse)))
+    }
+
+    fn thinking_options(&self) -> ThinkingOptions {
+        self.thinks_at(&self.model).thinking_options()
     }
 
     async fn list_models(&self) -> Result<Vec<String>, Error> {

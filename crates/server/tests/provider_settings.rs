@@ -490,3 +490,41 @@ async fn a_catalog_vendor_is_saved_with_its_endpoint_and_keeps_its_id() {
     );
     assert_eq!(s.send("POST", "/catalog/refresh", None).await.status(), 502);
 }
+
+/// The thinking levels of a model, before and after its provider is saved.
+#[tokio::test]
+async fn a_model_says_which_thinking_levels_it_takes() {
+    let s = server("prov-model-info").await;
+    let form = json!({ "kind": "anthropic", "vendor": "anthropic" });
+    let path = "/providers/model-info?model=claude-opus-4-6";
+    let info = s.ok("POST", path, Some(form)).await;
+    let thinking = &info["thinking"];
+    assert_eq!(
+        thinking["options"],
+        json!(["off", "low", "medium", "high", "max"])
+    );
+    assert_eq!(thinking["sent"]["xhigh"], "high");
+    assert_eq!(thinking["sent"]["minimal"], "low");
+    assert!(info["context_window"].as_u64() >= Some(200_000));
+
+    let body = json!({ "name": "Z", "kind": "openai_compatible", "vendor": "zai",
+                       "base_url": "https://api.z.ai/api/paas/v4", "api_key": "k",
+                       "default_model": "glm-5",
+                       "defaults": { "reasoning_effort": "minimal", "temperature": null,
+                                     "max_output_tokens": null, "context_window": null,
+                                     "timeout_secs": 60 } });
+    let made = s.ok("POST", "/providers", Some(body)).await;
+    assert_eq!(made["defaults"]["reasoning_effort"], "minimal");
+    let id = made["id"].as_str().unwrap();
+    let info = s
+        .get(&format!("/providers/{id}/model-info?model=glm-5"))
+        .await;
+    assert_eq!(info["thinking"]["options"], json!(["off", "medium"]));
+    assert_eq!(info["thinking"]["switch"], true);
+    // The offline model takes anything.
+    let mock = mock_id(&s).await;
+    let info = s
+        .get(&format!("/providers/{mock}/model-info?model=mock"))
+        .await;
+    assert_eq!(info["thinking"]["sent"]["max"], "max");
+}

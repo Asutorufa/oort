@@ -49,7 +49,9 @@ mod gemini_tests {
                 "Get weather",
                 json!({"type": "object", "properties": {"city": {"type": "string"}}}),
             )])
-            .with_thinking(crate::ThinkingConfig::with_effort(ReasoningEffort::Low));
+            .with_thinking(crate::ThinkingConfig::with_effort(
+                crate::ReasoningEffort::Low,
+            ));
 
         let resp = client.chat(req).await.unwrap();
         mock.assert_async().await;

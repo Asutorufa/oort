@@ -36,6 +36,7 @@ pub use models::{ModelInfo, WireProtocol};
 pub use openai::{CompletionRequest, OpenAIClient};
 pub use openai_responses::OpenAIResponsesClient;
 pub use router::RoutedClient;
+pub use thinking::{ThinkingOptions, ThinkingSent};
 pub use types::{
     CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart,
     DocumentSource, FileSearchToolConfig, ImageSource, Message, PromptCacheConfig, ReasoningEffort,

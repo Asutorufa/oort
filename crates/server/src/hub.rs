@@ -84,6 +84,16 @@ pub struct LiveTurn {
     /// Open questions of running tools (MCP elicitation).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elicitations: Vec<LiveElicitation>,
+    /// `AgentEvent::ThinkingAdjusted` of a time when no client was connected: the first request
+    /// of a new chat is often answered by then. Handed out once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_adjusted: Option<ThinkingAdjusted>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ThinkingAdjusted {
+    pub asked: String,
+    pub sent: String,
 }
 
 impl LiveTurn {
@@ -239,6 +249,8 @@ struct State {
     seq: u64,
     buffer: VecDeque<Envelope>,
     live: LiveTurn,
+    /// Not yet told to a client.
+    adjusted: Option<ThinkingAdjusted>,
 }
 
 pub struct Hub {
@@ -272,6 +284,7 @@ impl Hub {
                 seq: 0,
                 buffer: VecDeque::new(),
                 live: LiveTurn::default(),
+                adjusted: None,
             }),
             tap: None,
         }
@@ -308,6 +321,17 @@ impl Hub {
         st.seq += 1;
         let env = make(st.seq);
         st.live.apply(&env);
+        if let Envelope::Agent {
+            event: AgentEvent::ThinkingAdjusted { asked, sent },
+            ..
+        } = &env
+            && self.tx.receiver_count() == 0
+        {
+            st.adjusted = Some(ThinkingAdjusted {
+                asked: asked.clone(),
+                sent: sent.clone(),
+            });
+        }
         if st.buffer.len() == REPLAY_CAPACITY {
             st.buffer.pop_front();
         }
@@ -321,7 +345,8 @@ impl Hub {
 
     /// Subscribes, replaying what came after `after` when it is still buffered.
     pub fn subscribe(&self, after: Option<u64>) -> Subscription {
-        let st = self.lock();
+        let mut st = self.lock();
+        let adjusted = st.adjusted.take();
         let rx = self.tx.subscribe();
         let replay = after.and_then(|after| {
             if after > st.seq {
@@ -345,8 +370,12 @@ impl Hub {
         });
         Subscription {
             seq: st.seq,
+            live: LiveTurn {
+                // A replay has the event itself.
+                thinking_adjusted: adjusted.filter(|_| replay.is_none()),
+                ..st.live.snapshot()
+            },
             replay,
-            live: st.live.snapshot(),
             rx,
         }
     }
@@ -394,6 +423,30 @@ mod tests {
         assert_eq!(hub.subscribe(Some(3)).replay.unwrap().len(), 0);
         // A sequence number from before a restart cannot be replayed.
         assert!(hub.subscribe(Some(99)).replay.is_none());
+    }
+
+    #[test]
+    fn a_changed_thinking_level_is_told_once() {
+        let hub = Hub::new();
+        let change = |seq| Envelope::Agent {
+            seq,
+            event: AgentEvent::ThinkingAdjusted {
+                asked: "max".into(),
+                sent: "high".into(),
+            },
+        };
+        hub.publish(change);
+        // The turn may be over before the page of a new chat connects.
+        hub.publish(|seq| Envelope::Agent {
+            seq,
+            event: AgentEvent::Completed,
+        });
+        let first = hub.subscribe(None);
+        assert_eq!(first.live.thinking_adjusted.unwrap().sent, "high");
+        assert_eq!(hub.subscribe(None).live.thinking_adjusted, None);
+        // A connected client gets the event.
+        hub.publish(change);
+        assert_eq!(hub.subscribe(None).live.thinking_adjusted, None);
     }
 
     #[test]

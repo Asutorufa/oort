@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
+mod model_info;
 mod sync;
 
 pub use sync::{CatalogSync, DEFAULT_URL, SyncStatus, default_dir};
@@ -49,6 +50,11 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/catalog/vendors/{id}/logo", get(logo))
         .route("/catalog/models", get(models))
         .route("/catalog/refresh", post(refresh))
+        .route("/providers/model-info", post(model_info::for_form))
+        .route(
+            "/providers/{id}/model-info",
+            get(model_info::saved).post(model_info::for_edit),
+        )
 }
 
 #[derive(Debug, Serialize)]

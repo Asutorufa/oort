@@ -186,15 +186,25 @@ pub(super) struct GeminiListModel {
 
 /// Gemini 2.x models take a token budget (`thinkingBudget`), Gemini 3 and later a level
 /// (`thinkingLevel`). Those cannot turn thinking off: "off" is their lowest level.
+/// Those before Gemini 3 take a token budget instead of a level.
+pub(crate) fn takes_budget(model: &str) -> bool {
+    let model = model.rsplit('/').next().unwrap_or(model);
+    model.starts_with("gemini-2") || model.starts_with("gemini-1")
+}
+
 pub(super) fn gemini_thinking(
     model: &str,
     choice: Choice,
     t: &crate::ThinkingConfig,
 ) -> Option<GeminiThinkingConfig> {
     let m = model.trim_start_matches("models/").to_ascii_lowercase();
-    let (budget, level) = if m.starts_with("gemini-2") || m.starts_with("gemini-1") {
+    let (budget, level) = if takes_budget(&m) {
         let budget = if t.enabled {
-            t.budget_tokens.or(t.effort.map(gemini_budget))
+            let level = match choice {
+                Choice::Level(level) => Some(level),
+                _ => None,
+            };
+            t.budget_tokens.or(level.map(gemini_budget))
         } else if m.contains("-pro") {
             // Cannot turn it off either.
             Some(128)
@@ -217,11 +227,11 @@ pub(super) fn gemini_thinking(
     })
 }
 
-fn gemini_budget(effort: ReasoningEffort) -> u32 {
-    match effort {
-        ReasoningEffort::Low => 1_024,
-        ReasoningEffort::Medium => 8_192,
-        ReasoningEffort::High | ReasoningEffort::XHigh | ReasoningEffort::Max => 24_576,
+fn gemini_budget(level: Level) -> u32 {
+    match level {
+        Level::Minimal | Level::Low => 1_024,
+        Level::Medium => 8_192,
+        Level::High | Level::XHigh | Level::Max => 24_576,
     }
 }
 

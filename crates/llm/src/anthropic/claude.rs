@@ -8,7 +8,7 @@ fn after_claude(name: &str) -> Option<&str> {
     Some(&name[name.find("claude-")? + "claude-".len()..])
 }
 
-pub(super) fn is_claude(model: &str) -> bool {
+fn is_claude(model: &str) -> bool {
     after_claude(&model_name(model)).is_some()
 }
 
@@ -33,6 +33,11 @@ pub(super) fn is_adaptive(model: &str) -> bool {
     }
 }
 
+/// One of the closed set that is given a token budget. All of them can be told not to think.
+pub(crate) fn takes_budget(model: &str) -> bool {
+    is_claude(model) && !is_adaptive(model)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,7 +53,7 @@ mod tests {
             "claude-haiku-4-5",
             "anthropic/claude-opus-4.1",
         ] {
-            assert!(is_claude(old) && !is_adaptive(old), "{old}");
+            assert!(takes_budget(old), "{old}");
         }
         for new in [
             "claude-opus-4-6",
@@ -62,6 +67,6 @@ mod tests {
         ] {
             assert!(is_adaptive(new), "{new}");
         }
-        assert!(!is_claude("glm-5.3") && !is_adaptive("glm-5.3"));
+        assert!(!takes_budget("glm-5.3") && !is_adaptive("glm-5.3"));
     }
 }

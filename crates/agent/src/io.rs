@@ -124,6 +124,12 @@ pub enum AgentEvent {
         block_id: String,
         duration_ms: u64,
     },
+    /// The provider refused the chosen thinking level, and another one was used. Each is
+    /// `default`, `off`, `on` or a level.
+    ThinkingAdjusted {
+        asked: String,
+        sent: String,
+    },
     /// A provider-hosted server tool invocation observed during streaming.
     ServerToolUse {
         block_id: String,

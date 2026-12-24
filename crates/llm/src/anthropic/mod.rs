@@ -15,12 +15,12 @@ use crate::models::WireProtocol;
 use crate::openai::cache_key;
 use crate::openai_responses::{compat_needs_chat, merge_extra_body};
 use crate::sse::parse_sse_stream;
-use crate::thinking::{Choice, Plan};
+use crate::thinking::{Choice, Endpoint, Plan, Sent, ThinkingOptions};
 use crate::types::{
     CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart,
-    DocumentSource, ImageSource, Message, PromptCacheConfig, ReasoningEffort, Role, StopReason,
-    StreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor, apply_title_request,
-    extract_domain, title_of,
+    DocumentSource, ImageSource, Message, PromptCacheConfig, Role, StopReason, StreamEvent,
+    ToolCall, ToolChoice, ToolDefinition, Usage, Vendor, apply_title_request, extract_domain,
+    title_of,
 };
 use crate::vendor::{ProviderOptions, ServiceTier, is_minimax_flash, minimax_top_p};
 
@@ -164,15 +164,19 @@ impl AnthropicClient {
         )
     }
 
+    fn thinks_at<'a>(&'a self, model: &'a str) -> Endpoint<'a> {
+        Endpoint {
+            protocol: WireProtocol::AnthropicMessages,
+            vendor: self.vendor,
+            options: &self.options,
+            base_url: normalize_base_url(&self.base_url, DEFAULT_ANTHROPIC_BASE_URL),
+            model,
+        }
+    }
+
     fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
-        Ok(Plan::new(
-            WireProtocol::AnthropicMessages,
-            self.vendor,
-            &self.options,
-            normalize_base_url(&self.base_url, DEFAULT_ANTHROPIC_BASE_URL),
-            request.resolve_model(&self.model)?,
-            request.thinking.as_ref(),
-        ))
+        let model = request.resolve_model(&self.model)?;
+        Ok(self.thinks_at(model).plan(request.thinking.as_ref()))
     }
 
     #[cfg(test)]
@@ -335,12 +339,9 @@ impl AnthropicClient {
         // Thinking counts towards `max_tokens`.
         let mut headroom = None;
         let thinking = request.thinking.as_ref().and_then(|t| {
-            // A Claude with a token budget can always be told not to think.
-            let off = !t.enabled && claude::is_claude(&model) && !adaptive;
             match choice {
                 Choice::Omit => None,
                 Choice::Off | Choice::None => Some(AnthropicThinkingConfig::Disabled),
-                Choice::Level(_) if off => Some(AnthropicThinkingConfig::Disabled),
                 Choice::On | Choice::Level(_) if minimax || adaptive => {
                     output_config = choice.effort().map(|e| json!({ "effort": e }));
                     if let (Choice::Level(level), true) = (choice, adaptive) {
@@ -355,16 +356,13 @@ impl AnthropicClient {
                     Some(AnthropicThinkingConfig::EnabledNoBudget)
                 }
                 Choice::On | Choice::Level(_) => {
-                    // Any number will do, so the level asked for need not be a listed one.
-                    let effort = if t.enabled {
-                        t.effort
-                    } else {
-                        Some(ReasoningEffort::Low)
+                    let level = match choice {
+                        Choice::Level(level) => Some(level),
+                        _ => t.effort.map(Level::from),
                     };
                     Some(AnthropicThinkingConfig::Enabled {
-                        budget_tokens: t
-                            .budget_tokens
-                            .or(effort.map(|e| anthropic_budget(e.into())))
+                        budget_tokens: (t.budget_tokens.filter(|_| t.enabled))
+                            .or(level.map(anthropic_budget))
                             .unwrap_or(DEFAULT_THINKING_BUDGET_TOKENS),
                     })
                 }
@@ -496,7 +494,7 @@ impl LlmClient for AnthropicClient {
                 |body| Ok(self.post(&request)?.json(body)),
             )
             .await?;
-        let api_resp: AnthropicMessagesResponse = resp.json().await?;
+        let api_resp: AnthropicMessagesResponse = resp.response.json().await?;
         Ok(parse_anthropic_response(api_resp))
     }
 
@@ -512,8 +510,13 @@ impl LlmClient for AnthropicClient {
                 },
             )
             .await?;
-        let sse = parse_sse_stream(bytes_stream(resp));
-        Ok(Box::pin(anthropic_sse_to_events(sse)))
+        let adjusted = resp.adjusted();
+        let sse = parse_sse_stream(bytes_stream(resp.response));
+        Ok(Sent::stream(adjusted, anthropic_sse_to_events(sse)))
+    }
+
+    fn thinking_options(&self) -> ThinkingOptions {
+        self.thinks_at(&self.model).thinking_options()
     }
 
     async fn list_models(&self) -> Result<Vec<String>, Error> {
@@ -590,7 +593,7 @@ pub(crate) struct AnthropicMessagesRequest {
     stream: Option<bool>,
 }
 
-mod claude;
+pub(crate) mod claude;
 mod codec;
 mod stream;
 #[cfg(test)]

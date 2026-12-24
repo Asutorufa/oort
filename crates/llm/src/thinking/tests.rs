@@ -16,6 +16,15 @@ fn support(levels: &[Level], none: bool, toggle: bool) -> Option<ThinkingSupport
     })
 }
 
+fn candidates(
+    protocol: WireProtocol,
+    vendor: Vendor,
+    support: Option<ThinkingSupport>,
+    config: &ThinkingConfig,
+) -> Vec<Choice> {
+    Offer::new(protocol, vendor, "m", support).candidates(config)
+}
+
 fn first(vendor: Vendor, support: Option<ThinkingSupport>, config: &ThinkingConfig) -> Choice {
     candidates(WireProtocol::OpenaiChat, vendor, support, config)[0]
 }
@@ -94,6 +103,92 @@ fn a_model_that_does_not_think_is_not_asked_to() {
         ThinkingConfig::with_effort(ReasoningEffort::High),
     ] {
         assert_eq!(first(Vendor::Custom, none.clone(), &config), Choice::Omit);
+    }
+}
+
+/// `options (off, levels, switch)`, and what "max" and "off" become.
+#[test]
+fn a_user_is_offered_what_the_model_takes() {
+    use ReasoningEffort::*;
+    let asked = |vendor: Vendor, protocol, model: &str| {
+        let options = ProviderOptions::default();
+        let o = Endpoint {
+            protocol,
+            vendor,
+            options: &options,
+            base_url: "https://options.example",
+            model,
+        }
+        .thinking_options();
+        let sent = (o.sent(Some(Max)), o.sent(None));
+        ((o.off, o.levels.clone(), o.switch), sent)
+    };
+    use ThinkingSent as Sent;
+    let (claude, gemini) = (WireProtocol::AnthropicMessages, WireProtocol::Gemini);
+    let budget = vec![Low, Medium, High];
+    for (vendor, protocol, model, offered, sent) in [
+        // Only a token budget, or levels that are sent as one.
+        (
+            Vendor::Anthropic,
+            claude,
+            "claude-haiku-4-5",
+            (true, budget.clone(), false),
+            (Sent::Level(High), Sent::Off),
+        ),
+        (
+            Vendor::Gemini,
+            gemini,
+            "gemini-2.5-flash",
+            (true, budget.clone(), false),
+            (Sent::Level(High), Sent::Off),
+        ),
+        (
+            Vendor::Gemini,
+            gemini,
+            "gemini-2.5-pro",
+            (false, budget, false),
+            (Sent::Level(High), Sent::Level(Low)),
+        ),
+        // Cannot be turned off.
+        (
+            Vendor::Gemini,
+            gemini,
+            "gemini-3.6-flash",
+            (false, vec![Minimal, Low, Medium, High], false),
+            (Sent::Level(High), Sent::Level(Minimal)),
+        ),
+        // Only a switch.
+        (
+            Vendor::Zai,
+            WireProtocol::OpenaiChat,
+            "glm-5",
+            (true, vec![], true),
+            (Sent::On, Sent::Off),
+        ),
+        (
+            Vendor::Openai,
+            WireProtocol::OpenaiResponses,
+            "gpt-4o",
+            (false, vec![], false),
+            (Sent::Default, Sent::Default),
+        ),
+        // Not listed: all that the protocol can say.
+        (
+            Vendor::Gemini,
+            gemini,
+            "gemini-99",
+            (false, vec![Minimal, Low, Medium, High, XHigh], false),
+            (Sent::Level(XHigh), Sent::Level(Minimal)),
+        ),
+        (
+            Vendor::Custom,
+            WireProtocol::OpenaiChat,
+            "my-model",
+            (true, vec![Minimal, Low, Medium, High, XHigh, Max], false),
+            (Sent::Level(Max), Sent::Off),
+        ),
+    ] {
+        assert_eq!(asked(vendor, protocol, model), (offered, sent), "{model}");
     }
 }
 
@@ -230,12 +325,49 @@ async fn an_unlisted_model_steps_down_and_remembers() {
             .with_vendor(Vendor::Custom)
             .with_base_url(server.url())
     };
+    // Before anything was refused.
+    assert_eq!(new().thinking_options().levels.len(), 6);
     new().chat(ask(ReasoningEffort::Max)).await.unwrap();
+    let left = new().thinking_options();
+    assert_eq!(
+        left.sent(Some(ReasoningEffort::Max)),
+        ThinkingSent::Level(ReasoningEffort::High)
+    );
+    assert_eq!(left.levels.len(), 4);
     // Another client of the same endpoint and model goes straight to what works.
     new().chat(ask(ReasoningEffort::Max)).await.unwrap();
     for mock in [max, xhigh, high] {
         mock.assert_async().await;
     }
+}
+
+#[tokio::test]
+async fn a_stream_first_tells_of_the_change() {
+    let mut server = Server::new_async().await;
+    let path = "/chat/completions";
+    let max = json!({ "reasoning_effort": "max" });
+    on(&mut server, path, max, Err("invalid reasoning_effort")).await;
+    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+    let xhigh = json!({ "reasoning_effort": "xhigh" });
+    on(&mut server, path, xhigh, Ok(sse)).await.expect(2);
+    let client = OpenAIClient::new("k", "tells")
+        .with_vendor(Vendor::Custom)
+        .with_base_url(server.url());
+    let mut first = client.chat_stream(ask(ReasoningEffort::Max)).await.unwrap();
+    assert_eq!(
+        first.next().await.unwrap().unwrap(),
+        StreamEvent::ThinkingAdjusted {
+            asked: "max".into(),
+            sent: "xhigh".into()
+        }
+    );
+    // Only once.
+    let mut second = client.chat_stream(ask(ReasoningEffort::Max)).await.unwrap();
+    let event = second.next().await.unwrap().unwrap();
+    assert!(
+        !matches!(event, StreamEvent::ThinkingAdjusted { .. }),
+        "{event:?}"
+    );
 }
 
 #[tokio::test]

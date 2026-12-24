@@ -633,7 +633,8 @@ pub struct SessionDetail {
     /// The thinking level requests use: the session's, or the provider's when it is `default`.
     pub effective_reasoning_effort: oort_agent::ReasoningEffort,
     /// Vendor of this session's provider (for UI capability detection, e.g. web search toggle).
-    pub provider_vendor: oort_agent::Vendor,
+    /// A built-in vendor or a models.dev provider id.
+    pub provider_vendor: String,
     /// Effective provider-hosted server tools (session override or provider defaults).
     pub effective_server_tools: oort_agent::ServerToolConfig,
     pub settings: SessionConfig,
@@ -732,7 +733,7 @@ impl SessionDetail {
             active,
             last_error: None,
             effective_reasoning_effort: Default::default(),
-            provider_vendor: Default::default(),
+            provider_vendor: oort_agent::Vendor::default().as_str().into(),
             effective_server_tools: Default::default(),
             phase: state.phase.clone(),
             system_prompt: state.system_prompt().to_string(),

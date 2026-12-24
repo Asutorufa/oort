@@ -13,7 +13,7 @@ use crate::kimi_formula::KimiFormulaClient;
 use crate::models::{ModelInfo, WireProtocol, parse_model_list};
 use crate::openai_responses::{merge_extra_body, parse_url_citation};
 use crate::sse::parse_sse_stream;
-use crate::thinking::{Choice, Plan};
+use crate::thinking::{Choice, Endpoint, Plan, Sent, ThinkingOptions};
 use crate::types::{
     CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource,
     ImageSource, Message, PromptCacheConfig, Role, ServerToolConfig, StopReason, StreamEvent,
@@ -250,15 +250,19 @@ impl OpenAIClient {
         })
     }
 
+    fn thinks_at<'a>(&'a self, model: &'a str) -> Endpoint<'a> {
+        Endpoint {
+            protocol: WireProtocol::OpenaiChat,
+            vendor: self.vendor,
+            options: &self.options,
+            base_url: self.base_url(),
+            model,
+        }
+    }
+
     fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
-        Ok(Plan::new(
-            WireProtocol::OpenaiChat,
-            self.vendor,
-            &self.options,
-            self.base_url(),
-            request.resolve_model(&self.model)?,
-            request.thinking.as_ref(),
-        ))
+        let model = request.resolve_model(&self.model)?;
+        Ok(self.thinks_at(model).plan(request.thinking.as_ref()))
     }
 
     #[cfg(test)]
@@ -516,7 +520,7 @@ impl LlmClient for OpenAIClient {
                 |body| Ok(self.post_chat(&request)?.json(body)),
             )
             .await?;
-        let api_resp: OpenAIChatResponse = resp.json().await?;
+        let api_resp: OpenAIChatResponse = resp.response.json().await?;
         parse_chat_response(api_resp)
     }
 
@@ -532,11 +536,16 @@ impl LlmClient for OpenAIClient {
                 },
             )
             .await?;
-        let sse = parse_sse_stream(bytes_stream(resp));
-        Ok(Box::pin(openai_sse_to_events(
-            sse,
-            self.vendor == Vendor::Minimax,
-        )))
+        let adjusted = resp.adjusted();
+        let sse = parse_sse_stream(bytes_stream(resp.response));
+        Ok(Sent::stream(
+            adjusted,
+            openai_sse_to_events(sse, self.vendor == Vendor::Minimax),
+        ))
+    }
+
+    fn thinking_options(&self) -> ThinkingOptions {
+        self.thinks_at(&self.model).thinking_options()
     }
 
     async fn list_models(&self) -> Result<Vec<String>, Error> {

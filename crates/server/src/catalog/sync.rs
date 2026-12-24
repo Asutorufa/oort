@@ -2,7 +2,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -10,7 +10,7 @@ use oort_catalog::Catalog;
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, ETAG, IF_NONE_MATCH};
 use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, OnceCell, Semaphore};
 
 use crate::now_ms;
 
@@ -58,6 +58,9 @@ pub struct CatalogSync {
     meta: Mutex<Option<Meta>>,
     /// Logo fetches at a time.
     logos: Semaphore,
+    logo_client: OnceLock<Client>,
+    /// What models.dev answers for a provider without a logo.
+    stand_in: OnceCell<Vec<u8>>,
 }
 
 impl Default for CatalogSync {
@@ -66,7 +69,9 @@ impl Default for CatalogSync {
             dir: PathBuf::new(),
             url: None,
             meta: Mutex::default(),
-            logos: Semaphore::new(4),
+            logos: Semaphore::new(8),
+            logo_client: OnceLock::new(),
+            stand_in: OnceCell::new(),
         }
     }
 }
@@ -255,11 +260,25 @@ impl CatalogSync {
         if let Ok(svg) = tokio::fs::read(&path).await {
             return Some(svg);
         }
-        let url = reqwest::Url::parse(self.url.as_ref()?)
-            .and_then(|u| u.join(&format!("/logos/{id}.svg")))
-            .ok()?;
+        let base = reqwest::Url::parse(self.url.as_ref()?).ok()?;
+        let url = |id: &str| base.join(&format!("/logos/{id}.svg")).ok();
+        let (own, unknown) = (url(id)?, url("unknown")?);
         let _slot = self.logos.acquire().await.ok()?;
-        match fetch_logo(url).await {
+        let http = match self.logo_client.get() {
+            Some(http) => http,
+            None => {
+                let http = client(Duration::from_secs(10)).ok()?;
+                self.logo_client.get_or_init(|| http)
+            }
+        };
+        let stand_in = self
+            .stand_in
+            .get_or_try_init(|| fetch_logo(http, unknown))
+            .await
+            .ok();
+        match fetch_logo(http, own).await {
+            // The same picture for many providers tells nothing.
+            Ok(svg) if stand_in == Some(&svg) => None,
             Ok(svg) => {
                 if let Err(e) = replace(&path, &svg) {
                     tracing::warn!(error = %e, "logo not saved");
@@ -274,8 +293,8 @@ impl CatalogSync {
     }
 }
 
-async fn fetch_logo(url: reqwest::Url) -> Result<Vec<u8>, SyncError> {
-    let response = client(Duration::from_secs(10))?.get(url).send().await?;
+async fn fetch_logo(http: &Client, url: reqwest::Url) -> Result<Vec<u8>, SyncError> {
+    let response = http.get(url).send().await?;
     let svg = body(response.error_for_status()?, MAX_LOGO).await?;
     let text = std::str::from_utf8(&svg)?.trim_start();
     if !text.starts_with("<svg") && !text.starts_with("<?xml") {

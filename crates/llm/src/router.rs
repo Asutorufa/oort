@@ -20,6 +20,7 @@ use crate::http::insert_header;
 use crate::models::{ModelInfo, WireProtocol};
 use crate::openai::{OpenAIClient, fetch_openai_models, model_ids};
 use crate::openai_responses::OpenAIResponsesClient;
+use crate::thinking::ThinkingOptions;
 use crate::types::{ChatRequest, ChatResponse, ClientIdentity, StreamEvent, Usage, Vendor};
 use crate::vendor::{ProviderOptions, ZAI_ANTHROPIC_BASE_URL, ZAI_CODING_BASE_URL, model_name};
 
@@ -214,7 +215,10 @@ impl RoutedClient {
                 catalog.get_or_insert_with(HashMap::new);
             }
         }
-        let protocol = self.protocol_for(model)?;
+        self.target_over(self.protocol_for(model)?)
+    }
+
+    fn target_over(&self, protocol: WireProtocol) -> Result<Target, Error> {
         macro_rules! configure {
             ($client:expr, $base:expr) => {{
                 let mut c = $client
@@ -297,5 +301,15 @@ impl LlmClient for RoutedClient {
 
     async fn list_model_info(&self) -> Result<Vec<ModelInfo>, Error> {
         self.refresh_models().await
+    }
+
+    fn thinking_options(&self) -> ThinkingOptions {
+        let protocol = self.protocol_for(&self.model);
+        match protocol.and_then(|p| self.target_over(p)) {
+            Ok(Target::Chat(c)) => c.thinking_options(),
+            Ok(Target::Responses(c)) => c.thinking_options(),
+            Ok(Target::Messages(c)) => c.thinking_options(),
+            Err(_) => ThinkingOptions::default(),
+        }
     }
 }

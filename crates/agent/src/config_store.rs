@@ -222,10 +222,11 @@ pub enum ReasoningEffort {
     #[default]
     Default,
     Off,
+    Minimal,
     Low,
     Medium,
     High,
-    /// This and `Max`: the closest level the model has.
+    /// Of a level the model does not have, the closest one it has is sent.
     XHigh,
     Max,
 }
@@ -235,6 +236,7 @@ impl ReasoningEffort {
         match self {
             Self::Default => "default",
             Self::Off => "off",
+            Self::Minimal => "minimal",
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
@@ -263,11 +265,26 @@ impl ReasoningEffort {
         match self {
             Self::Default => None,
             Self::Off => Some(ThinkingConfig::default()),
+            Self::Minimal => Some(ThinkingConfig::with_effort(E::Minimal)),
             Self::Low => Some(ThinkingConfig::with_effort(E::Low)),
             Self::Medium => Some(ThinkingConfig::with_effort(E::Medium)),
             Self::High => Some(ThinkingConfig::with_effort(E::High)),
             Self::XHigh => Some(ThinkingConfig::with_effort(E::XHigh)),
             Self::Max => Some(ThinkingConfig::with_effort(E::Max)),
+        }
+    }
+}
+
+impl From<oort_llm::ReasoningEffort> for ReasoningEffort {
+    fn from(effort: oort_llm::ReasoningEffort) -> Self {
+        use oort_llm::ReasoningEffort as E;
+        match effort {
+            E::Minimal => Self::Minimal,
+            E::Low => Self::Low,
+            E::Medium => Self::Medium,
+            E::High => Self::High,
+            E::XHigh => Self::XHigh,
+            E::Max => Self::Max,
         }
     }
 }

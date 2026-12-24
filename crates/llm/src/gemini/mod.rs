@@ -14,11 +14,11 @@ use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url
 use crate::models::WireProtocol;
 use crate::openai_responses::{compat_needs_chat, merge_extra_body};
 use crate::sse::parse_sse_stream;
-use crate::thinking::{Choice, Plan};
+use crate::thinking::{Choice, Endpoint, Plan, Sent, ThinkingOptions};
 use crate::types::{
     ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource, ImageSource,
-    Message, ReasoningEffort, Role, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition,
-    Usage, Vendor, extract_domain,
+    Message, Role, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor,
+    extract_domain,
 };
 use crate::vendor::ProviderOptions;
 
@@ -178,15 +178,19 @@ impl GeminiClient {
         Ok(apply_headers(builder, &headers))
     }
 
+    fn thinks_at<'a>(&'a self, model: &'a str) -> Endpoint<'a> {
+        Endpoint {
+            protocol: WireProtocol::Gemini,
+            vendor: self.vendor,
+            options: &self.options,
+            base_url: normalize_base_url(&self.base_url, DEFAULT_GEMINI_BASE_URL),
+            model,
+        }
+    }
+
     fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
-        Ok(Plan::new(
-            WireProtocol::Gemini,
-            self.vendor,
-            &self.options,
-            normalize_base_url(&self.base_url, DEFAULT_GEMINI_BASE_URL),
-            request.resolve_model(&self.model)?,
-            request.thinking.as_ref(),
-        ))
+        let model = request.resolve_model(&self.model)?;
+        Ok(self.thinks_at(model).plan(request.thinking.as_ref()))
     }
 
     #[cfg(test)]
@@ -388,7 +392,7 @@ impl LlmClient for GeminiClient {
                 },
             )
             .await?;
-        let api_resp: GeminiGenerateContentResponse = resp.json().await?;
+        let api_resp: GeminiGenerateContentResponse = resp.response.json().await?;
         parse_gemini_response(api_resp)
     }
 
@@ -407,8 +411,13 @@ impl LlmClient for GeminiClient {
                 },
             )
             .await?;
-        let sse = parse_sse_stream(bytes_stream(resp));
-        Ok(Box::pin(gemini_sse_to_events(sse)))
+        let adjusted = resp.adjusted();
+        let sse = parse_sse_stream(bytes_stream(resp.response));
+        Ok(Sent::stream(adjusted, gemini_sse_to_events(sse)))
+    }
+
+    fn thinking_options(&self) -> ThinkingOptions {
+        self.thinks_at(&self.model).thinking_options()
     }
 
     async fn list_models(&self) -> Result<Vec<String>, Error> {
@@ -492,5 +501,6 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use codec::takes_budget;
 use codec::*;
 use stream::*;

@@ -3,21 +3,26 @@
 //! The levels a model takes come from the models.dev catalog ([`oort_catalog`]): the level asked
 //! for is replaced by the nearest one. A model that is not listed gets what was asked for. When
 //! the provider answers that it does not take the setting (HTTP 400), the next candidate is tried,
-//! and what was rejected is remembered for the endpoint and model.
+//! and what was rejected is remembered for the endpoint and model. [`ThinkingOptions`] says the
+//! same beforehand, for a user to choose from.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
+use futures_util::{Stream, StreamExt, stream};
 use oort_catalog::overlay::provider_id;
 use oort_catalog::{Level, ThinkingSupport};
 use reqwest::{RequestBuilder, Response};
 use serde_json::Value;
 
 use crate::Error;
+use crate::anthropic::claude;
+use crate::client::ChatStream;
 use crate::error::extract_error_message;
+use crate::gemini::takes_budget;
 use crate::http;
 use crate::models::WireProtocol;
-use crate::types::{ReasoningEffort, ThinkingConfig, Vendor};
+use crate::types::{ReasoningEffort, StreamEvent, ThinkingConfig, Vendor};
 use crate::vendor::ProviderOptions;
 
 /// One way to ask for thinking, before it is spelled the way a protocol wants it.
@@ -47,17 +52,79 @@ impl Choice {
     pub(crate) fn thinks(self) -> bool {
         matches!(self, Self::On | Self::Level(_))
     }
+
+    /// As [`StreamEvent::ThinkingAdjusted`] names it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Omit => "default",
+            Self::On => "on",
+            Self::Level(l) => l.as_str(),
+            Self::None | Self::Off => "off",
+        }
+    }
 }
 
 impl From<ReasoningEffort> for Level {
     fn from(effort: ReasoningEffort) -> Self {
         match effort {
+            ReasoningEffort::Minimal => Self::Minimal,
             ReasoningEffort::Low => Self::Low,
             ReasoningEffort::Medium => Self::Medium,
             ReasoningEffort::High => Self::High,
             ReasoningEffort::XHigh => Self::XHigh,
             ReasoningEffort::Max => Self::Max,
         }
+    }
+}
+
+impl From<Level> for ReasoningEffort {
+    fn from(level: Level) -> Self {
+        match level {
+            Level::Minimal => Self::Minimal,
+            Level::Low => Self::Low,
+            Level::Medium => Self::Medium,
+            Level::High => Self::High,
+            Level::XHigh => Self::XHigh,
+            Level::Max => Self::Max,
+        }
+    }
+}
+
+/// What a user can choose for a model. What a request asks for beyond it is replaced; see
+/// [`Self::sent`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThinkingOptions {
+    /// Whether it can be told not to think.
+    pub off: bool,
+    /// Weakest first.
+    pub levels: Vec<ReasoningEffort>,
+    /// No levels, but thinking can be turned on: any level does that.
+    pub switch: bool,
+    /// See [`nearest`].
+    up: bool,
+}
+
+/// The setting a request goes out with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThinkingSent {
+    /// Nothing is said about it, or nothing that could be chosen.
+    Default,
+    Off,
+    On,
+    Level(ReasoningEffort),
+}
+
+impl ThinkingOptions {
+    /// What becomes of `effort`, or of "off" if that is `None`.
+    pub fn sent(&self, effort: Option<ReasoningEffort>) -> ThinkingSent {
+        let levels = self.levels.iter().map(|l| Level::from(*l));
+        let level = match effort {
+            None if self.off => return ThinkingSent::Off,
+            Some(_) if self.switch => return ThinkingSent::On,
+            None => levels.min(),
+            Some(effort) => nearest(effort.into(), levels, self.up).first().copied(),
+        };
+        level.map_or(ThinkingSent::Default, |l| ThinkingSent::Level(l.into()))
     }
 }
 
@@ -74,30 +141,46 @@ pub(crate) struct Plan {
     candidates: Vec<Choice>,
 }
 
-impl Plan {
-    pub(crate) fn new(
-        protocol: WireProtocol,
-        vendor: Vendor,
-        options: &ProviderOptions,
-        base_url: &str,
-        model: &str,
-        config: Option<&ThinkingConfig>,
-    ) -> Self {
-        let candidates = match config {
-            None => vec![Choice::Omit],
-            Some(config) => {
-                let id = options.catalog_id.as_deref().unwrap_or(vendor.as_str());
-                let support =
-                    oort_catalog::current().thinking(provider_id(id, Some(base_url)), model);
-                candidates(protocol, vendor, support, config)
-            }
-        };
-        Self {
-            scope: (protocol, base_url.to_string(), model.to_string()),
-            candidates,
+/// A model as a client reaches it.
+#[derive(Clone, Copy)]
+pub(crate) struct Endpoint<'a> {
+    pub protocol: WireProtocol,
+    pub vendor: Vendor,
+    pub options: &'a ProviderOptions,
+    pub base_url: &'a str,
+    pub model: &'a str,
+}
+
+impl Endpoint<'_> {
+    fn offer(&self) -> Offer {
+        let id = (self.options.catalog_id.as_deref()).unwrap_or(self.vendor.as_str());
+        let provider = provider_id(id, Some(self.base_url));
+        let support = oort_catalog::current().thinking(provider, self.model);
+        Offer::new(self.protocol, self.vendor, self.model, support)
+    }
+
+    pub(crate) fn plan(&self, config: Option<&ThinkingConfig>) -> Plan {
+        Plan {
+            scope: (
+                self.protocol,
+                self.base_url.to_string(),
+                self.model.to_string(),
+            ),
+            candidates: match config {
+                None => vec![Choice::Omit],
+                Some(config) => self.offer().candidates(config),
+            },
         }
     }
 
+    /// What can be chosen, without what was rejected before.
+    pub(crate) fn thinking_options(&self) -> ThinkingOptions {
+        let rejected = self.plan(None).remembered();
+        self.offer().options(&rejected)
+    }
+}
+
+impl Plan {
     fn remembered(&self) -> Vec<Choice> {
         let all = REJECTED.lock().unwrap_or_else(PoisonError::into_inner);
         all.as_ref()
@@ -136,10 +219,11 @@ impl Plan {
         options: &ProviderOptions,
         body: impl Fn(Choice) -> Result<Value, Error>,
         post: impl Fn(&Value) -> Result<RequestBuilder, Error>,
-    ) -> Result<Response, Error> {
+    ) -> Result<Sent, Error> {
         let mut rejected = self.remembered();
         let known = rejected.len();
         let mut choice = self.best(&rejected);
+        let asked = choice;
         let mut sent = body(choice)?;
         loop {
             let error = match http::send(post(&sent)?, options).await {
@@ -148,7 +232,10 @@ impl Plan {
                     if rejected.len() > known {
                         self.remember(rejected);
                     }
-                    return Ok(response);
+                    return Ok(Sent {
+                        response,
+                        adjusted: (choice != asked).then_some((asked, choice)),
+                    });
                 }
                 Err(error) => error,
             };
@@ -172,6 +259,31 @@ impl Plan {
     }
 }
 
+/// An answer, and what the setting had to be changed from and to for it.
+#[derive(Debug)]
+pub(crate) struct Sent {
+    pub response: Response,
+    adjusted: Option<(Choice, Choice)>,
+}
+
+impl Sent {
+    /// `events` of the answer, after one that tells of the change.
+    pub(crate) fn stream(
+        adjusted: Option<StreamEvent>,
+        events: impl Stream<Item = Result<StreamEvent, Error>> + Send + 'static,
+    ) -> ChatStream {
+        Box::pin(stream::iter(adjusted.map(Ok)).chain(events))
+    }
+
+    pub(crate) fn adjusted(&self) -> Option<StreamEvent> {
+        let (asked, sent) = self.adjusted?;
+        Some(StreamEvent::ThinkingAdjusted {
+            asked: asked.name().into(),
+            sent: sent.name().into(),
+        })
+    }
+}
+
 /// `levels` by distance from `want`. Of two at the same distance the weaker one comes first, or
 /// the stronger one if `up`.
 fn nearest(want: Level, levels: impl IntoIterator<Item = Level>, up: bool) -> Vec<Level> {
@@ -181,55 +293,103 @@ fn nearest(want: Level, levels: impl IntoIterator<Item = Level>, up: bool) -> Ve
     out
 }
 
-fn candidates(
-    protocol: WireProtocol,
-    vendor: Vendor,
-    support: Option<ThinkingSupport>,
-    config: &ThinkingConfig,
-) -> Vec<Choice> {
-    if support.as_ref().is_some_and(|s| !s.thinks) {
-        return vec![Choice::Omit];
-    }
-    // Their Chat Completions have a switch, and levels only for some models.
-    let switch_only = protocol == WireProtocol::OpenaiChat
-        && matches!(vendor, Vendor::Deepseek | Vendor::Kimi)
-        && support.is_none();
-    let mut levels = match &support {
-        _ if switch_only => Vec::new(),
-        Some(s) => s.levels.clone(),
-        None => Level::ALL.to_vec(),
-    };
-    if protocol == WireProtocol::AnthropicMessages {
-        levels.retain(|l| *l != Level::Minimal);
-    }
-    let mut out = Vec::new();
-    if config.enabled {
-        if let Some(effort) = config.effort {
+/// What a model takes, as far as the protocol can say it.
+#[derive(Debug, Clone)]
+struct Offer {
+    thinks: bool,
+    levels: Vec<Level>,
+    /// How "do not think" is said, if it can be.
+    off: Option<Choice>,
+    up: bool,
+}
+
+impl Offer {
+    /// `support` is `None` for a model that is not listed.
+    fn new(
+        protocol: WireProtocol,
+        vendor: Vendor,
+        model: &str,
+        support: Option<ThinkingSupport>,
+    ) -> Self {
+        let mut offer = Self {
+            thinks: support.as_ref().is_none_or(|s| s.thinks),
+            levels: Vec::new(),
+            off: None,
             // Z.ai documents its levels that way: medium is high, and xhigh is max.
-            let up = vendor == Vendor::Zai;
-            out.extend(
-                nearest(effort.into(), levels, up)
-                    .into_iter()
-                    .map(Choice::Level),
-            );
+            up: vendor == Vendor::Zai,
+        };
+        if !offer.thinks {
+            return offer;
         }
-        out.push(Choice::On);
-    } else {
-        // Gemini has no way to say it. OpenRouter calls it `none` for every model.
-        if protocol != WireProtocol::Gemini {
-            match &support {
-                Some(s) if s.none || (s.toggle && vendor == Vendor::Openrouter) => {
-                    out.push(Choice::None);
-                }
-                Some(s) if !s.toggle => {}
-                _ => out.push(Choice::Off),
+        // These are sent a token budget, whatever levels are listed.
+        let budget = match protocol {
+            WireProtocol::AnthropicMessages => claude::takes_budget(model).then_some(true),
+            WireProtocol::Gemini => takes_budget(model).then(|| !model.contains("-pro")),
+            _ => None,
+        };
+        if let Some(can_be_off) = budget {
+            offer.levels = vec![Level::Low, Level::Medium, Level::High];
+            offer.off = can_be_off.then_some(Choice::Off);
+            return offer;
+        }
+        // Their Chat Completions have a switch, and levels only for some models.
+        let switch_only = protocol == WireProtocol::OpenaiChat
+            && matches!(vendor, Vendor::Deepseek | Vendor::Kimi);
+        (offer.levels, offer.off) = match support {
+            None if switch_only => (Vec::new(), Some(Choice::Off)),
+            None => (Level::ALL.to_vec(), Some(Choice::Off)),
+            // OpenRouter calls it `none` for every model.
+            Some(s) if s.none || (s.toggle && vendor == Vendor::Openrouter) => {
+                (s.levels, Some(Choice::None))
             }
+            Some(s) => (s.levels, s.toggle.then_some(Choice::Off)),
+        };
+        match protocol {
+            WireProtocol::AnthropicMessages => offer.levels.retain(|l| *l != Level::Minimal),
+            // Has no way to say "off".
+            WireProtocol::Gemini => {
+                offer.levels.retain(|l| *l != Level::Max);
+                offer.off = None;
+            }
+            _ => {}
         }
-        // The least thinking there is.
-        out.extend(levels.into_iter().map(Choice::Level));
+        offer
     }
-    out.push(Choice::Omit);
-    out
+
+    fn candidates(&self, config: &ThinkingConfig) -> Vec<Choice> {
+        if !self.thinks {
+            return vec![Choice::Omit];
+        }
+        let mut out = Vec::new();
+        let levels = self.levels.iter().copied();
+        if config.enabled {
+            if let Some(effort) = config.effort {
+                let levels = nearest(effort.into(), levels, self.up);
+                out.extend(levels.into_iter().map(Choice::Level));
+            }
+            out.push(Choice::On);
+        } else {
+            out.extend(self.off);
+            // The least thinking there is.
+            out.extend(levels.map(Choice::Level));
+        }
+        out.push(Choice::Omit);
+        out
+    }
+
+    fn options(&self, rejected: &[Choice]) -> ThinkingOptions {
+        let ok = |c: &Choice| !rejected.contains(c);
+        let levels = self.levels.iter().copied();
+        let levels: Vec<_> = (levels.filter(|l| ok(&Choice::Level(*l))))
+            .map(ReasoningEffort::from)
+            .collect();
+        ThinkingOptions {
+            off: self.off.as_ref().is_some_and(ok),
+            switch: levels.is_empty() && self.off.is_some() && ok(&Choice::On),
+            levels,
+            up: self.up,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
