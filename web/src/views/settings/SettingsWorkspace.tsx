@@ -1,13 +1,16 @@
-import { LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
 import { ArrowLeftIcon, BoltIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, ClockIcon, FolderIcon, LayersIcon, BellIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, PuzzleIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
-import { Popover } from "../../components/ui";
+import { Fold, Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
+import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
-import { screen, spring } from "../../lib/motion";
+import { PagerPane, useSlide } from "../../layout/Pager";
+import { fade, glide } from "../../lib/motion";
+import { selectedIn, sideOfNext } from "../../lib/paneSlide";
 import { useSimplified } from "../../lib/uiMode";
 import { AcpAgentsView } from "../AcpAgentsView";
 import { ApprovalRulesView } from "../ApprovalRulesView";
@@ -68,6 +71,9 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
   },
 ];
 
+/** Top to bottom in the rail; the pages themselves slide in the same order. */
+const ORDER = GROUPS.flatMap((g) => g.pages);
+
 /** Where this month stands against the budget (`null` until known); only shown as a quiet dot. */
 function useBudgetState(): BudgetState | null {
   const [state, setState] = useState<BudgetState | null>(null);
@@ -85,28 +91,41 @@ function useBudgetState(): BudgetState | null {
   return state;
 }
 
-/** On a phone these pages put their title and main button into the top bar (#43, #53, #205). */
 /** What Everyday's settings show (#255); the rest is one click away ("Show all settings"). */
 const EVERYDAY_PAGES: SettingsView[] = ["general", "desktop", "usage", "notifications", "models", "stickers", "memories", "schedules"];
 
-const BAR_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
+/** Drawn with the automation kit, which has a header and spacing of its own (`.au-page`). */
+const AU_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
 
-function SettingsPage({ view, id, page, reduced, barSlot }: { view: SettingsView; id: string | null; page: Page; reduced: boolean | null; barSlot: HTMLElement | null | undefined }) {
+/** The details of the page's list; the list stands beside them. */
+const detailsIn = (page: HTMLElement | null) => page?.querySelector<HTMLElement>("[data-pane]") ?? null;
+
+function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView; id: string | null; page: Page; barSlot: HTMLElement | null | undefined }) {
   const t = useT();
   const [ownSlot, setSlot] = useState<HTMLDivElement | null>(null);
-  // `undefined`: the page has its usual header.
+  // `undefined`: the page has its own header; on phones the bar above names it.
   const inBar = barSlot !== undefined;
-  const slot = inBar ? barSlot : ownSlot;
+  // The bar belongs to one page at a time: on its way out a page takes its buttons with it.
+  const present = useIsPresent();
+  const main = !inBar ? ownSlot : present ? barSlot : null;
+  const slot = useMemo(() => ({ main, more: ownSlot }), [main, ownSlot]);
+  const root = useRef<HTMLDivElement>(null);
+  // The first item opens with the page, and a new one that was just saved stays where it is.
+  const id = usePaneSlide(picked, String, (from, to) => {
+    const pane = () => detailsIn(root.current);
+    const entry = () => selectedIn(pane()?.parentElement, pane());
+    if (!to || (!from && !entry()) || (from === "new" && pane()?.contains(document.activeElement))) return null;
+    // The button for a new one stands above the list.
+    if (from === "new" || to === "new") return { pane, side: () => (to === "new" ? "above" : "below") };
+    return { pane, side: sideOfNext(entry) };
+  });
   const widthClass = view === "general" ? "" : view === "usage" ? "usage-page" : view === "mcp" ? "widest" : "wide";
 
   return (
-    <motion.div
-      className={`settings-container ${widthClass} ${BAR_PAGES.includes(view) ? "au-page" : ""}`}
-      initial={reduced ? false : { opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={reduced ? { duration: 0 } : { duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-    >
-      {!inBar && (
+    <div ref={root} className={`settings-container ${widthClass} ${AU_PAGES.includes(view) ? "au-page" : ""}`}>
+      {inBar ? (
+        <div className="settings-actions settings-more-actions" ref={setSlot} />
+      ) : (
         <header className="settings-head">
           <div>
             <h1>{t(page.label)}</h1>
@@ -141,7 +160,7 @@ function SettingsPage({ view, id, page, reduced, barSlot }: { view: SettingsView
           </HeaderSlot.Provider>
         </LayoutGroup>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -149,14 +168,18 @@ function SettingsPage({ view, id, page, reduced, barSlot }: { view: SettingsView
 export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; id: string | null; onClose: () => void }) {
   const t = useT();
   const { isPhone } = useViewport();
-  const reduced = useReducedMotion();
+  const present = useIsPresent();
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => root.current?.focus({ preventScroll: true }), []);
+  // Again when it is reopened while still sliding out.
+  useEffect(() => {
+    if (present) root.current?.focus({ preventScroll: true });
+  }, [present]);
   const [navMenuOpen, setNavMenuOpen] = useState(false);
   const navMenuBtnRef = useRef<HTMLButtonElement>(null);
   const budget = useBudgetState();
-  const page = GROUPS.flatMap((g) => g.pages).find((p) => p.view === view)!;
-  const ownBar = isPhone && BAR_PAGES.includes(view);
+  const pageAt = ORDER.findIndex((p) => p.view === view);
+  const page = ORDER[pageAt];
+  const slide = useSlide(pageAt);
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   const hasBudgetAlert = budget === "warning" || budget === "exceeded";
   // Everyday lists only everyday pages, unless asked for all or a developer page is open (a link).
@@ -178,16 +201,18 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       aria-modal="true"
       aria-label={t("settings.title")}
       tabIndex={-1}
-      variants={screen}
-      initial="hidden"
-      animate="shown"
-      exit="exit"
+      // Follows the shell, which leaves to the top at the same pace (App).
+      initial={{ y: "100%" }}
+      animate={{ y: "0%" }}
+      exit={{ y: "100%" }}
+      transition={glide}
+      // The chat can be used at once, not only when this has left.
+      inert={!present}
     >
       {isPhone ? (
-        <header className={`settings-mobile-bar ${ownBar ? "is-page" : ""}`}>
+        <header className="settings-mobile-bar">
           <button type="button" className="settings-back" onClick={onClose} aria-label={t("settings.back")}>
-            <ArrowLeftIcon size={ownBar ? 18 : 15} />
-            {!ownBar && <span>{t("settings.back")}</span>}
+            <ArrowLeftIcon size={18} />
           </button>
           <button
             ref={navMenuBtnRef}
@@ -197,8 +222,9 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             aria-haspopup="menu"
             onClick={() => setNavMenuOpen((o) => !o)}
           >
-            {!ownBar && <span className="settings-mobile-picker-icon">{page.icon}</span>}
-            <span className="settings-mobile-picker-label">{t(page.label)}</span>
+            <motion.span key={view} className="settings-mobile-picker-label" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fade}>
+              {t(page.label)}
+            </motion.span>
             {hasBudgetAlert && view !== "usage" && (
               <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} />
             )}
@@ -209,7 +235,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             open={navMenuOpen}
             onClose={() => setNavMenuOpen(false)}
             placement="bottom"
-            align={ownBar ? "start" : "end"}
+            align="start"
             className="menu-pop settings-mobile-menu"
             role="menu"
           >
@@ -249,7 +275,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
               {moreToggle}
             </div>
           </Popover>
-          {ownBar && <div className="settings-actions" ref={setBarSlot} />}
+          <div className="settings-actions" ref={setBarSlot} />
         </header>
       ) : (
         <aside className="settings-rail">
@@ -257,27 +283,39 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             <ArrowLeftIcon size={15} />
             {t("settings.back")}
           </button>
-          {groups.map((g) => (
-            <nav key={g.title} aria-label={t(g.title)}>
-              <div className="settings-group">{t(g.title)}</div>
-              {g.pages.map((p) => (
-                <a key={p.view} href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
-                  {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={spring} />}
-                  {p.icon}
-                  <span>{t(p.label)}</span>
-                  {p.view === "usage" && hasBudgetAlert && (
-                    <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
-                  )}
-                </a>
-              ))}
-            </nav>
-          ))}
+          <AnimatePresence initial={false}>
+            {groups.map((g) => (
+              <Fold key={g.title}>
+                <nav aria-label={t(g.title)}>
+                  <div className="settings-group">{t(g.title)}</div>
+                  <AnimatePresence initial={false}>
+                    {g.pages.map((p) => (
+                      <Fold key={p.view}>
+                        <a href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
+                          {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={glide} />}
+                          {p.icon}
+                          <span>{t(p.label)}</span>
+                          {p.view === "usage" && hasBudgetAlert && (
+                            <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
+                          )}
+                        </a>
+                      </Fold>
+                    ))}
+                  </AnimatePresence>
+                </nav>
+              </Fold>
+            ))}
+          </AnimatePresence>
           {moreToggle}
         </aside>
       )}
       <div className="settings-content">
-        {/* Immediate keyed enter (no mode="wait" exit) so header, portalled actions, container width, and body transition together without a blank flash. */}
-        <SettingsPage key={view} view={view} id={id} page={page} reduced={reduced} barSlot={ownBar ? barSlot : undefined} />
+        {/* Both pages move at once (no mode="wait"), so there is never a blank frame. */}
+        <AnimatePresence initial={false} custom={slide}>
+          <PagerPane key={view} at={pageAt} slide={slide} className="settings-pane">
+            <SettingsPage view={view} id={id} page={page} barSlot={isPhone ? barSlot : undefined} />
+          </PagerPane>
+        </AnimatePresence>
       </div>
     </motion.div>
   );

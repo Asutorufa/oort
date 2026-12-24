@@ -1,7 +1,10 @@
-/** Pieces of the Memory Notebook (#257): category chips, list rows and the bot visibility card. */
+/** Pieces of the Memory Notebook (#257): category tabs, list rows and the bot visibility card. */
+import { motion, useReducedMotion } from "motion/react";
+import { useEffect, useRef } from "react";
 import type { Memory, Preset } from "../../api/types";
 import { BotIcon, LockIcon } from "../../brand/Icons";
 import { BotAvatar } from "../../components/everyday/BotAvatar";
+import { ItemHighlight } from "../../components/settings/MasterDetail";
 import { Checkbox, SegmentedControl } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
 import { botName } from "../../lib/bots";
@@ -9,20 +12,41 @@ import { MEMORY_CATEGORIES, type Category } from "../../lib/memories";
 
 export const categoryLabel = (c: Category) => `memnb.cat.${c}` as Key;
 
-/** All + one chip per category, with how many memories each holds. */
-export function CategoryChips({ value, counts, onChange }: { value: Category | ""; counts: Map<string, number>; onChange: (c: Category | "") => void }) {
+/**
+ * All and the categories that hold something (or the one picked), with how many. One line that
+ * scrolls when it is longer than the pane; the pick moves to its middle, so its neighbours show.
+ */
+export function CategoryTabs({ value, counts, onChange }: { value: Category | ""; counts: Map<string, number>; onChange: (c: Category | "") => void }) {
   const t = useT();
+  const strip = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
   const total = [...counts.values()].reduce((a, b) => a + b, 0);
-  const chips: [Category | "", Key, number][] = [["", "memnb.cat.all", total], ...MEMORY_CATEGORIES.map((c): [Category, Key, number] => [c, categoryLabel(c), counts.get(c) ?? 0])];
+  const tab = (c: Category | "", label: Key, n: number) => ({
+    value: c,
+    label: (
+      <>
+        {t(label)}
+        <span className="mem-filter-count">{n}</span>
+      </>
+    ),
+  });
+  useEffect(() => {
+    const el = strip.current;
+    const on = el?.querySelector<HTMLElement>("button.on");
+    if (!el || !on) return;
+    el.scrollTo({ left: on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2, behavior: reduced ? "auto" : "smooth" });
+  }, [value, reduced]);
   return (
-    <div className="mem-chips" role="toolbar" aria-label={t("memnb.category")}>
-      {chips.map(([c, label, n]) => (
-        <button key={c || "all"} type="button" className={`mem-chip ${value === c ? "on" : ""}`} aria-pressed={value === c} onClick={() => onChange(c)}>
-          {t(label)}
-          <span className="mem-filter-count">{n}</span>
-        </button>
-      ))}
-    </div>
+    <motion.div ref={strip} layoutScroll className="mem-cats">
+      <SegmentedControl<Category | "">
+        size="sm"
+        full
+        ariaLabel={t("memnb.category")}
+        value={value}
+        onChange={onChange}
+        options={[tab("", "memnb.cat.all", total), ...MEMORY_CATEGORIES.filter((c) => c === value || counts.get(c)).map((c) => tab(c, categoryLabel(c), counts.get(c) ?? 0))]}
+      />
+    </motion.div>
   );
 }
 
@@ -30,6 +54,7 @@ export function MemoryRow({ m, selected, onOpen }: { m: Memory; selected: boolea
   const t = useT();
   return (
     <button type="button" className={`mem-item ${selected ? "selected" : ""} ${m.enabled ? "" : "off"}`} aria-current={selected || undefined} onClick={onOpen}>
+      {selected && <ItemHighlight />}
       <div className="mem-item-top">
         <span className="mem-item-title">{m.title}</span>
         <span className="mem-item-badges">

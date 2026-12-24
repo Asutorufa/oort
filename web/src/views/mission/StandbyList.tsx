@@ -2,12 +2,12 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { MouseEvent } from "react";
 import type { MissionSessionCard } from "../../api/missionControl";
 import { ArchiveIcon, TrashIcon } from "../../brand/Icons";
-import { Checkbox, SegmentedControl } from "../../components/ui/controls";
+import { Checkbox, Fold, SegmentedControl } from "../../components/ui";
 import { useT } from "../../i18n";
 import { formatCost } from "../../lib/missionBoard";
 import { isCasual, type Scope } from "../../lib/missionFocus";
 import { collapse, instantCollapse } from "../../lib/motion";
-import { Age, Count } from "./motion";
+import { Age, Count, layoutTransition } from "./motion";
 import { Diffstat, Place } from "./Place";
 import { backendLabel, type CardActions } from "./shared";
 
@@ -142,6 +142,7 @@ export function StandbyList({
   onDelete,
   stacked,
   phone,
+  below,
 }: {
   /** The rows in scope. */
   cards: MissionSessionCard[];
@@ -166,6 +167,8 @@ export function StandbyList({
   /** Two-line rows (tablets and phones). */
   stacked: boolean;
   phone: boolean;
+  /** Changes with what stands above the list: the list then glides to its new place. */
+  below: string;
 }) {
   const t = useT();
   const reduced = useReducedMotion();
@@ -182,7 +185,13 @@ export function StandbyList({
   const scopes = { all: "mc.scope.all", work: stacked ? "mc.scope.workShort" : "mc.scope.work", casual: stacked ? "mc.scope.casualShort" : "mc.scope.casual" } as const;
 
   return (
-    <section className={`mc-standby is-${stacked ? "standard" : density}`} aria-label={t("mc.zone.standby")}>
+    <motion.section
+      layout="position"
+      layoutDependency={below}
+      transition={layoutTransition(reduced)}
+      className={`mc-standby is-${stacked ? "standard" : density}`}
+      aria-label={t("mc.zone.standby")}
+    >
       <div className="mc-standby-head">
         <div className="mc-standby-title">
           <span className="mc-dot lg ok" />
@@ -236,36 +245,45 @@ export function StandbyList({
       </AnimatePresence>
 
       <div role="table" aria-label={t("mc.zone.standby")}>
-        {!stacked && cards.length > 0 && (
-          <div className="mc-srow head" role="row">
-            <span role="columnheader" className="mc-srow-check">
-              <Checkbox checked={allOn} onChange={selectAll} ariaLabel={t("mc.list.selectAll")} />
-            </span>
-            <span role="columnheader">{t("mc.list.session")}</span>
-            <span role="columnheader">{t("mc.list.place")}</span>
-            <span role="columnheader">{t("mc.list.runtime")}</span>
-            <span role="columnheader" className="num">{t("mc.list.age")}</span>
-            <span role="columnheader" className="num">{t("mc.list.cost")}</span>
-            <span role="columnheader" className="num">{t("mc.list.action")}</span>
-          </div>
-        )}
-        {cards.map((c) => (
-          <Row
-            key={c.session_id}
-            c={c}
-            projectName={projectName(c)}
-            unread={unread.has(c.session_id)}
-            current={cursor === c.session_id}
-            selected={selected.has(c.session_id)}
-            onSelect={select}
-            onCursor={onCursor}
-            actions={actions}
-            stacked={stacked}
-            phone={phone}
-          />
-        ))}
+        <AnimatePresence initial={false}>
+          {!stacked && cards.length > 0 && (
+            <Fold key="head">
+              <div className="mc-srow head" role="row">
+                <span role="columnheader" className="mc-srow-check">
+                  <Checkbox checked={allOn} onChange={selectAll} ariaLabel={t("mc.list.selectAll")} />
+                </span>
+                <span role="columnheader">{t("mc.list.session")}</span>
+                <span role="columnheader">{t("mc.list.place")}</span>
+                <span role="columnheader">{t("mc.list.runtime")}</span>
+                <span role="columnheader" className="num">{t("mc.list.age")}</span>
+                <span role="columnheader" className="num">{t("mc.list.cost")}</span>
+                <span role="columnheader" className="num">{t("mc.list.action")}</span>
+              </div>
+            </Fold>
+          )}
+          {cards.map((c) => (
+            <Fold key={c.session_id}>
+              <Row
+                c={c}
+                projectName={projectName(c)}
+                unread={unread.has(c.session_id)}
+                current={cursor === c.session_id}
+                selected={selected.has(c.session_id)}
+                onSelect={select}
+                onCursor={onCursor}
+                actions={actions}
+                stacked={stacked}
+                phone={phone}
+              />
+            </Fold>
+          ))}
+          {cards.length === 0 && (
+            <Fold key="empty">
+              <p className="mc-muted mc-standby-empty">{t("mc.list.empty")}</p>
+            </Fold>
+          )}
+        </AnimatePresence>
       </div>
-      {cards.length === 0 && <p className="mc-muted mc-standby-empty">{t("mc.list.empty")}</p>}
 
       <div className="mc-standby-foot">
         <span className="mc-standby-foot-side">
@@ -285,6 +303,6 @@ export function StandbyList({
           )}
         </span>
       </div>
-    </section>
+    </motion.section>
   );
 }

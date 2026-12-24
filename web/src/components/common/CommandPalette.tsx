@@ -33,6 +33,7 @@ import { useUiMode } from "../../lib/uiMode";
 import { navItems } from "./paletteNav";
 import { modelList } from "../../lib/modelList";
 import { backdrop, dialog } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import { loadChatDefaults, updateChatDefaults } from "../../lib/chatDefaults";
 import { isImeComposing, SHORTCUTS } from "../../lib/shortcuts";
 import { useTheme } from "../../theme/ThemeProvider";
@@ -837,6 +838,7 @@ export function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label={t("cmdk.title")}
+        ref={fromPress}
         variants={dialog}
         onKeyDown={(e) => {
           if (isImeComposing(e.nativeEvent)) return;

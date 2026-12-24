@@ -143,7 +143,7 @@
   .app {
     grid-template-columns: minmax(0, 1fr);
   }
-  .view {
+  .view-pane {
     padding: 0;
   }
   .chat-main,
@@ -162,7 +162,7 @@
     position: fixed;
     inset: 0;
     z-index: 42;
-    background: var(--overlay);
+    background: color-mix(in srgb, var(--overlay) calc(var(--dim) * 100%), transparent);
     display: flex;
   }
   .sidebar.mobile-drawer {
@@ -380,7 +380,7 @@
     padding-left: max(12px, env(safe-area-inset-left));
     padding-right: max(12px, env(safe-area-inset-right));
   }
-  .settings-content {
+  .settings-pane {
     padding-bottom: env(safe-area-inset-bottom);
   }
 
@@ -388,6 +388,9 @@
   .modal-backdrop {
     align-items: flex-end;
     padding: 0;
+    /* Only the dimming fades with a sheet; a blur of the whole screen would cost frames, or pop in. */
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
   .modal {
     width: 100%;

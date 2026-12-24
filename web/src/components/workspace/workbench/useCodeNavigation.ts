@@ -21,6 +21,8 @@ export type OpenFile = (
   target?: { line: number; col?: number },
   /** Worktree to open it in; `null` for none. Defaults to the inspected one. */
   worktreeId?: string | null,
+  /** It was picked among the tabs, not in the file tree. */
+  viaTabs?: boolean,
 ) => Promise<void>;
 
 const EMPTY_MESSAGE = {

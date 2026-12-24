@@ -18,6 +18,7 @@ import {
 } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { unfold } from "../../lib/motion";
+import { sideOfSelected, slidePane } from "../../lib/paneSlide";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
 import { TermTabSwitcher } from "./TermTabSwitcher";
@@ -154,6 +155,13 @@ export default function TerminalDrawer({
   const reduced = !!useReducedMotion();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const addRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  /** Another tab was picked: its terminal slides in from that side. */
+  const showTab = (termId: string) => {
+    if (termId === active) return;
+    slidePane({ pane: () => bodyRef.current, side: sideOfSelected(tabsRef), change: () => setActive(termId) });
+  };
   const panes = useRef(new Map<string, TerminalPaneHandle>());
 
   const open = useCallback(
@@ -444,7 +452,7 @@ export default function TerminalDrawer({
       )}
       <section className={drawerClass} aria-label={t("term.title")}>
       <div className="term-bar">
-        <div className="term-tabs" role="tablist" aria-label={t("term.title")}>
+        <div ref={tabsRef} className="term-tabs" role="tablist" aria-label={t("term.title")}>
           {shown.map((tab, index) => {
             const s = states[tab.term_id];
             const agent = isAgentTab(tab);
@@ -459,11 +467,11 @@ export default function TerminalDrawer({
                 {...tabProps(tab.term_id)}
                 className={`term-tab ${tab.term_id === active ? "active" : ""} ${agent ? "agent" : ""} ${dragging === tab.term_id ? "dragging" : ""}`}
                 title={tab.command ? `${tab.command} · ${tab.cwd}` : `${tab.program} · ${tab.cwd}`}
-                onClick={() => setActive(tab.term_id)}
+                onClick={() => showTab(tab.term_id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    setActive(tab.term_id);
+                    showTab(tab.term_id);
                   } else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
                     // Alt+←/→ moves the focused tab, the keyboard way to reorder.
                     e.preventDefault();
@@ -636,7 +644,7 @@ export default function TerminalDrawer({
           </span>
         </div>
       )}
-      <div className="term-body">
+      <div ref={bodyRef} className="term-body">
         {tabs.map((tab) => (
           <TerminalPane
             key={tab.term_id}

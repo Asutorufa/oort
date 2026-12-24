@@ -60,15 +60,23 @@
 .model-pop-levels { flex: none; padding: 8px 12px 12px; border-top: 1px solid var(--border-subtle); overflow-x: auto; }
 .model-pop-levels-head { display: flex; justify-content: space-between; gap: 8px; padding-bottom: 6px; color: var(--text-muted); font-size: 11.5px; }
 .model-pop-levels-head > :first-child { flex: none; }
+.model-pop-levels-busy { display: inline-flex; align-items: center; margin-right: auto; }
 
 /* ----- the `+` menu ----- */
-.add-pop { width: 268px; padding: 6px; }
+/* One panel: the menu turns into the stickers (`Morph`). */
+.pop.add-pop { display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; }
+.add-menu { width: 268px; padding: 6px; overflow-y: auto; }
+.add-btn .icon-svg { transition: rotate 240ms cubic-bezier(.22, 1, .36, 1); }
+.add-btn.open .icon-svg { rotate: 45deg; }
+.morph { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: clip; }
+/* While the frame grows, the page already has the height it ends with. */
+.morph-page { display: flex; flex-direction: column; width: max-content; min-height: var(--morph-height, 0); max-height: 100%; }
 .add-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer; }
 .add-row:hover:not(:disabled), .add-row:focus-visible { background: var(--bg-menu-hover); }
 .add-row > svg { flex: none; color: var(--text-secondary); }
 .add-row-text { flex: 1; min-width: 0; white-space: normal; }
 .add-row-text small, .dock-choice-text small { display: block; color: var(--text-muted); font-size: 11.5px; line-height: 16px; }
-.add-pop [role="group"] { margin-top: 4px; border-top: 1px solid var(--border-subtle); }
+.add-menu [role="group"] { margin-top: 4px; border-top: 1px solid var(--border-subtle); }
 
 /* ----- settings ----- */
 .dock-settings { max-height: min(520px, 62dvh); overflow-y: auto; }
@@ -79,7 +87,6 @@
 .dock-choice input { flex: none; width: 14px; height: 14px; margin: 2px 1px 0; accent-color: var(--accent); }
 .dock-choice-text { min-width: 0; overflow-wrap: anywhere; }
 /* Clipped while the frame catches up; the margin keeps focus rings whole. */
-.auto-height { overflow: clip; overflow-clip-margin: 4px; }
 /* A page of its own for a long choice: as tall as it needs, up to a scrolling list. */
 .dock-page, .bot-pop .pick-list { display: flex; flex-direction: column; max-height: min(420px, 56dvh); }
 .dock-page-head { display: flex; align-items: center; gap: 8px; flex: none; height: 34px; margin-bottom: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }

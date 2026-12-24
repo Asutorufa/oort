@@ -34,7 +34,7 @@
 .ctx-track { display: flex; height: 8px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
 .ctx-fill { flex: none; height: 100%; background: var(--ctx-color); transition: width .3s; }
 .ctx-fill + .ctx-fill { box-shadow: -1px 0 0 var(--bg-canvas); }
-.ctx-fill.ctx-buffer, .ctx-dot.ctx-buffer { background: repeating-linear-gradient(135deg, var(--border-default) 0 2px, transparent 2px 4px); }
+.ctx-fill.ctx-buffer, .ctx-breakdown .ctx-dot.ctx-buffer { background: repeating-linear-gradient(135deg, var(--border-default) 0 2px, transparent 2px 4px); }
 
 .ctx-breakdown { margin-top: 4px; font-size: 11.5px; }
 .ctx-breakdown ul { margin: 0; padding: 0; list-style: none; }
@@ -49,8 +49,9 @@ button.ctx-label:hover:not(:disabled) { background: var(--bg-hover); }
 .ctx-n { color: var(--text-tertiary); }
 .ctx-chevron { display: inline-flex; flex: none; color: var(--text-tertiary); transition: transform .15s; }
 button.ctx-label[aria-expanded="true"] .ctx-chevron { transform: rotate(90deg); }
-.ctx-dot { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--ctx-color, transparent); }
-.ctx-dot.ctx-free { background: var(--bg-muted); }
+/* Inside the list only: the chat header has a `.ctx-dot` of its own. */
+.ctx-breakdown .ctx-dot { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--ctx-color, transparent); }
+.ctx-breakdown .ctx-dot.ctx-free { background: var(--bg-muted); }
 .ctx-sub .ctx-label { padding-left: 14px; color: var(--text-secondary); }
 .ctx-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--text-tertiary); }
 

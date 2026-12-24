@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { memo, useCallback, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
 import { asWidget, parseResponse } from "../../widgets/protocol";
@@ -550,9 +551,9 @@ export const UserBubble = memo(function UserBubble({
           )}
         </div>
       )}
-      {previewSession && (
-        <SessionMentionPreviewModal mention={previewSession} onClose={() => setPreviewSession(null)} />
-      )}
+      <AnimatePresence>
+        {previewSession && <SessionMentionPreviewModal key="preview" mention={previewSession} onClose={() => setPreviewSession(null)} />}
+      </AnimatePresence>
     </>
   );
 });

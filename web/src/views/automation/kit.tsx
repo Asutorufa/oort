@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { MoreIcon, PlusIcon, XIcon } from "../../brand/Icons";
-import { HeaderActions } from "../../components/settings/MasterDetail";
+import { HeaderActions, ItemHighlight } from "../../components/settings/MasterDetail";
 import { Popover, Select, Switch } from "../../components/ui";
 import { useToast } from "../../components/common/Toast";
 import { errorText, presets } from "../../api";
@@ -9,7 +9,8 @@ import type { Preset, ToolPolicy } from "../../api/types";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
-import { backdrop, dialog } from "../../lib/motion";
+import { modalBackdrop, modalCard } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 
 /** Shared by Schedules (#53), Triggers (#205) and Plugins (#43): one list, one column of sections. */
 
@@ -28,11 +29,14 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
         <nav className="au-pills" aria-label={label}>
           {items.map((i) => (
             <button key={i.id} type="button" className={`au-switch-pill ${i.id === selected ? "on" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
+              {i.id === selected && <ItemHighlight />}
               {i.title}
             </button>
           ))}
         </nav>
-        {children}
+        <div data-pane="" className="au-detail">
+          {children}
+        </div>
       </div>
     );
   return (
@@ -40,6 +44,7 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
       <nav className="au-list" aria-label={label}>
         {items.map((i) => (
           <button key={i.id} type="button" className={`au-item ${i.id === selected ? "on" : ""} ${i.state === "off" ? "off" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
+            {i.id === selected && <ItemHighlight />}
             <span className="au-item-text">
               <span className="au-item-title">{i.title}</span>
               <span className="au-item-sub">{i.sub}</span>
@@ -48,7 +53,9 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
           </button>
         ))}
       </nav>
-      <div className="au-detail">{children}</div>
+      <div data-pane="" className="au-detail">
+        {children}
+      </div>
     </div>
   );
 }
@@ -366,13 +373,14 @@ export function AuDialog({ icon, title, sub, foot, onClose, onSubmit, submitLabe
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <motion.div className="modal-backdrop au-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <motion.div className="modal-backdrop au-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <motion.form
         className="modal au-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        variants={dialog}
+        ref={fromPress}
+        variants={modalCard}
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy && !disabled) onSubmit();

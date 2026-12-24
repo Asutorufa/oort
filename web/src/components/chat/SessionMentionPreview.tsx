@@ -1,5 +1,8 @@
+import { motion } from "motion/react";
 import { useEffect } from "react";
 import { useT } from "../../i18n";
+import { backdrop, dialog } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import { navigate } from "../../hooks/useHashRoute";
 import { XIcon } from "../../brand/Icons";
 import { sessionModeLabel } from "./MentionPicker";
@@ -47,8 +50,8 @@ export function SessionMentionPreviewModal({
   }, [onClose]);
 
   return (
-    <div className="session-mention-backdrop" role="dialog" aria-modal="true" aria-label={t("thread.sessionPreviewTitle")} onClick={onClose}>
-      <div className="session-mention-modal" onClick={(e) => e.stopPropagation()}>
+    <motion.div className="session-mention-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" role="dialog" aria-modal="true" aria-label={t("thread.sessionPreviewTitle")} onClick={onClose}>
+      <motion.div className="session-mention-modal" ref={fromPress} variants={dialog} onClick={(e) => e.stopPropagation()}>
         <div className="session-mention-modal-head">
           <div className="session-mention-modal-title-wrap">
             <h3 className="session-mention-modal-title">{mention.title}</h3>
@@ -79,7 +82,7 @@ export function SessionMentionPreviewModal({
             {t("thread.openSession")}
           </button>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

@@ -4,7 +4,7 @@ import type { SessionMode } from "../../api/types";
 import type { Sticker } from "../../api/stickers";
 import { useT } from "../../i18n";
 import { StickerPicker } from "../stickers/StickerPicker";
-import { Popover } from "../ui";
+import { Morph, Popover } from "../ui";
 
 /** The composer's `+`: what can be added to the message, and Plan mode (#201). */
 export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, onSticker, mode, onToggleMode }: {
@@ -19,7 +19,8 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [stickers, setStickers] = useState(false);
+  /** The stickers take the place of the menu, in the same panel. */
+  const [page, setPage] = useState<"menu" | "stickers">("menu");
   const menu = useRef<HTMLDivElement>(null);
   const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
 
@@ -29,10 +30,6 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
 
   const close = () => {
     setOpen(false);
-    button.current?.focus();
-  };
-  const closeStickers = () => {
-    setStickers(false);
     button.current?.focus();
   };
   const onKey = (e: KeyboardEvent) => {
@@ -53,21 +50,23 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
       <button
         ref={button}
         type="button"
-        className={`tool-btn icon ${open || stickers ? "open" : ""}`}
+        className={`tool-btn icon add-btn ${open ? "open" : ""}`}
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("composer.add")}
         title={t("composer.add")}
         onClick={() => {
-          setOpen(!open && !stickers);
-          setStickers(false);
+          if (!open) setPage("menu");
+          setOpen(!open);
         }}
       >
         <PlusIcon size={16} />
       </button>
       <Popover anchor={button} open={open} onClose={close} placement="top" className="add-pop">
-        <div ref={menu} role="menu" aria-label={t("composer.add")} onKeyDown={onKey}>
+        <Morph id={page}>
+        {page === "menu" ? (
+        <div ref={menu} className="add-menu" role="menu" aria-label={t("composer.add")} onKeyDown={onKey}>
           <button
             type="button"
             role="menuitem"
@@ -85,10 +84,7 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
             role="menuitem"
             className="add-row"
             disabled={stickersDisabled}
-            onClick={() => {
-              setOpen(false);
-              setStickers(true);
-            }}
+            onClick={() => setPage("stickers")}
           >
             <StickerIcon size={16} />
             <span className="add-row-text">{t("stickers.button")}</span>
@@ -116,15 +112,16 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
             </div>
           )}
         </div>
-      </Popover>
-      <Popover anchor={button} open={stickers} onClose={closeStickers} placement="top" className="sticker-pop">
-        <StickerPicker
-          onPick={(s, sendNow) => {
-            setStickers(false);
-            onSticker(s, sendNow);
-          }}
-          onClose={closeStickers}
-        />
+        ) : (
+          <StickerPicker
+            onPick={(s, sendNow) => {
+              setOpen(false);
+              onSticker(s, sendNow);
+            }}
+            onClose={close}
+          />
+        )}
+        </Morph>
       </Popover>
     </span>
   );

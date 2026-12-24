@@ -6,6 +6,7 @@ export const ja: Dict = {
   "common.deleteConfirm": "削除する",
   "common.keep": "やめる",
   "common.save": "変更を保存",
+  "common.saving": "保存中…",
   "common.create": "作成",
   "common.add": "追加",
   "common.loading": "読み込み中…",

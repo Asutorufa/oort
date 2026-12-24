@@ -6,15 +6,15 @@ import { ChatBubbleIcon, CopyIcon, FolderIcon, GlobeIcon, LockIcon, MemoryIcon, 
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
-import { Select, Switch } from "../components/ui";
+import { Fold, Select, Switch } from "../components/ui";
 import { href, navigate } from "../hooks/useHashRoute";
-import { useFadeOnChange } from "../hooks/useFadeOnChange";
+import { useMediaQuery } from "../hooks/useQuoteSelection";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useI18n } from "../i18n";
 import { sortBots, botName } from "../lib/bots";
 import { MEMORY_CATEGORIES, visibilityFor, type Category } from "../lib/memories";
-import { CategoryChips, MemoryRow, VisibilityCard, categoryLabel } from "./memories/MemoryParts";
+import { CategoryTabs, MemoryRow, VisibilityCard, categoryLabel } from "./memories/MemoryParts";
 import "../styles/memories.css";
 
 interface Form {
@@ -56,11 +56,12 @@ const sameForm = (a: Form, b: Form) =>
  * Filter by category or bot, full-text search, edit, switch off, choose which bots see it.
  */
 export function MemoriesView({ selected }: { selected: string | null }) {
-  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category | "">("");
   const [botFilter, setBotFilter] = useState("");
   const { t, fmt } = useI18n();
+  // The list is a row of pills there (responsive-settings.css).
+  const sideways = useMediaQuery("(max-width: 900px)");
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), 220);
@@ -218,21 +219,27 @@ export function MemoriesView({ selected }: { selected: string | null }) {
           <SearchIcon size={15} />
           <input type="search" placeholder={t("mem.search")} aria-label={t("mem.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
-        <CategoryChips value={category} counts={counts} onChange={setCategory} />
+        <CategoryTabs value={category} counts={counts} onChange={setCategory} />
         {bots.length > 0 && (
           <Select value={botFilter} options={botOptions} onChange={setBotFilter} ariaLabel={t("memnb.visibleTo")} />
         )}
         <ErrorBar error={list.error} />
-        <ul className="mem-items">
-          {filtered.map((m) => (
-            <li key={m.id}>
-              <MemoryRow m={m} selected={m.id === selected} onOpen={() => navigate("memories", m.id)} />
-            </li>
-          ))}
-          {filtered.length === 0 && <li className="md-none">{t("mem.notFound")}</li>}
-        </ul>
+        <div className="mem-items" role="list">
+          <AnimatePresence initial={false}>
+            {filtered.map((m, i) => (
+              <Fold key={m.id} role="listitem" across={sideways} far={i >= 24}>
+                <MemoryRow m={m} selected={m.id === selected} onOpen={() => navigate("memories", m.id)} />
+              </Fold>
+            ))}
+            {list.data && filtered.length === 0 && (
+              <Fold key="none" role="listitem" across={sideways}>
+                <p className="md-none">{t("mem.notFound")}</p>
+              </Fold>
+            )}
+          </AnimatePresence>
+        </div>
       </aside>
-      <main ref={detailRef} className="pane detail mem-detail">
+      <main data-pane="" className="pane detail mem-detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form mem-form">

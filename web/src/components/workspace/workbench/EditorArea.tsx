@@ -7,6 +7,7 @@ import { useT } from "../../../i18n";
 import { ArrowLeftIcon, ArrowRightIcon, EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
 import { ImageZoomControls, useImageZoom } from "../../common/useImageZoom";
 import { collapse, fade, instantCollapse } from "../../../lib/motion";
+import { paneSliding } from "../../../lib/paneSlide";
 import { useTabDrag } from "../../../lib/useTabDrag";
 import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange } from "./CodeEditor";
 import { formatBytes, languageLabelFor } from "./diffUtils";
@@ -139,6 +140,7 @@ export function EditorArea({
                 {...(onReorderTab ? tabProps(tab.key) : undefined)}
                 className={`wb-tab ${isActive ? "active" : ""} ${dirty ? "is-dirty" : ""} ${dragging === tab.key ? "dragging" : ""}`}
                 title={tab.path}
+                aria-current={isActive || undefined}
                 onAuxClick={(e) => {
                   if (e.button === 1) {
                     e.preventDefault();
@@ -284,7 +286,7 @@ export function EditorArea({
       <motion.div
         key={`${active.key}:${mdPreview ? "md" : "code"}`}
         className="wb-editor-body"
-        initial={reduced ? false : { opacity: 0, y: 3 }}
+        initial={reduced || paneSliding() ? false : { opacity: 0, y: 3 }}
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0 } : fade}
       >

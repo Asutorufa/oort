@@ -6,6 +6,7 @@ export const ko: Dict = {
   "common.deleteConfirm": "삭제",
   "common.keep": "유지",
   "common.save": "변경 사항 저장",
+  "common.saving": "저장 중…",
   "common.create": "만들기",
   "common.add": "추가",
   "common.loading": "불러오는 중…",

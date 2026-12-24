@@ -7,7 +7,7 @@ import { XIcon } from "../../brand/Icons";
 import { SegmentedControl } from "../../components/ui/controls";
 import { useT } from "../../i18n";
 import { formatCost } from "../../lib/missionBoard";
-import { backdrop, fade, unfold } from "../../lib/motion";
+import { backdrop, fade, sheetMove } from "../../lib/motion";
 import { InspectorActivity } from "./InspectorActivity";
 import { InspectorDiff } from "./InspectorDiff";
 import { InspectorUsage } from "./InspectorUsage";
@@ -80,7 +80,7 @@ export function QuickInspector({
         initial={reduced ? { opacity: 0 } : { x: "100%" }}
         animate={reduced ? { opacity: 1 } : { x: 0 }}
         exit={reduced ? { opacity: 0 } : { x: "100%" }}
-        transition={reduced ? { duration: 0 } : unfold}
+        transition={reduced ? { duration: 0 } : sheetMove}
       >
         <header className="mc-drawer-head">
           <div className="mc-drawer-bar">

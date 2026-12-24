@@ -198,10 +198,14 @@ export function SandboxView() {
 
   return (
     <div className="sbx-page">
-      <HeaderActions>
-        {busy && <Spinner size={14} />}
-        {pill}
-      </HeaderActions>
+      <HeaderActions
+        more={
+          <>
+            {busy && <Spinner size={14} />}
+            {pill}
+          </>
+        }
+      />
 
       {unavailable && unavailableReason && (
         <section className="sbx-section sbx-banner" role="status">

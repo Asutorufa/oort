@@ -4,11 +4,14 @@
  * Shift + click sends it at once (as a steer while a turn runs) and leaves the draft alone.
  * The `Popover` around it places and dismisses it.
  */
-import { useEffect, useMemo, useState } from "react";
+import { motion } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { stickers as api, type Sticker } from "../../api/stickers";
 import { SearchIcon, SettingsIcon, StickerIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
+import { glide } from "../../lib/motion";
+import { sideOfSelected, slidePane } from "../../lib/paneSlide";
 import { StickerThumb } from "./Sticker";
 import { useStickerCatalog } from "./store";
 
@@ -37,6 +40,25 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
   const [tab, setTab] = useState<Tab | null>(null);
   const active: Tab = tab ?? (recent.length ? "recent" : packs[0] ? `pack:${packs[0].id}` : "recent");
 
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  /** The stickers of the next tab slide in from the side it lies on. */
+  const showTab = (next: Tab) => {
+    if (next === active) return;
+    slidePane({
+      pane: () => gridRef.current,
+      side: sideOfSelected(tabsRef),
+      change: () => {
+        setTab(next);
+        gridRef.current?.scrollTo(0, 0);
+      },
+    });
+  };
+  // A tab that is only partly in view comes in whole.
+  useEffect(() => {
+    if (tab) tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [tab]);
+
   // Search runs on the server (FTS5 over emoji, label, text, mood, hints and pack names).
   useEffect(() => {
     const q = query.trim();
@@ -56,6 +78,12 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
       window.clearTimeout(timer);
     };
   }, [query]);
+
+  const tabs: { key: Tab; name: string; title?: string }[] = [
+    { key: "recent", name: t("stickers.recent") },
+    { key: "favorites", name: t("stickers.favorites") },
+    ...packs.map((p) => ({ key: `pack:${p.id}` as const, name: p.name, title: p.name })),
+  ];
 
   const shown: Sticker[] =
     found ??
@@ -86,22 +114,14 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
       </label>
       {!found && (
         <div className="sticker-tabs-bar">
-          <div className="sticker-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={active === "recent"} className={active === "recent" ? "on" : ""} onClick={() => setTab("recent")}>
-              {t("stickers.recent")}
-            </button>
-            <button type="button" role="tab" aria-selected={active === "favorites"} className={active === "favorites" ? "on" : ""} onClick={() => setTab("favorites")}>
-              {t("stickers.favorites")}
-            </button>
-            {packs.map((p) => {
-              const k: Tab = `pack:${p.id}`;
-              return (
-                <button key={p.id} type="button" role="tab" aria-selected={active === k} className={active === k ? "on" : ""} onClick={() => setTab(k)} title={p.name}>
-                  {p.name}
-                </button>
-              );
-            })}
-          </div>
+          <motion.div ref={tabsRef} layoutScroll className="sticker-tabs" role="tablist">
+            {tabs.map(({ key, name, title }) => (
+              <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? "on" : ""} onClick={() => showTab(key)} title={title}>
+                {active === key && <motion.span layoutId="sticker-tab" className="sticker-tab-pill" transition={glide} aria-hidden="true" />}
+                <span className="sticker-tab-name">{name}</span>
+              </button>
+            ))}
+          </motion.div>
           <button
             type="button"
             className="sticker-manage-btn"
@@ -116,7 +136,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
           </button>
         </div>
       )}
-      <div className="sticker-grid">
+      <div ref={gridRef} className="sticker-grid">
         {shown.length === 0 ? (
           <div className="sticker-empty">
             <StickerIcon size={20} />

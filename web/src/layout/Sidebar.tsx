@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, projects, PROJECTS_CHANGED, sessions } from "../api";
 import type { Project, SessionSearchResult, SessionSummary } from "../api/types";
 import {
@@ -20,11 +20,12 @@ import { href, navigate } from "../hooks/useHashRoute";
 import { allArchivedIds, type SidebarSessions } from "../hooks/useSidebarSessions";
 import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, Reorder, useReducedMotion, type TargetAndTransition } from "motion/react";
-import { Popover } from "../components/ui";
+import { Collapse, Popover } from "../components/ui";
 import { useT } from "../i18n";
 import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
-import { backdrop, collapse, fade, instantCollapse, snappy, spring, unfold } from "../lib/motion";
+import { sideOfSelected, slidePane } from "../lib/paneSlide";
+import { collapse, fade, glide, instantCollapse, sheetBackdrop, sheetMove, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { useToast } from "../components/common/Toast";
@@ -49,7 +50,7 @@ import { SidebarFooter } from "./SidebarFooter";
 import { SidebarHeader } from "./SidebarHeader";
 import { BotAvatar } from "../components/everyday/BotAvatar";
 import { botName } from "../lib/bots";
-import { setUiMode, useSimplified, useUiMode } from "../lib/uiMode";
+import { switchUiMode, useSimplified, useUiMode } from "../lib/uiMode";
 import { SwapIcon } from "../brand/AppIcons";
 import type { MainView } from "../hooks/useHashRoute";
 import { useProjectReorder } from "./useProjectReorder";
@@ -103,7 +104,7 @@ export function Sidebar({
   /** The main view replacing the chat, if any (Everyday navigation, #255). */
   activeView?: MainView | "memories" | "schedules" | null;
 }) {
-  const { groupMode, inArchive, setInArchive, archivedTotal } = list;
+  const { groupMode, inArchive, showArchive, archivedTotal } = list;
   const items = list.items ?? NO_SESSIONS;
   const t = useT();
   const excerpt = useStickerExcerpt();
@@ -117,6 +118,25 @@ export function Sidebar({
   const savedEveryday = useUiMode().mode === "everyday";
   const everydayActive = activeView ?? "chat";
   const reduced = useReducedMotion();
+  const listRef = useRef<HTMLElement>(null);
+  const modesRef = useRef<HTMLDivElement>(null);
+  /** By project or recent: the lists slide past each other, like the pill between their tabs. */
+  const showMode = (next: typeof groupMode) => {
+    if (next === groupMode) return;
+    slidePane({ pane: () => listRef.current, side: sideOfSelected(modesRef), change: () => list.setGroupMode(next) });
+  };
+  /** The archive comes up from its button below the list; back, the chats come down again. */
+  const chatsScroll = useRef(0);
+  const toggleArchive = () => {
+    const show = !inArchive;
+    void showArchive(show, (change) => {
+      if (show) chatsScroll.current = listRef.current?.scrollTop ?? 0;
+      slidePane({ pane: () => listRef.current, side: () => (show ? "below" : "above"), change });
+    });
+  };
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = inArchive ? 0 : chatsScroll.current;
+  }, [inArchive]);
   const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("oort.sidebar") === "collapsed");
@@ -294,6 +314,7 @@ export function Sidebar({
       <div
         key={s.id}
         role="button"
+        data-session={s.id}
         tabIndex={isRenaming ? -1 : 0}
         aria-current={isSelected ? "page" : undefined}
         className={`conv ${isSelected ? "active" : ""} ${isUnread ? "unread" : ""} ${menu === s.id ? "menu-open" : ""}`}
@@ -307,7 +328,7 @@ export function Sidebar({
         }}
         title={s.title || t("common.untitled")}
       >
-        {isSelected && <motion.span layoutId="sidebar-conv-active" className="nav-highlight" transition={spring} />}
+        {isSelected && <motion.span layoutId={`sidebar-conv-active-${groupMode}`} className="nav-highlight" transition={glide} />}
         {s.failed ? (
           <span className="dot error" title={t("sidebar.failed")} />
         ) : s.status === "running" ? (
@@ -570,8 +591,8 @@ export function Sidebar({
           </a>
         )}
 
-        {!inArchive && !needle && !everyday && (
-          <div className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
+        <Collapse open={!inArchive && !needle && !everyday}>
+          <div ref={modesRef} className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
             {(["project", "recent"] as const).map((m) => (
               <button
                 key={m}
@@ -579,13 +600,13 @@ export function Sidebar({
                 role="tab"
                 aria-selected={groupMode === m}
                 className={groupMode === m ? "active" : ""}
-                onClick={() => list.setGroupMode(m)}
+                onClick={() => showMode(m)}
               >
                 {groupMode === m && (
                   <motion.span
                     layoutId="sidebar-group-pill"
                     className="sb-group-pill"
-                    transition={reduced ? { duration: 0 } : snappy}
+                    transition={reduced ? { duration: 0 } : glide}
                   />
                 )}
                 <span className="sb-group-tab-label">
@@ -594,10 +615,10 @@ export function Sidebar({
               </button>
             ))}
           </div>
-        )}
+        </Collapse>
       </div>
 
-      <nav className="conversations" aria-label={t("sidebar.conversations")}>
+      <nav ref={listRef} className="conversations" aria-label={t("sidebar.conversations")}>
         {inArchive && (
           <div className="sb-archive-head">
             <span>{t("sidebar.archivedTitle")}</span>
@@ -611,25 +632,18 @@ export function Sidebar({
 
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={needle ? "search" : inArchive ? "archive" : groupMode}
+            // Not the group mode or the archive: these have a slide of their own.
+            key={needle ? "search" : "chats"}
             className="conv-view"
-            initial={
-              reduced
-                ? false
-                : { opacity: 0, x: !needle && !inArchive ? (groupMode === "recent" ? 6 : -6) : 0 }
-            }
-            animate={{ opacity: 1, x: 0 }}
-            exit={
-              reduced
-                ? undefined
-                : { opacity: 0, x: !needle && !inArchive ? (groupMode === "recent" ? -6 : 6) : 0 }
-            }
+            initial={reduced ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={reduced ? undefined : { opacity: 0 }}
             transition={reduced ? { duration: 0 } : { duration: 0.14, ease: [0.2, 0, 0, 1] }}
           >
             {needle ? (
               <div className="conv-group-list">{shown.map(renderSessionRow)}</div>
             ) : (
-              <>
+              <Fragment key={inArchive ? "archive" : "chats"}>
                 {projectGroups.length > 0 && (
                   <Reorder.Group
                     as="div"
@@ -652,7 +666,7 @@ export function Sidebar({
                   </Reorder.Group>
                 )}
                 {otherGroups.map((g) => renderGroup(g))}
-              </>
+              </Fragment>
             )}
 
             {shown.length === 0 && (needle || list.loaded) && (
@@ -672,7 +686,7 @@ export function Sidebar({
         version={APP_VERSION}
         inArchive={inArchive}
         archivedCount={archivedTotal}
-        onToggleArchive={() => setInArchive(!inArchive)}
+        onToggleArchive={toggleArchive}
         onOpenSettings={() => {
           if (isPhone) onCloseMobile?.();
           onOpenSettings();
@@ -799,7 +813,7 @@ export function Sidebar({
             <motion.div
               key="sb-mobile-backdrop"
               className="sb-mobile-backdrop"
-              variants={backdrop}
+              variants={sheetBackdrop}
               initial="hidden"
               animate="shown"
               exit="exit"
@@ -814,7 +828,7 @@ export function Sidebar({
                 initial={{ x: "-100%" }}
                 animate={{ x: 0 }}
                 exit={{ x: "-100%" }}
-                transition={reduced ? { duration: 0 } : spring}
+                transition={reduced ? { duration: 0 } : sheetMove}
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="sb-panel">{panelContent}</div>
@@ -902,7 +916,7 @@ export function Sidebar({
           <button
             type="button"
             className="sb-icon"
-            onClick={() => setUiMode(savedEveryday ? "workbench" : "everyday")}
+            onClick={() => switchUiMode(savedEveryday ? "workbench" : "everyday")}
             title={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
             aria-label={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
           >

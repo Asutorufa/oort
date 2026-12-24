@@ -53,7 +53,6 @@ export const approvalRulesEn = {
   "approvals.hits": "{{count}} hits",
   "approvals.lastUsed": "Last used {{time}}",
   "approvals.neverUsed": "Never used",
-  "approvals.edit": "Edit",
 
   // Test command bar
   "approvals.testTitle": "Test Rule Evaluation",
@@ -150,7 +149,6 @@ export const approvalRulesJa: Record<ApprovalRulesKey, Message> = {
   "approvals.hits": "{{count}} 回一致",
   "approvals.lastUsed": "最終利用 {{time}}",
   "approvals.neverUsed": "未使用",
-  "approvals.edit": "編集",
 
   "approvals.testTitle": "ルール評価テスト",
   "approvals.testDesc": "実行せずに現在のルールに対する判定をドライラン確認します。",
@@ -243,7 +241,6 @@ export const approvalRulesKo: Record<ApprovalRulesKey, Message> = {
   "approvals.hits": "{{count}}회 일치",
   "approvals.lastUsed": "최근 사용 {{time}}",
   "approvals.neverUsed": "미사용",
-  "approvals.edit": "편집",
 
   "approvals.testTitle": "규칙 평가 테스트",
   "approvals.testDesc": "도구를 실행하지 않고 현재 규칙에 대한 판정을 미리 확인합니다.",

@@ -11,7 +11,8 @@ import { workspaceLsp } from "../../../api/workspaceLsp";
 import { errorText } from "../../../api";
 import { navigate } from "../../../hooks/useHashRoute";
 import { useT } from "../../../i18n";
-import { collapse, fadeSlow, instantCollapse, snappy, unfold } from "../../../lib/motion";
+import { collapse, fadeSlow, glide, instantCollapse, unfold } from "../../../lib/motion";
+import { paneSliding, sideOfSelected, slidePane } from "../../../lib/paneSlide";
 import { useToast } from "../../common/Toast";
 import { FileExplorerTree } from "./FileExplorerTree";
 import { MobileFilesView } from "./MobileFilesView";
@@ -226,8 +227,32 @@ export function WorkspaceWorkbenchPane({
     void loadRoots();
   }, [loadRoots, refreshKey, localRefresh]);
 
+  const rootRef = useRef<HTMLElement>(null);
+  /** Shows another file; the new one slides in from the side its entry lies on. */
+  const slideFile = useCallback(
+    (change: () => void, viaTabs = false) => {
+      const part = (selector: string) => rootRef.current?.querySelector<HTMLElement>(selector) ?? null;
+      const lists = [".wb-mobile-switcher", ...(viaTabs ? [".wb-tabs", ".wb-explorer-slot"] : [".wb-explorer-slot", ".wb-tabs"])];
+      slidePane({
+        pane: () => part(isPhone && mobileTab !== "editor" ? ".wb-body" : ".wb-editor-body"),
+        side: sideOfSelected(...lists.map((list) => () => part(list))),
+        change,
+      });
+    },
+    [isPhone, mobileTab],
+  );
+  /** Shows another page of the pane (Files, Git, ...). */
+  const slideMode = (change: () => void) => {
+    const part = (selector: string) => rootRef.current?.querySelector<HTMLElement>(selector) ?? null;
+    slidePane({
+      pane: () => part(".wb-body"),
+      side: sideOfSelected(() => part(".wb-mode-tabs"), () => part(".wb-mobile-switcher")),
+      change,
+    });
+  };
+
   const openFile = useCallback<OpenFile>(
-    async (root, path, target, worktreeId) => {
+    async (root, path, target, worktreeId, viaTabs) => {
       const wt = worktreeId === undefined ? (root === activeRoot ? worktreeArg : undefined) : (worktreeId ?? undefined);
       const key = `${root}::${wt ?? ""}::${path}`;
       const showRoot = () => {
@@ -235,15 +260,20 @@ export function WorkspaceWorkbenchPane({
       };
       const existing = tabs.find((tab) => tab.key === key);
       if (existing && !existing.evicted) {
-        setActiveTabKey(key);
-        showRoot();
-        setTabs((prev) =>
-          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
-        );
-        if (isPhone) setMobileTab("editor");
-        if (target) {
-          setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
-        }
+        const show = () => {
+          setActiveTabKey(key);
+          showRoot();
+          setTabs((prev) =>
+            prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
+          );
+          if (isPhone) setMobileTab("editor");
+          if (target) {
+            setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
+          }
+        };
+        // Within the open file (a jump to a definition) there is nothing to slide.
+        if (key === activeTabKey && !(isPhone && mobileTab !== "editor")) show();
+        else slideFile(show);
         return;
       }
       try {
@@ -265,25 +295,27 @@ export function WorkspaceWorkbenchPane({
           evicted: false,
           lastUsedAt: nextTabUse(),
         };
-        setTabs((prev) =>
-          evictColdTabs(
-            existing
-              ? prev.map((x) => (x.key === key ? tab : x))
-              : [...prev.filter((x) => x.key !== key), tab],
-            key,
-          ),
-        );
-        setActiveTabKey(key);
-        showRoot();
-        if (isPhone) setMobileTab("editor");
-        if (target) {
-          setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
-        }
+        slideFile(() => {
+          setTabs((prev) =>
+            evictColdTabs(
+              existing
+                ? prev.map((x) => (x.key === key ? tab : x))
+                : [...prev.filter((x) => x.key !== key), tab],
+              key,
+            ),
+          );
+          setActiveTabKey(key);
+          showRoot();
+          if (isPhone) setMobileTab("editor");
+          if (target) {
+            setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
+          }
+        }, viaTabs);
       } catch (e) {
         setErrMsg(errorText(e));
       }
     },
-    [sessionId, activeRoot, worktreeArg, tabs, isPhone],
+    [sessionId, activeRoot, worktreeArg, tabs, activeTabKey, isPhone, mobileTab, slideFile],
   );
 
   const selectTab = useCallback(
@@ -294,18 +326,21 @@ export function WorkspaceWorkbenchPane({
         return;
       }
       if (target.evicted) {
-        void openFile(target.root, target.path, undefined, target.worktreeId ?? null);
+        void openFile(target.root, target.path, undefined, target.worktreeId ?? null, true);
         return;
       }
-      setActiveTabKey(key);
-      setTabs((prev) =>
-        evictColdTabs(
-          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
-          key,
-        ),
-      );
+      if (key === activeTabKey) return;
+      slideFile(() => {
+        setActiveTabKey(key);
+        setTabs((prev) =>
+          evictColdTabs(
+            prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
+            key,
+          ),
+        );
+      }, true);
     },
-    [tabs, openFile],
+    [tabs, activeTabKey, openFile, slideFile],
   );
 
   // Hydrate active tab if restored from localStorage (evicted placeholder) on reload.
@@ -404,9 +439,11 @@ export function WorkspaceWorkbenchPane({
         .catch(() => {});
     }
     const remaining = tabs.filter((x) => x.key !== key);
-    setTabs(remaining);
-    if (activeTabKey === key) {
+    const remove = () => setTabs((prev) => prev.filter((x) => x.key !== key));
+    if (activeTabKey !== key) remove();
+    else {
       if (remaining.length === 0) {
+        remove();
         setActiveTabKey(null);
       } else {
         // Return to the most recently used remaining tab (e.g. the file jumped from).
@@ -414,9 +451,13 @@ export function WorkspaceWorkbenchPane({
           (cur.lastUsedAt ?? 0) > (best.lastUsedAt ?? 0) ? cur : best,
         );
         if (mru.evicted) {
+          remove();
           void openFile(mru.root, mru.path, undefined, mru.worktreeId ?? null);
         } else {
-          setActiveTabKey(mru.key);
+          slideFile(() => {
+            remove();
+            setActiveTabKey(mru.key);
+          }, true);
         }
       }
     }
@@ -505,7 +546,7 @@ export function WorkspaceWorkbenchPane({
   };
 
   return (
-    <section className={`wb-pane ${isPhone ? "wb-mobile" : ""}`} aria-label={t("wb.title")}>
+    <section ref={rootRef} className={`wb-pane ${isPhone ? "wb-mobile" : ""}`} aria-label={t("wb.title")}>
       <header className="wb-header">
         {isPhone ? (
           <>
@@ -577,27 +618,27 @@ export function WorkspaceWorkbenchPane({
                 <div className="wb-mode-tabs">
                   <button
                     type="button"
-                    className={`wb-mode-tab ${mode === "files" ? "active" : ""}`}
-                    onClick={() => onModeChange("files")}
+                    className={`wb-mode-tab ${mode === "files" ? "active" : ""}`} aria-current={mode === "files" || undefined}
+                    onClick={() => mode !== "files" && slideMode(() => onModeChange("files"))}
                   >
                     {mode === "files" &&
                       (reduced ? (
                         <span className="wb-mode-tab-pill" />
                       ) : (
-                        <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                        <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={glide} />
                       ))}
                     <span>{t("wb.files")}</span>
                   </button>
                   <button
                     type="button"
-                    className={`wb-mode-tab ${mode === "git" ? "active" : ""}`}
-                    onClick={() => onModeChange("git")}
+                    className={`wb-mode-tab ${mode === "git" ? "active" : ""}`} aria-current={mode === "git" || undefined}
+                    onClick={() => mode !== "git" && slideMode(() => onModeChange("git"))}
                   >
                     {mode === "git" &&
                       (reduced ? (
                         <span className="wb-mode-tab-pill" />
                       ) : (
-                        <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                        <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={glide} />
                       ))}
                     <span>{t("wb.git")}</span>
                     {changesCount > 0 && <span className="wb-count-pill mono">{changesCount}</span>}
@@ -605,14 +646,14 @@ export function WorkspaceWorkbenchPane({
                   {inspectorContent && (
                     <button
                       type="button"
-                      className={`wb-mode-tab ${mode === "inspect" ? "active" : ""}`}
-                      onClick={() => onModeChange("inspect")}
+                      className={`wb-mode-tab ${mode === "inspect" ? "active" : ""}`} aria-current={mode === "inspect" || undefined}
+                      onClick={() => mode !== "inspect" && slideMode(() => onModeChange("inspect"))}
                     >
                       {mode === "inspect" &&
                         (reduced ? (
                           <span className="wb-mode-tab-pill" />
                         ) : (
-                          <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                          <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={glide} />
                         ))}
                       <span>{t("wb.inspect")}</span>
                     </button>
@@ -620,14 +661,14 @@ export function WorkspaceWorkbenchPane({
                   {canTerminal && (
                     <button
                       type="button"
-                      className={`wb-mode-tab ${mode === "terminal" ? "active" : ""}`}
-                      onClick={onSwitchTerminal}
+                      className={`wb-mode-tab ${mode === "terminal" ? "active" : ""}`} aria-current={mode === "terminal" || undefined}
+                      onClick={() => slideMode(() => onSwitchTerminal?.())}
                     >
                       {mode === "terminal" &&
                         (reduced ? (
                           <span className="wb-mode-tab-pill" />
                         ) : (
-                          <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                          <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={glide} />
                         ))}
                       <span>{t("wb.terminal")}</span>
                     </button>
@@ -687,31 +728,37 @@ export function WorkspaceWorkbenchPane({
           <div className={`wb-seg ${inspectorContent ? "wb-seg-4" : "wb-seg-3"}`}>
             <button
               type="button"
-              className={mobileTab === "files" ? "active" : ""}
-              onClick={() => {
-                setMobileTab("files");
-                onModeChange("files");
-              }}
+              className={mobileTab === "files" ? "active" : ""} aria-current={mobileTab === "files" || undefined}
+              onClick={() =>
+                slideMode(() => {
+                  setMobileTab("files");
+                  onModeChange("files");
+                })
+              }
             >
               {t("wb.files")}
             </button>
             <button
               type="button"
-              className={mobileTab === "editor" ? "active" : ""}
-              onClick={() => {
-                setMobileTab("editor");
-                onModeChange("files");
-              }}
+              className={mobileTab === "editor" ? "active" : ""} aria-current={mobileTab === "editor" || undefined}
+              onClick={() =>
+                slideMode(() => {
+                  setMobileTab("editor");
+                  onModeChange("files");
+                })
+              }
             >
               {t("wb.editor")}
             </button>
             <button
               type="button"
-              className={mobileTab === "git" ? "active" : ""}
-              onClick={() => {
-                setMobileTab("git");
-                onModeChange("git");
-              }}
+              className={mobileTab === "git" ? "active" : ""} aria-current={mobileTab === "git" || undefined}
+              onClick={() =>
+                slideMode(() => {
+                  setMobileTab("git");
+                  onModeChange("git");
+                })
+              }
             >
               {t("wb.git")}
               {changesCount > 0 ? ` (${changesCount})` : ""}
@@ -719,11 +766,13 @@ export function WorkspaceWorkbenchPane({
             {inspectorContent && (
               <button
                 type="button"
-                className={mobileTab === "inspect" ? "active" : ""}
-                onClick={() => {
-                  setMobileTab("inspect");
-                  onModeChange("inspect");
-                }}
+                className={mobileTab === "inspect" ? "active" : ""} aria-current={mobileTab === "inspect" || undefined}
+                onClick={() =>
+                  slideMode(() => {
+                    setMobileTab("inspect");
+                    onModeChange("inspect");
+                  })
+                }
               >
                 {t("wb.inspect")}
               </button>
@@ -781,7 +830,7 @@ export function WorkspaceWorkbenchPane({
       <motion.div
         key={isPhone ? mobileTab : mode}
         className="wb-body"
-        initial={reduced ? false : { opacity: 0, y: 4 }}
+        initial={reduced || paneSliding() ? false : { opacity: 0, y: 4 }}
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0 } : fadeSlow}
       >

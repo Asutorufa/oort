@@ -3,6 +3,7 @@
  * tokens or cost; an agent that reports tokens but no cost (a subscription plan) reads as
  * unmetered rather than as free. */
 import type { ModelUsage } from "../../api/analytics";
+import { Collapse, SlideSwap } from "../../components/ui";
 import { useT } from "../../i18n";
 import { tokens, usd } from "./format";
 
@@ -11,10 +12,23 @@ const tokenSum = (ms: ModelUsage[]) =>
 const costSum = (ms: ModelUsage[]) => ms.reduce((n, m) => n + m.cost_usd, 0);
 const callCount = (ms: ModelUsage[]) => ms.reduce((n, m) => n + m.calls, 0);
 
-export function AcpUsageSplit({ models }: { models: ModelUsage[] }) {
+interface Props {
+  models: ModelUsage[];
+  slide: { id: string; at: number };
+}
+
+/** Folds away for a period in which no agent booked anything. */
+export function AcpUsageSplit(props: Props) {
+  return (
+    <Collapse open={props.models.some((m) => m.vendor === "acp")}>
+      <Split {...props} />
+    </Collapse>
+  );
+}
+
+function Split({ models, slide }: Props) {
   const t = useT();
   const acp = models.filter((m) => m.vendor === "acp");
-  if (acp.length === 0) return null;
   const native = models.filter((m) => m.vendor !== "acp");
   const acpCost = costSum(acp);
   const nativeCost = costSum(native);
@@ -43,28 +57,30 @@ export function AcpUsageSplit({ models }: { models: ModelUsage[] }) {
       <header className="u-card-head">
         <h2>{t("acp3.usage.title")}</h2>
       </header>
-      <div className="u-acp-split">
-        {tile(t("acp3.usage.native"), nativeCost, [
-          t("acp3.usage.share", { pct: pct(nativeCost) }),
-          `${t("acp3.usage.tokens", { n: tokens(tokenSum(native)) })} · ${t("acp3.usage.calls", { n: callCount(native) })}`,
-        ])}
-        {tile(
-          t("acp3.usage.acp"),
-          acpCost,
-          [
-            `${acp.map((m) => m.model).join(", ")} · ${t("acp3.usage.share", { pct: pct(acpCost) })}`,
-            `${t("acp3.usage.tokens", { n: tokens(acpTokens) })} · ${t("acp3.usage.turns", {
-              n: callCount(acp),
-              chats: acp.reduce((n, m) => n + m.sessions, 0),
-            })}`,
-          ],
-          unmetered.length > 0 ? `${t("acp3.usage.unmetered")} (${unmetered.map((m) => m.model).join(", ")})` : undefined,
-        )}
-      </div>
-      <div className="u-acp-bar" role="presentation">
-        <span style={{ width: `${pct(nativeCost)}%` }} />
-        <span className="acp" style={{ width: `${pct(acpCost)}%` }} />
-      </div>
+      <SlideSwap {...slide}>
+        <div className="u-acp-split">
+          {tile(t("acp3.usage.native"), nativeCost, [
+            t("acp3.usage.share", { pct: pct(nativeCost) }),
+            `${t("acp3.usage.tokens", { n: tokens(tokenSum(native)) })} · ${t("acp3.usage.calls", { n: callCount(native) })}`,
+          ])}
+          {tile(
+            t("acp3.usage.acp"),
+            acpCost,
+            [
+              `${acp.map((m) => m.model).join(", ")} · ${t("acp3.usage.share", { pct: pct(acpCost) })}`,
+              `${t("acp3.usage.tokens", { n: tokens(acpTokens) })} · ${t("acp3.usage.turns", {
+                n: callCount(acp),
+                chats: acp.reduce((n, m) => n + m.sessions, 0),
+              })}`,
+            ],
+            unmetered.length > 0 ? `${t("acp3.usage.unmetered")} (${unmetered.map((m) => m.model).join(", ")})` : undefined,
+          )}
+        </div>
+        <div className="u-acp-bar" role="presentation">
+          <span style={{ width: `${pct(nativeCost)}%` }} />
+          <span className="acp" style={{ width: `${pct(acpCost)}%` }} />
+        </div>
+      </SlideSwap>
     </section>
   );
 }

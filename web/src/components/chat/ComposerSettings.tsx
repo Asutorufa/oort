@@ -1,10 +1,10 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
 import { APPROVAL_POLICIES, type ApprovalPolicy } from "../../api/types";
 import { ChevronLeftIcon, ChevronRightIcon, GlobeIcon, SettingsIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { fade, foldWidth, tap } from "../../lib/motion";
-import { AutoHeight, Popover, Switch } from "../ui";
+import { foldWidth, tap } from "../../lib/motion";
+import { Popover, SlideSwap, Switch } from "../ui";
 
 /** A titled group in the settings popover; new settings go in one of their own. */
 export function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
@@ -99,7 +99,6 @@ export function PolicySetting({ policy, onPolicy }: { policy: ApprovalPolicy; on
 /** The composer's `⚙`: tools, preset, web search and approval, with the number of tools on. */
 export function ComposerSettings({ count, status, pages = [], children }: { count: number; status?: string; pages?: SettingsPage[]; children: ReactNode }) {
   const t = useT();
-  const reduced = useReducedMotion() ?? false;
   const [open, setOpen] = useState(false);
   const [pageId, setPageId] = useState<string | null>(null);
   const page = pages.find((p) => p.id === pageId);
@@ -112,15 +111,8 @@ export function ComposerSettings({ count, status, pages = [], children }: { coun
   const back = () => {
     const from = pageId;
     setPageId(null);
-    // The first page comes in once this one has left.
-    window.setTimeout(() => body.current?.querySelector<HTMLElement>(`[data-page="${from}"]`)?.focus(), 160);
+    requestAnimationFrame(() => body.current?.querySelector<HTMLElement>(`[data-page="${from}"]`)?.focus({ preventScroll: true }));
   };
-  /** Pages slide towards where they are: deeper ones come from the right. */
-  const slide = (x: number) => ({
-    initial: reduced ? (false as const) : { opacity: 0, x },
-    animate: { opacity: 1, x: 0, transition: fade },
-    exit: reduced ? undefined : { opacity: 0, x, transition: { duration: 0.09 } },
-  });
   const label = [t("composer.settings"), count > 0 && t("composer.settingsOn", { count }), status].filter(Boolean).join(" · ");
   return (
     <>
@@ -130,23 +122,22 @@ export function ComposerSettings({ count, status, pages = [], children }: { coun
       </button>
       <Popover anchor={button} open={open} onClose={close} placement="top" role="dialog" className="tools-pop">
         <div ref={body}>
-          <AutoHeight>
-            <AnimatePresence mode="wait" initial={false}>
-              {page ? (
-                <motion.div key={page.id} className="dock-page" {...slide(16)}>
-                  <button type="button" className="dock-page-head" aria-label={t("common.back")} title={t("common.back")} onClick={back}>
-                    <ChevronLeftIcon size={14} />
-                    {page.title}
-                  </button>
-                  {page.content(close)}
-                </motion.div>
-              ) : (
-                <motion.div key="first" className="dock-settings" {...slide(-16)}>
-                  <OpenPage value={setPageId}>{children}</OpenPage>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </AutoHeight>
+          {/* Deeper pages stand on the right. */}
+          <SlideSwap id={page?.id ?? "first"} at={page ? 1 : 0}>
+            {page ? (
+              <div className="dock-page">
+                <button type="button" className="dock-page-head" aria-label={t("common.back")} title={t("common.back")} onClick={back}>
+                  <ChevronLeftIcon size={14} />
+                  {page.title}
+                </button>
+                {page.content(close)}
+              </div>
+            ) : (
+              <div className="dock-settings">
+                <OpenPage value={setPageId}>{children}</OpenPage>
+              </div>
+            )}
+          </SlideSwap>
         </div>
       </Popover>
     </>

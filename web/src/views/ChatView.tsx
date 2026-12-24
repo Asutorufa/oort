@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { animate, motion, useReducedMotion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -17,6 +18,8 @@ import { ScrollToBottom } from "../components/chat/ScrollToBottom";
 import { Thread, type ThreadHandle } from "../components/chat/Thread";
 import { Welcome } from "../components/chat/Welcome";
 import { SelectionBar, type SelectionHandlers } from "../components/chat/SelectionActions";
+import { useChatSlide } from "../hooks/useChatSlide";
+import { paneSliding } from "../lib/paneSlide";
 import { useQuoteSelection } from "../hooks/useQuoteSelection";
 import { useViewport } from "../hooks/useViewport";
 import { LayersIcon, MenuIcon, Spinner, XIcon } from "../brand/Icons";
@@ -76,20 +79,27 @@ import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 export function ChatView({
-  selected, isPrivate, visible, onListChanged, onSessionHandle, onOpenMenu, onRightPaneChange, onWorkbenchMaximizeChange,
+  selected: wanted, isPrivate: wantsPrivate, visible, order, onListChanged, onSessionHandle, onOpenMenu, onRightPaneChange, onWorkbenchMaximizeChange,
 }: {
   selected: string | null;
   /** The private chat (#278) of this tab: `selected`, or a new one. */
   isPrivate: boolean;
   /** False while settings cover the chat; turning true again reloads what settings may have changed. */
   visible: boolean;
+  /** The chats of the sidebar, top to bottom. */
+  order: readonly string[];
   onListChanged: () => void;
   onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
   onOpenMenu?: () => void;
   onRightPaneChange?: (open: boolean) => void;
   onWorkbenchMaximizeChange?: (maximized: boolean) => void;
 }) {
+  // The same conversation goes on in a chat just made here, or in another branch: no sliding away.
+  const created = useRef<string | null>(null);
+  const goesOn = wanted !== null && (created.current === wanted || pendingBranchJump?.sessionId === wanted);
+  const { id: selected, isPrivate } = useChatSlide({ id: wanted, isPrivate: wantsPrivate }, order, !visible || goesOn);
   useEffect(() => {
+    if (created.current === selected) created.current = null; // Only the first time.
     if (!selected || selected === "new") {
       onSessionHandle?.(null);
       onRightPaneChange?.(false);
@@ -98,7 +108,7 @@ export function ChatView({
   }, [selected, onSessionHandle, onRightPaneChange, onWorkbenchMaximizeChange]);
 
   if (!selected || selected === "new") {
-    return <Welcome key={String(isPrivate)} isPrivate={isPrivate} visible={visible} onOpenMenu={onOpenMenu} onCreated={(id) => { onListChanged(); navigate("chat", id); }} />;
+    return <Welcome key={String(isPrivate)} isPrivate={isPrivate} visible={visible} onOpenMenu={onOpenMenu} onCreated={(id) => { created.current = id; onListChanged(); navigate("chat", id); }} />;
   }
   return (
     <Session
@@ -308,7 +318,7 @@ function Session({
     }) => {
       try {
         await sessions.patch(id, req);
-        refresh();
+        await refresh();
         onListChanged();
         return true;
       } catch (e) {
@@ -685,7 +695,7 @@ function Session({
         {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
         <motion.div
           className="chat-body"
-          initial={reduced ? false : { opacity: 0, y: 8 }}
+          initial={reduced || paneSliding() ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={reduced ? { duration: 0 } : fadeSlow}
         >
@@ -803,15 +813,16 @@ function Session({
         </OfficePreviewContext.Provider>
         </CanvasOpenContext.Provider>
         {work.dialogs}
-        {acpSessionsOpen && acpView?.agent_id && (
+        <AnimatePresence>{acpSessionsOpen && acpView?.agent_id && (
           <AcpSessionsDialog
+            key="acp-sessions"
             agentId={acpView.agent_id}
             agentName={acpView.agent_name ?? "ACP agent"}
             cwd={detail.lineage.workspace_root}
             onClose={() => setAcpSessionsOpen(false)}
             onImported={onListChanged}
           />
-        )}
+        )}</AnimatePresence>
         <Composer
           draftKey={id}
           sessionId={id}
@@ -831,17 +842,19 @@ function Session({
           onPolicy={(p) => patch({ approval_policy: p })}
           modelSlot={
             acpView ? (
-              <AcpDockControls acp={acpView} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />
+              <AcpDockControls acp={acpView} onConfig={(cid, value) => patch({ acp_config: { [cid]: value } })} />
             ) : (
               <ModelPicker
                 provider={sessionProvider ?? { id: providerId ?? "", name: detail.provider, vendor: detail.provider_vendor, default_model: "" }}
                 model={detail.model}
                 onModel={async (m) => {
-                  if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
+                  const saved = await patch({ model: m });
+                  if (saved) toast(t("composer.modelSwitched", { model: m }));
+                  return saved;
                 }}
                 reasoning={detail.reasoning_effort ?? "default"}
                 effectiveReasoning={detail.effective_reasoning_effort}
-                onReasoning={(r) => void patch({ reasoning_effort: r })}
+                onReasoning={(r) => patch({ reasoning_effort: r })}
               />
             )
           }

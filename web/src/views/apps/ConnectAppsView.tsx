@@ -16,7 +16,7 @@ import { ConnectorIcon } from "./ConnectorIcon";
 import { InstallConnectorModal } from "./InstallConnectorModal";
 import { InstalledApps } from "./InstalledApps";
 import { authorizeInPopup } from "./oauthPopup";
-import { enter, page, spring, stagger, tap } from "../../lib/motion";
+import { enter, spring, stagger, tap } from "../../lib/motion";
 
 /**
  * Connect My Apps (#255): everyday apps as one-click cards. Each card creates or removes an
@@ -119,7 +119,7 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
   };
 
   return (
-    <motion.div className="main-view apps-view" variants={page} initial={reduced ? false : "hidden"} animate="shown" exit="exit">
+    <div className="main-view apps-view">
       <header className="chat-top">
         <div className="chat-top-left">
           {onOpenMenu && (
@@ -215,7 +215,7 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
         {local.progress && <ConnectProgressModal key="progress" progress={local.progress} onClose={local.close} />}
         {installing && <InstallConnectorModal key="install" onClose={() => setInstalling(false)} onInstalled={() => void reload()} />}
       </AnimatePresence>
-    </motion.div>
+    </div>
   );
 }
 

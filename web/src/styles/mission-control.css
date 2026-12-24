@@ -66,9 +66,9 @@
 .mc-quota .acp-quota.is-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--text-primary); }
 .mc-quota .acp-quota.is-danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--text-primary); }
 /* oort-segmented-track / -item */
-.mission .segmented { padding: 2px; gap: 2px; border-radius: 10px; background: color-mix(in srgb, var(--bg-muted) 80%, transparent); }
+.mission .segmented { padding: 2px; gap: 2px; border-radius: 10px; background: var(--seg-track, color-mix(in srgb, var(--bg-muted) 80%, transparent)); }
 .mission .segmented.sm button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; }
-.mission .segmented-pill { border-radius: 8px; background: var(--bg-canvas); box-shadow: var(--shadow-xs); }
+.mission .segmented-pill { border-radius: 8px; background: var(--seg-pill, var(--bg-canvas)); box-shadow: var(--seg-pill-shadow, var(--shadow-xs)); }
 
 .mc-strip { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .mc-strip::-webkit-scrollbar { display: none; }
@@ -89,7 +89,7 @@
 
 /* ----- zones ----- */
 .mc-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: color-mix(in srgb, var(--bg-shell) 60%, var(--bg-canvas)); }
-.mc-focus { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.mc-focus { position: relative; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .mc-zone { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .mc-zone-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .mc-zone-head h2, .mc-standby-title h2 { margin: 0; font-size: 13px; font-weight: 600; line-height: 20px; color: var(--text-primary); white-space: nowrap; }
@@ -184,7 +184,7 @@
 .mc-bulk strong { font-weight: 500; }
 .mc-bulk-actions { display: flex; align-items: center; gap: 4px; }
 .mc-srow { display: grid; grid-template-columns: 28px minmax(0, 2.2fr) minmax(0, 1.15fr) minmax(0, 1.15fr) 76px 72px 72px; gap: 8px; align-items: center; padding: 10px 12px; min-width: 0; cursor: pointer; transition: background-color .12s ease-out; }
-.mc-srow + .mc-srow { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
+.fold + .fold > .mc-srow { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
 .mc-srow:hover:not(.head) { background: var(--bg-hover); }
 .mc-srow.selected, .mc-srow.selected:hover { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
 .mc-srow.current, .mc-srow.current:hover { background: color-mix(in srgb, var(--accent-soft) 75%, transparent); }
@@ -305,5 +305,3 @@
 .sb-mission { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
 .sb-mission:hover { background: var(--bg-hover); color: var(--text-primary); }
 .sb-mission.active, .sb-icon.active { background: var(--bg-active); color: var(--text-primary); }
-/* The chat stays mounted (stream, scroll, draft) but hidden while the board is open. */
-.view.mission-open > :not(.mission) { display: none; }

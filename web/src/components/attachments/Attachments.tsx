@@ -1,8 +1,11 @@
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { attachmentUrl } from "../../api";
 import { CopyIcon, DownloadIcon, EyeIcon, LayersIcon, PauseIcon, PlayIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { modalBackdrop, modalCard } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 import { useToast } from "../common/Toast";
 import { Lightbox, useLightboxGallery } from "../chat/Lightbox";
 import { CodeViewer } from "./CodeViewer";
@@ -230,8 +233,8 @@ function PdfViewer({ file, onClose }: { file: Delivered; onClose: () => void }) 
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
   return createPortal(
-    <div className="modal-backdrop pdf-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal pdf-modal" role="dialog" aria-modal="true" aria-label={file.filename}>
+    <motion.div className="modal-backdrop pdf-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <motion.div className="modal pdf-modal" ref={fromPress} variants={modalCard} role="dialog" aria-modal="true" aria-label={file.filename}>
         <div className="modal-head">
           <h3>{file.filename}</h3>
           <button ref={close} type="button" className="msg-action-btn" onClick={onClose} aria-label={t("image.close")} title={t("image.close")}>
@@ -239,8 +242,8 @@ function PdfViewer({ file, onClose }: { file: Delivered; onClose: () => void }) 
           </button>
         </div>
         <iframe src={inlineUrl(file.attachment_id)} title={file.filename} />
-      </div>
-    </div>,
+      </motion.div>
+    </motion.div>,
     document.body,
   );
 }
@@ -294,8 +297,8 @@ function FileItem({ file }: { file: Delivered }) {
           previewing={inPane ? office.activeId === file.attachment_id : undefined}
         />
       )}
-      {preview === "pdf" && !inPane && viewing && <PdfViewer file={file} onClose={() => setViewing(false)} />}
-      {/* Always there, so that closing can animate. */}
+      {/* Both always there, so that closing can animate. */}
+      <AnimatePresence>{preview === "pdf" && !inPane && viewing && <PdfViewer key="pdf" file={file} onClose={() => setViewing(false)} />}</AnimatePresence>
       {preview === "code" && <CodeViewer file={file} open={viewing} onClose={() => setViewing(false)} />}
     </div>
   );

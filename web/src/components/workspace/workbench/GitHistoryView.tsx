@@ -12,6 +12,7 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { ChevronDown, ChevronRightIcon, CopyIcon, SearchIcon, Spinner } from "../../../brand/Icons";
 import { collapse, fadeSlow, instantCollapse, unfold } from "../../../lib/motion";
+import { paneSliding } from "../../../lib/paneSlide";
 import { Select } from "../../ui";
 import { useDiffViewMode } from "./workbenchPrefs";
 import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
@@ -125,6 +126,7 @@ export function CommitHistoryList({
                 <button
                   type="button"
                   className={`wb-commit-card ${isSelected ? "selected" : ""}`}
+                  aria-current={isSelected || undefined}
                   aria-expanded={isExpanded}
                   aria-controls={drawerId}
                   onClick={() => onSelectCommit(c.sha)}
@@ -414,7 +416,7 @@ export function CommitDetailView({
             <motion.div
               key={`${detail.sha}:${activeFile.path}`}
               className="wb-diff-scroll"
-              initial={reduced ? false : { opacity: 0, y: 6 }}
+              initial={reduced || paneSliding() ? false : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={reduced ? { duration: 0 } : fadeSlow}
             >

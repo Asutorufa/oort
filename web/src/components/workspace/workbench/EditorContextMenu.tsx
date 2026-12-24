@@ -1,7 +1,7 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { popover } from "../../../lib/motion";
+import { grow } from "../../../lib/motion";
 
 export interface EditorMenuItem {
   id: string;
@@ -12,7 +12,7 @@ export interface EditorMenuItem {
   run: () => void;
 }
 
-const MENU_VARIANTS = popover("top");
+const MENU_VARIANTS = grow;
 
 /** Right-click menu of the code editor, styled like the file explorer's. */
 export function EditorContextMenu({
@@ -49,10 +49,11 @@ export function EditorContextMenu({
       className="wb-ctx-menu wb-editor-menu"
       role="menu"
       tabIndex={-1}
-      style={{ top: y, left: x }}
+      style={{ top: y, left: x, transformOrigin: "0 0" }}
       variants={reduced ? undefined : MENU_VARIANTS}
       initial={reduced ? false : "hidden"}
       animate={reduced ? undefined : "shown"}
+      exit={reduced ? undefined : "exit"}
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {

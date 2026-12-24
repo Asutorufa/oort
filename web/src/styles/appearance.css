@@ -9,6 +9,14 @@
 /* Light mode: the track sits on the shell's muted plane (tinted by the shell & surface tone). */
 [data-mode="light"] .segmented { background: var(--bg-muted); }
 [data-mode="light"] .segmented button:not(.on) { color: var(--text-on-muted); }
+/* Dark mode: the planes lie too close together, and `--bg-elevated` even below `--bg-muted`. The
+   track is a step lighter than whatever it stands on, and the pick another step, on every page: every
+   place gives its own colors only as the fallback of these. */
+[data-mode="dark"] {
+  --seg-track: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --seg-pill: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  --seg-pill-shadow: 0 1px 2px rgba(0, 0, 0, .2);
+}
 
 /* The Monochrome swatch keeps its neutral dark dot in dark mode; a faint ring keeps it visible. */
 [data-mode="dark"] .accent-swatch.lunar { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22); }

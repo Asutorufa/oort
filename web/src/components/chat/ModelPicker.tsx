@@ -6,6 +6,7 @@ import { BotIcon, SettingsIcon } from "../../brand/Icons";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { navigate } from "../../hooks/useHashRoute";
 import { useModelInfo, useReasoning } from "../../hooks/useModelInfo";
+import type { Saving } from "../../hooks/usePendingPick";
 import { useT } from "../../i18n";
 import { modelList } from "../../lib/modelList";
 import { unfold } from "../../lib/motion";
@@ -46,11 +47,12 @@ export function ModelPicker({ provider, providers = [], onProvider, model, onMod
   providers?: Provider[];
   onProvider?: (id: string) => void;
   model: string;
-  onModel: (m: string) => void;
+  /** A promise shows it as being saved until then. */
+  onModel: (m: string) => Saving;
   reasoning: ReasoningEffort;
   /** What `default` currently resolves to. */
   effectiveReasoning?: ReasoningEffort;
-  onReasoning: (r: ReasoningEffort) => void;
+  onReasoning: (r: ReasoningEffort) => Saving;
   agents?: PickedAgents;
 }) {
   const t = useT();

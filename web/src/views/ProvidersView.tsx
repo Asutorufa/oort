@@ -30,7 +30,7 @@ import { forgetListedModels, useListedModels } from "../hooks/useListedModels";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
-import { enter, spring, tap } from "../lib/motion";
+import { spring, tap } from "../lib/motion";
 import { editText, parseExtraBody, setPath, type JsonObject } from "./providers/extraBody";
 import { blank, contextPresets, DEFAULT_CONTEXT, KNOWN_DEFAULT_URLS, OUTPUT_PRESETS, toForm, toInput, type Form } from "./providers/form";
 import { OpenRouterOptions } from "./providers/OpenRouterOptions";
@@ -273,9 +273,9 @@ export function ProvidersView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail pf-pane">
+      <main data-pane="" className="pane detail pf-pane">
         {current || isNew ? (
-          <motion.div className="pf" key={current?.id ?? "new"} variants={enter} initial="hidden" animate="shown">
+          <div className="pf" key={current?.id ?? "new"}>
             <header className="pf-head">
               <div>
                 <h2>{current ? current.name : t("prov.add")}</h2>
@@ -715,7 +715,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 </div>
               </div>
             </div>
-          </motion.div>
+          </div>
         ) : (
           null
         )}

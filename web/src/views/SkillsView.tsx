@@ -12,7 +12,6 @@ import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useT } from "../i18n";
 import { MemoryIcon, RefreshIcon, SparkIcon, ToolIcon } from "../brand/Icons";
-import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { McpSkillsPanel } from "./McpSkillsPanel";
 import { SkillHistory, SkillSuggestToggle } from "./SkillHistory";
 
@@ -59,7 +58,6 @@ const toInput = (f: Form): SkillInput => ({ ...f, allowed_tools: list(f.allowed_
 
 /** SKILL.md files (read-only here) and skills created in the app, with preview and editor. */
 export function SkillsView({ selected }: { selected: string | null }) {
-  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const all = useResource(skills.list);
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<Form>(blank);
@@ -126,11 +124,14 @@ export function SkillsView({ selected }: { selected: string | null }) {
   if (all.data?.length === 0 && !isNew)
     return (
       <>
-        <HeaderActions>
-          <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-            <RefreshIcon size={14} />
-            {t("skills.reload")}
-          </button>
+        <HeaderActions
+          more={
+            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+              <RefreshIcon size={14} />
+              {t("skills.reload")}
+            </button>
+          }
+        >
           <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
         </HeaderActions>
         <ErrorBar error={all.error} />
@@ -146,11 +147,14 @@ export function SkillsView({ selected }: { selected: string | null }) {
 
   return (
     <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
-      <HeaderActions>
-        <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-          <RefreshIcon size={14} />
-          {t("skills.reload")}
-        </button>
+      <HeaderActions
+        more={
+          <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+            <RefreshIcon size={14} />
+            {t("skills.reload")}
+          </button>
+        }
+      >
         <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
       </HeaderActions>
       <aside className="pane left">
@@ -184,7 +188,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
         <McpSkillsPanel onChanged={() => void all.reload()} />
       </aside>
 
-      <main ref={detailRef} className="pane detail">
+      <main data-pane="" className="pane detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form wide">

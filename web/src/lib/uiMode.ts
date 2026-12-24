@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { desktop } from "../api/desktop";
+import { slidePane } from "./paneSlide";
 import { parseUiMode, reconcileUiMode, type UiMode, type UiModeState } from "./uiModeModel";
 
 export type { UiMode } from "./uiModeModel";
@@ -82,6 +83,21 @@ export function setUiMode(mode: UiMode) {
   emit({ mode, chosen: true });
   channel?.postMessage(mode);
   void desktop.setUiMode(mode).catch(() => undefined);
+}
+
+/**
+ * `setUiMode` for a switch the user sees: the two modes stand side by side, Everyday on the left, and
+ * the whole shell slides from one to the other. In the phone's drawer only its content does. Behind
+ * the settings nothing slides; their own list folds.
+ */
+export function switchUiMode(mode: UiMode) {
+  if (mode === state.mode) return setUiMode(mode);
+  slidePane({
+    pane: () => (document.querySelector(".settings") ? null : document.querySelector<HTMLElement>(".sidebar.mobile-drawer .sb-panel, .app:not(:has(.sidebar.mobile-drawer))")),
+    side: () => (mode === "workbench" ? "right" : "left"),
+    change: () => setUiMode(mode),
+    back: "--bg-shell",
+  });
 }
 
 export function setAdvanced(advanced: boolean) {

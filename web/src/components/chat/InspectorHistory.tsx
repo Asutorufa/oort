@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import type { ContentPart, Message, SessionDetail } from "../../api/types";
 import { useFullDetail } from "../../hooks/useFullDetail";
 import { useT, type T } from "../../i18n";
+import { slidePane } from "../../lib/paneSlide";
 import { Collapse, SegmentedControl } from "../ui";
 import { imagesOf } from "./MessageImages";
 
@@ -104,10 +105,10 @@ function Row({ label, labelTitle, message, dimmed }: { label: string; labelTitle
 }
 
 /** Raw history, or only what the next request sends. */
-export function HistoryTab({ detail }: { detail: SessionDetail }) {
+export function HistoryTab({ detail, first }: { detail: SessionDetail; first?: RefObject<Promise<SessionDetail> | null> }) {
   const t = useT();
   // The chat holds a window of the history; this tab shows all of it.
-  const full = useFullDetail(detail);
+  const full = useFullDetail(detail, first);
   if (!full.data) return <div className="insp-scroll">{full.error ? <div className="error-text">{full.error}</div> : <div className="muted">{t("common.loading")}</div>}</div>;
   return <History detail={full.data} />;
 }
@@ -115,6 +116,10 @@ export function HistoryTab({ detail }: { detail: SessionDetail }) {
 function History({ detail }: { detail: SessionDetail }) {
   const t = useT();
   const [view, setView] = useState<"raw" | "active">("active");
+  const list = useRef<HTMLOListElement>(null);
+  const show = (next: typeof view) => {
+    if (next !== view) slidePane({ pane: () => list.current, side: () => (next === "raw" ? "left" : "right"), change: () => setView(next) });
+  };
   const { from_seq, messages } = detail.active_view;
   const hasSummary = detail.checkpoints.length > 0;
   return (
@@ -125,14 +130,14 @@ function History({ detail }: { detail: SessionDetail }) {
           className="insp-seg"
           ariaLabel={t("debug.historyView")}
           value={view}
-          onChange={setView}
+          onChange={show}
           options={[
             { value: "raw", label: t("debug.rawAll", { n: detail.raw.length }) },
             { value: "active", label: t("debug.active", { n: messages.length }) },
           ]}
         />
       </div>
-      <ol className="insp-scroll insp-history">
+      <ol key={view} ref={list} className="insp-scroll insp-history">
         {view === "raw"
           ? detail.raw.map((m) => <Row key={`raw-${m.seq}`} label={`#${m.seq}`} message={m} dimmed={m.seq < from_seq} />)
           : messages.map((m, i) => {

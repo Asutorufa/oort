@@ -4,7 +4,7 @@ import { BotIcon, EyeOffIcon, LayersIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import type { T } from "../../i18n";
 import { botName, sortBots } from "../../lib/bots";
-import { setUiMode } from "../../lib/uiMode";
+import { switchUiMode } from "../../lib/uiMode";
 import type { UiMode } from "../../lib/uiModeModel";
 import { chatWith } from "../../views/bots/chatWith";
 import { BotAvatar } from "../everyday/BotAvatar";
@@ -35,7 +35,7 @@ export function navItems({ t, uiMode, presets, onClose }: { t: T; uiMode: UiMode
       label: t(uiMode === "everyday" ? "everyday.switchToWorkbench" : "everyday.switchToEveryday"),
       icon: <LayersIcon size={15} />,
       keywords: "everyday workbench mode simple developer view interface",
-      onSelect: go(() => setUiMode(uiMode === "everyday" ? "workbench" : "everyday")),
+      onSelect: go(() => switchUiMode(uiMode === "everyday" ? "workbench" : "everyday")),
     },
     {
       id: "action:mission-control",

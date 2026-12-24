@@ -5,6 +5,7 @@ import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../br
 import { ImageZoomControls, useImageZoom } from "../common/useImageZoom";
 import { useT } from "../../i18n";
 import { backdrop, dialog, fade, unfold } from "../../lib/motion";
+import { fromPress } from "../../lib/press";
 
 const slide = (reduced: boolean): Variants => ({
   enter: (dir: number) => (reduced ? { opacity: 0 } : { opacity: 0, x: dir * 32, scale: 0.98 }),
@@ -126,7 +127,7 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
       exit="exit"
       onClick={(e) => e.target === e.currentTarget && onIndex(null)}
     >
-      <motion.div className="lightbox-dialog" variants={dialog}>
+      <motion.div className="lightbox-dialog" ref={fromPress} variants={dialog}>
         <div className="lightbox-actions">
           <ImageZoomControls
             scale={zoom.scale}

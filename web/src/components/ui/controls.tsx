@@ -1,6 +1,6 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { collapse, instantCollapse, snappy, spring } from "../../lib/motion";
+import { AnimatePresence, motion, useMotionValue, useReducedMotion, type TargetAndTransition } from "motion/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { collapse, instantCollapse, snappy, spring, unfold } from "../../lib/motion";
 import { Popover } from "./Popover";
 import { useT } from "../../i18n";
 
@@ -180,25 +180,70 @@ export function Checkbox({
 
 // ----- Collapse ------------------------------------------------------------------------------
 
-/** Height + opacity accordion body. */
+/** The gap a column puts between this element and its neighbours. */
+function gapAround(el: HTMLElement): number {
+  const parent = el.parentElement;
+  if (!parent || parent.children.length < 2) return 0;
+  const css = getComputedStyle(parent);
+  const column = css.display.endsWith("grid") || (css.display.endsWith("flex") && css.flexDirection.startsWith("column"));
+  return column ? parseFloat(css.rowGap) || 0 : 0;
+}
+
+/**
+ * Height + opacity accordion body. In a column with a gap that gap folds along, or the rest of the
+ * column would stop short of its place and jump there once the body is gone.
+ */
 export function Collapse({ open, children, className = "" }: { open: boolean; children: ReactNode; className?: string }) {
-  // `MotionConfig reducedMotion` only stops transforms; height needs asking for.
-  const reduced = useReducedMotion();
+  /** What was open from the start is simply there. */
+  const settled = useRef(false);
+  useEffect(() => {
+    settled.current = true;
+  }, []);
   return (
     <AnimatePresence initial={false}>
       {open && (
-        <motion.div
-          className={`collapse ${className}`}
-          variants={reduced ? instantCollapse : collapse}
-          initial="closed"
-          animate="open"
-          exit="closed"
-          style={{ overflow: "hidden" }}
-        >
+        <CollapseBody key="body" opening={settled} className={className}>
           {children}
-        </motion.div>
+        </CollapseBody>
       )}
     </AnimatePresence>
+  );
+}
+
+function CollapseBody({ opening, className, children }: { opening: RefObject<boolean>; className: string; children: ReactNode }) {
+  // `MotionConfig reducedMotion` only stops transforms; height needs asking for.
+  const reduced = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  const gap = useRef(0);
+  const marginTop = useMotionValue(0);
+  const base = (reduced ? instantCollapse : collapse) as Record<"open" | "closed", TargetAndTransition>;
+  const timing = reduced ? { duration: 0 } : unfold;
+
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    gap.current = gapAround(ref.current);
+    if (opening.current) marginTop.set(-gap.current);
+  }, [opening, marginTop]);
+
+  return (
+    <motion.div
+      ref={ref}
+      className={`collapse ${className}`}
+      variants={{
+        closed: () => {
+          // Measured again: the neighbours may have changed since it opened.
+          if (ref.current) gap.current = gapAround(ref.current);
+          return { ...base.closed, marginTop: -gap.current, transition: { ...base.closed.transition, marginTop: timing } };
+        },
+        open: { ...base.open, marginTop: 0, transition: { ...base.open.transition, marginTop: timing } },
+      }}
+      initial="closed"
+      animate="open"
+      exit="closed"
+      style={{ overflow: "hidden", marginTop }}
+    >
+      {children}
+    </motion.div>
   );
 }
 

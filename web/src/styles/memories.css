@@ -1,19 +1,38 @@
 /* Settings — Memory (Refined) */
 .mem-list-pane { display: flex; flex-direction: column; gap: 12px; }
-/* Buttons sized by their labels (the longest, "プロジェクト", gets the most room); a label
-   only shortens when the pane is too narrow for all three. */
-.mem-list-pane .segmented.full button { flex: 1 1 auto; padding: 3px 8px; }
-.mem-list-pane .segmented-label { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* The categories: one line, as wide as the pane or scrolling. Where it goes on, its edge fades. */
+.mem-cats { position: relative; flex: none; overflow-x: auto; border-radius: 10px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.mem-cats::-webkit-scrollbar { display: none; }
+.mem-cats .segmented.full { min-width: max-content; }
+.mem-cats .segmented.full button { flex: 1 0 auto; padding: 3px 10px; }
+.mem-cats .mem-filter-count { margin-left: 0; }
+@property --cats-left { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --cats-right { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll(self inline)) {
+  .mem-cats {
+    mask-image: linear-gradient(to right, transparent, #000 var(--cats-left), #000 calc(100% - var(--cats-right)), transparent);
+    animation: mem-cats-edges linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@keyframes mem-cats-edges {
+  0% { --cats-left: 0px; --cats-right: 28px; }
+  15% { --cats-left: 28px; }
+  85% { --cats-right: 28px; }
+  100% { --cats-left: 28px; --cats-right: 0px; }
+}
 .mem-filter-count { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .mem-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
 .mem-search:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
 .mem-search input { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
 .mem-search input:focus { outline: none; border: 0; box-shadow: none; }
 
-.mem-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.mem-items { display: flex; flex-direction: column; }
+.mem-items .fold { flex: none; }
+.mem-items .fold > * { margin: 0 0 3px; }
 .mem-item { width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px; border: 0; background: transparent; display: flex; flex-direction: column; align-items: stretch; gap: 4px; cursor: pointer; transition: background-color .14s; }
 .mem-item:hover:not(.selected):not(:disabled) { background: var(--bg-hover); }
-.mem-item.selected { background: var(--accent-soft); }
+.mem-item.selected { background: transparent; }
 .mem-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .mem-item-title { font-size: 13px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mem-item.selected .mem-item-title { color: var(--accent-text); }
@@ -57,11 +76,6 @@
 .mem-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 
 /* Memory Notebook (#257) */
-.mem-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.mem-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent; font-size: 12px; color: var(--text-secondary); cursor: pointer; transition: background-color .14s, border-color .14s, color .14s; }
-.mem-chip:hover:not(.on) { background: var(--bg-hover); }
-.mem-chip.on { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
-.mem-chip.on .mem-filter-count { color: var(--accent-text); }
 .mem-item-badges { flex: none; display: inline-flex; align-items: center; gap: 4px; }
 .mem-item-badges .mem-scope-badge { font-family: inherit; display: inline-flex; align-items: center; gap: 3px; }
 .mem-lock { display: inline-flex; color: var(--text-muted); }

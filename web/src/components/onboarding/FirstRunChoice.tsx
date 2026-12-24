@@ -5,7 +5,7 @@ import { ArrowLeftIcon, CheckIcon, SparkIcon, TerminalIcon } from "../../brand/I
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
-import { backdrop, dialog, fadeSlow, tap, unfold } from "../../lib/motion";
+import { fadeSlow, modalBackdrop, modalCard, tap, unfold } from "../../lib/motion";
 import { setUiMode, useUiMode, type UiMode } from "../../lib/uiMode";
 import { needsOnboarding } from "../../lib/uiModeModel";
 
@@ -68,8 +68,8 @@ export function FirstRunChoice() {
   return (
     <AnimatePresence>
       {open && (
-        <motion.div key="first-run" className="modal-backdrop onboard-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit">
-          <motion.div className="modal onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title" variants={dialog} layout={!reduced} transition={{ layout: unfold }}>
+        <motion.div key="first-run" className="modal-backdrop onboard-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit">
+          <motion.div className="modal onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title" variants={modalCard} layout={!reduced} transition={{ layout: unfold }}>
             <AnimatePresence mode="wait" initial={false}>
             <motion.div key={step} className="onboard-step-body" variants={reduced ? undefined : swap} initial="hidden" animate="shown" exit="exit">
             <header className="onboard-head">

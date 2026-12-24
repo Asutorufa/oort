@@ -3,8 +3,9 @@ import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PlusIcon, Spinner } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
+import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
-import { spring } from "../../lib/motion";
+import { glide } from "../../lib/motion";
 
 /** Centered loading spinner for settings pages and list panes. */
 export function SettingsLoading({ compact }: { compact?: boolean }) {
@@ -16,19 +17,31 @@ export function SettingsLoading({ compact }: { compact?: boolean }) {
   );
 }
 
-/** The right side of the settings page header, where a page puts its primary action. */
-export const HeaderSlot = createContext<HTMLElement | null>(null);
+/**
+ * Where a page puts its buttons: `main` is the right side of the header, on phones of the bar with
+ * the page's name; `more` is the row below that bar, and the same place as `main` elsewhere.
+ */
+export const HeaderSlot = createContext<{ main: HTMLElement | null; more: HTMLElement | null }>({ main: null, more: null });
 
-export function HeaderActions({ children }: { children: ReactNode }) {
+/** `more`: what there is no room for next to the page's name on a phone (anything but the primary action). */
+export function HeaderActions({ more, children }: { more?: ReactNode; children?: ReactNode }) {
   const slot = useContext(HeaderSlot);
-  return slot ? createPortal(children, slot) : null;
+  if (slot.more === slot.main) return slot.main && createPortal(<>{more}{children}</>, slot.main);
+  return (
+    <>
+      {slot.more && more && createPortal(more, slot.more)}
+      {slot.main && createPortal(children, slot.main)}
+    </>
+  );
 }
 
 export function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const t = useT();
+  const { isPhone } = useViewport();
   return (
-    <button type="button" className="head-action primary-action" onClick={onClick}>
+    <button type="button" className="head-action primary-action" aria-label={label} onClick={onClick}>
       <PlusIcon size={14} />
-      {label}
+      {isPhone ? t("common.add") : label}
     </button>
   );
 }
@@ -45,6 +58,13 @@ export function useAutoSelect<T extends { id: string }>(view: SettingsView, item
     replace(view, (items.find((x) => preferred?.(x)) ?? items[0]).id);
   }, [view, items, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 }
+
+/**
+ * The highlight behind the selected entry of a list or a row of pills; it travels to the next one as
+ * the details (marked `data-pane`) slide the same way (SettingsWorkspace). `id` tells apart two lists
+ * on one page.
+ */
+export const ItemHighlight = ({ id = "item-active" }: { id?: string }) => <motion.span layoutId={id} className="nav-highlight item-highlight" transition={glide} aria-hidden="true" />;
 
 /** One row of a settings list: icon, name and a line about it; a dot only when it is switched off. */
 export function ListItem({
@@ -71,7 +91,7 @@ export function ListItem({
   return (
     <li>
       <button type="button" className={`md-item ${selected ? "selected" : ""}`} aria-current={selected || undefined} onClick={onSelect}>
-        {selected && <motion.span layoutId="md-item-active" className="nav-highlight" transition={spring} />}
+        {selected && <ItemHighlight />}
         <span className="md-icon" title={iconTitle}>
           {icon}
         </span>

@@ -1,12 +1,18 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import type { DayUsage } from "../../api/analytics";
-import { SegmentedControl } from "../../components/ui";
+import { Rolling, SegmentedControl, SlideSwap } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { ChartTooltip, useChartTip } from "./ChartTooltip";
 import { parseDay, shiftMonth, tokens, usd } from "./format";
 
 type Metric = "cost" | "tokens" | "turns";
 type Mode = "daily" | "month";
+
+const METRICS: Metric[] = ["cost", "tokens", "turns"];
+const MODES: Mode[] = ["daily", "month"];
+
+/** Months in a row, to tell which of two comes later. */
+const monthIndex = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
 
 const WEEKS = 20;
 
@@ -43,6 +49,8 @@ export function Heatmap({
   const shown = today ? days.slice(-((WEEKS - 1) * 7 + weekday(today.date) + 1)) : [];
   const cells = mode === "daily" ? shown : calendar;
   const max = Math.max(0, ...cells.map((d) => value(d, metric)));
+  /** The month `calendar` belongs to; `month` is ahead of it until its figures arrive. */
+  const shownMonth = calendar[0]?.date.slice(0, 7) ?? month;
   const hovered = tip && cells.find((d) => d.date === tip.id);
   const rows = (d: DayUsage): { id: Metric; text: string }[] => [
     { id: "cost", text: usd(d.cost_usd) },
@@ -61,7 +69,7 @@ export function Heatmap({
   );
 
   return (
-    <section className="u-card" aria-label={t("usage.heat.title")}>
+    <section className="u-card u-activity" aria-label={t("usage.heat.title")}>
       <header className="u-card-head">
         <h2>{t("usage.heat.title")}</h2>
         <SegmentedControl<Metric>
@@ -69,11 +77,7 @@ export function Heatmap({
           ariaLabel={t("usage.metric")}
           value={metric}
           onChange={setMetric}
-          options={[
-            { value: "cost", label: t("usage.metric.cost") },
-            { value: "tokens", label: t("usage.metric.tokens") },
-            { value: "turns", label: t("usage.metric.turns") },
-          ]}
+          options={METRICS.map((m) => ({ value: m, label: t(`usage.metric.${m}`) }))}
         />
         <SegmentedControl<Mode>
           size="sm"
@@ -83,62 +87,66 @@ export function Heatmap({
             setMode(m);
             hide();
           }}
-          options={[
-            { value: "daily", label: t("usage.view.daily") },
-            { value: "month", label: t("usage.view.month") },
-          ]}
+          options={MODES.map((m) => ({ value: m, label: t(`usage.view.${m}`) }))}
         />
       </header>
 
-      {mode === "daily" ? (
-        <div className="u-heat" {...area}>
-          <div className="u-heat-days" aria-hidden="true">
-            {weekdays.map((w, i) => (
-              <span key={w}>{i % 2 === 0 ? w : ""}</span>
-            ))}
+      <SlideSwap id={mode} at={MODES.indexOf(mode)}>
+        {mode === "daily" ? (
+          <div className="u-heat" {...area}>
+            <div className="u-heat-days" aria-hidden="true">
+              {weekdays.map((w, i) => (
+                <span key={w}>{i % 2 === 0 ? w : ""}</span>
+              ))}
+            </div>
+            <div className="u-heat-grid">
+              {shown.map((d, i) => (
+                <span key={d.date} role="img" aria-label={detail(d)} className={`u-cell l${level(value(d, metric), max)}`} style={{ "--week": Math.floor(i / 7) } as CSSProperties} {...mark(d.date)} />
+              ))}
+            </div>
           </div>
-          <div className="u-heat-grid">
-            {shown.map((d) => (
-              <span key={d.date} role="img" aria-label={detail(d)} className={`u-cell l${level(value(d, metric), max)}`} {...mark(d.date)} />
-            ))}
+        ) : (
+          <div {...area}>
+            <div className="u-cal-nav">
+              <button type="button" className="btn ghost small" onClick={() => onMonth(shiftMonth(month, -1))} aria-label={t("usage.month.prev")}>
+                ‹
+              </button>
+              <Rolling className="u-cal-month" text={fmt.date(parseDay(`${month}-01`).getTime(), { year: "numeric", month: "long" })} at={monthIndex(month)} />
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={month >= currentMonth}
+                onClick={() => onMonth(shiftMonth(month, 1))}
+                aria-label={t("usage.month.next")}
+              >
+                ›
+              </button>
+            </div>
+            <SlideSwap id={shownMonth} at={monthIndex(shownMonth)} className={shownMonth === month ? "" : "is-waiting"}>
+              <div className="u-cal">
+                {weekdays.map((w) => (
+                  <span key={w} className="u-cal-weekday">
+                    {w}
+                  </span>
+                ))}
+                {calendar[0] && Array.from({ length: weekday(calendar[0].date) }, (_, i) => <span key={`pad-${i}`} />)}
+                {calendar.map((d) => {
+                  const v = value(d, metric);
+                  return (
+                    <span key={d.date} role="img" aria-label={detail(d)} className={`u-cal-cell l${level(v, max)}`} {...mark(d.date)}>
+                      <span className="u-cal-date">{parseDay(d.date).getDate()}</span>
+                      {/* Not `Rolling`: that would be a month of springs and measurements at once. */}
+                      <span key={metric} className="u-cal-value">
+                        {v > 0 ? short(v, metric) : ""}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            </SlideSwap>
           </div>
-        </div>
-      ) : (
-        <div {...area}>
-          <div className="u-cal-nav">
-            <button type="button" className="btn ghost small" onClick={() => onMonth(shiftMonth(month, -1))} aria-label={t("usage.month.prev")}>
-              ‹
-            </button>
-            <span>{fmt.date(parseDay(`${month}-01`).getTime(), { year: "numeric", month: "long" })}</span>
-            <button
-              type="button"
-              className="btn ghost small"
-              disabled={month >= currentMonth}
-              onClick={() => onMonth(shiftMonth(month, 1))}
-              aria-label={t("usage.month.next")}
-            >
-              ›
-            </button>
-          </div>
-          <div className="u-cal">
-            {weekdays.map((w) => (
-              <span key={w} className="u-cal-weekday">
-                {w}
-              </span>
-            ))}
-            {calendar[0] && Array.from({ length: weekday(calendar[0].date) }, (_, i) => <span key={`pad-${i}`} />)}
-            {calendar.map((d) => {
-              const v = value(d, metric);
-              return (
-                <span key={d.date} role="img" aria-label={detail(d)} className={`u-cal-cell l${level(v, max)}`} {...mark(d.date)}>
-                  <span className="u-cal-date">{parseDay(d.date).getDate()}</span>
-                  <span className="u-cal-value">{v > 0 ? short(v, metric) : ""}</span>
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
+        )}
+      </SlideSwap>
 
       {tip && hovered && (
         <ChartTooltip anchor={tip.anchor}>

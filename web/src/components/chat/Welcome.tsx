@@ -15,6 +15,7 @@ import { NEW_PRIVATE_DRAFT } from "../../lib/privateChat";
 import { forgetModelInfo } from "../../hooks/useModelInfo";
 import { clearModelLists } from "../../lib/modelList";
 import { fade, fadeSlow } from "../../lib/motion";
+import { paneSliding } from "../../lib/paneSlide";
 import { ErrorBar } from "../common";
 import { Select } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
@@ -465,7 +466,7 @@ export function Welcome({
       </header>
       <motion.div
         className="welcome-inner"
-        initial={reduced ? false : { opacity: 0, y: 8 }}
+        initial={reduced || paneSliding() ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0 } : fadeSlow}
       >

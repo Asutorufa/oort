@@ -361,10 +361,13 @@ export function SshHostsView({ selected }: { selected: string | null }) {
   };
 
   const headerActions = (
-    <HeaderActions>
-      <button type="button" className="head-action" onClick={() => setImporting(true)}>
-        {t("ssh.import")}
-      </button>
+    <HeaderActions
+      more={
+        <button type="button" className="head-action" onClick={() => setImporting(true)}>
+          {t("ssh.import")}
+        </button>
+      }
+    >
       <AddButton label={t("ssh.add")} onClick={() => startNew(null)} />
     </HeaderActions>
   );
@@ -432,7 +435,7 @@ export function SshHostsView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail">
+      <main data-pane="" className="pane detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">
