@@ -14,7 +14,6 @@ pub mod error;
 pub mod gateway;
 pub mod gemini;
 mod http;
-pub mod kimi_formula;
 pub mod models;
 pub mod openai;
 pub mod openai_responses;
@@ -31,7 +30,6 @@ pub use gateway::{
     AiGatewayConfig, AiGatewayMode, AiGatewayResponseMeta, CloudflareAiGatewayClient, GatewayTarget,
 };
 pub use gemini::GeminiClient;
-pub use kimi_formula::{FormulaFiberResult, KimiFormulaClient};
 pub use models::{ModelInfo, WireProtocol};
 pub use openai::{CompletionRequest, OpenAIClient};
 pub use openai_responses::OpenAIResponsesClient;

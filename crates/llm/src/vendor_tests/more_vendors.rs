@@ -11,9 +11,9 @@ use crate::vendor::{
 };
 use crate::{
     AiGatewayConfig, AiGatewayMode, AnthropicClient, AuthStyle, ChatRequest, ClientIdentity,
-    CloudflareAiGatewayClient, ContentPart, Error, GeminiClient, KimiFormulaClient, LlmClient,
-    Message, OpenAIClient, OpenAIResponsesClient, ProviderOptions, RemoteMcpToolConfig,
-    RoutedClient, ServerToolConfig, StreamEvent, ThinkingConfig, ToolCall, Vendor, WireProtocol,
+    CloudflareAiGatewayClient, ContentPart, Error, GeminiClient, LlmClient, Message, OpenAIClient,
+    OpenAIResponsesClient, ProviderOptions, RemoteMcpToolConfig, RoutedClient, ServerToolConfig,
+    StreamEvent, ThinkingConfig, ToolCall, Vendor, WireProtocol,
 };
 
 #[test]
@@ -57,68 +57,6 @@ fn kimi_thinking_history_and_builtin_search() {
         "builtin_function"
     );
     assert_eq!(body["messages"][2]["name"], "$web_search");
-}
-
-#[tokio::test]
-async fn kimi_formula_tools_and_fibers() {
-    let mut server = Server::new_async().await;
-    server
-        .mock("GET", "/formulas/moonshot/web-search:latest/tools")
-        .match_header("authorization", "Bearer k")
-        .with_body(r#"{"object":"list","tools":[{"type":"function","function":{"name":"web_search","description":"d","parameters":{"type":"object"}}}]}"#)
-        .create_async()
-        .await;
-    let fiber = server
-        .mock("POST", "/formulas/moonshot/web-search:latest/fibers")
-        .match_body(Matcher::Json(
-            json!({ "name": "web_search", "arguments": "{\"query\":\"rust\"}" }),
-        ))
-        .with_body(r#"{"id":"fiber-1","status":"succeeded","context":{"encrypted_output":"----ENC----+/="}}"#)
-        .create_async()
-        .await;
-    server
-        .mock("POST", "/formulas/moonshot/fetch:latest/fibers")
-        .with_body(r#"{"status":"succeeded","context":{"output":"page"}}"#)
-        .create_async()
-        .await;
-    server
-        .mock("POST", "/formulas/moonshot/rethink:latest/fibers")
-        .with_body(r#"{"status":"failed","context":{"error":"boom"}}"#)
-        .create_async()
-        .await;
-
-    let client = KimiFormulaClient::new("k").with_base_url(server.url());
-    let tools = client
-        .fetch_formula_tools("moonshot/web-search:latest")
-        .await
-        .unwrap();
-    assert_eq!(tools[0].name, "web_search");
-    assert_eq!(tools[0].parameters, json!({ "type": "object" }));
-
-    let result = client
-        .execute_formula_fiber(
-            "moonshot/web-search:latest",
-            "web_search",
-            json!({ "query": "rust" }),
-        )
-        .await
-        .unwrap();
-    fiber.assert_async().await;
-    assert!(result.encrypted);
-    assert_eq!(result.output, "----ENC----+/=");
-
-    let plain = client
-        .execute_formula_fiber("moonshot/fetch:latest", "fetch", json!("{}"))
-        .await
-        .unwrap();
-    assert_eq!((plain.output.as_str(), plain.encrypted), ("page", false));
-
-    let failed = client
-        .execute_formula_fiber("moonshot/rethink:latest", "rethink", json!({}))
-        .await
-        .unwrap_err();
-    assert!(failed.to_string().contains("failed"), "{failed}");
-    assert!(client.fetch_formula_tools("../files").await.is_err());
 }
 
 #[tokio::test]

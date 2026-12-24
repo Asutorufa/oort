@@ -9,7 +9,6 @@ use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
 use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
 use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
-use crate::kimi_formula::KimiFormulaClient;
 use crate::models::{ModelInfo, WireProtocol, parse_model_list};
 use crate::openai_responses::{merge_extra_body, parse_url_citation};
 use crate::sse::parse_sse_stream;
@@ -164,13 +163,6 @@ impl OpenAIClient {
             request.client_identity.as_ref(),
             cache_key(request),
         )
-    }
-
-    /// Kimi's Formula tools / Fibers API with this client's endpoint and key.
-    pub fn kimi_formula(&self) -> KimiFormulaClient {
-        KimiFormulaClient::new(&self.api_key)
-            .with_base_url(self.base_url())
-            .with_http_client(self.http.clone())
     }
 
     /// Sends a non-streaming request to the OpenAI Completions API (`POST /v1/completions`).

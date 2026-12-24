@@ -40,7 +40,7 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
   - **Google Gemini API** (Google AI Studio & Vertex AI: `generateContent`, `streamGenerateContent`, `models`)
   - Vendor presets orthogonal to the protocol (`Vendor`, `ProviderOptions`): OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Qwen, Ollama, Z.ai, xAI, MiniMax, Kimi, OpenCode Zen / Go, Command Code, Azure, Cloudflare Workers AI
   - `RoutedClient` for providers that mix protocols per model; `list_model_info` over `GET /models`
-  - `KimiFormulaClient` (Kimi official tools) and `CloudflareAiGatewayClient` (see [below](#llm-provider-library))
+  - `CloudflareAiGatewayClient` (see [below](#llm-provider-library))
   - SSE streaming with UTF-8 chunk-boundary safety and `StreamCollector` / `collect_stream`
   - Tool / function calling, extended thinking / reasoning tokens & signatures, multimodal image and PDF/document inputs
   - Prompt prefix caching (`PromptCacheConfig`) with strict deterministic serialization
@@ -111,8 +111,6 @@ let config = AiGatewayConfig::new("account-id", "gateway-id").with_gateway_token
 let client = CloudflareAiGatewayClient::new(OpenAIClient::new("", "gpt-5.1"), config)?;
 // after a request: client.last_response_meta() -> cache status, log id, ...
 ```
-
-- **Kimi official tools**: `KimiFormulaClient::fetch_formula_tools("moonshot/web-search:latest")` returns declarations for `ChatRequest::tools`; run each call with `execute_formula_fiber` and send its `output` back as the tool result.
 
 ## The server crate
 
