@@ -166,6 +166,22 @@ fn gemini_uses_budgets_for_2x_and_levels_for_later_models() {
         cfg("gemini-3-pro", ThinkingConfig::default())["thinkingLevel"],
         "LOW"
     );
+    for (model, top, off) in [
+        ("gemini-4-neon", "XHIGH", "LOW"),
+        ("models/gemini-4-hydrogen", "XHIGH", "LOW"),
+        ("gemini-helium", "XHIGH", "MINIMAL"),
+        ("gemini-4-carbon", "HIGH", "LOW"),
+        ("gemini-3.8-flash", "HIGH", "LOW"),
+        ("gemini-3.7-flash", "HIGH", "LOW"),
+        ("gemini-3.6-flash", "HIGH", "MINIMAL"),
+        ("gemini-3.1-pro-preview", "HIGH", "LOW"),
+    ] {
+        let level = |t| cfg(model, t)["thinkingLevel"].clone();
+        assert_eq!(level(e(ReasoningEffort::High)), "HIGH", "{model}");
+        assert_eq!(level(e(ReasoningEffort::XHigh)), top, "{model}");
+        assert_eq!(level(e(ReasoningEffort::Max)), top, "{model}");
+        assert_eq!(level(ThinkingConfig::default()), off, "{model}");
+    }
 }
 
 #[test]

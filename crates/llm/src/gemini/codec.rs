@@ -185,7 +185,8 @@ pub(super) struct GeminiListModel {
 // --- Encoding & Decoding helpers ---
 
 /// Gemini 2.x models take a token budget (`thinkingBudget`), Gemini 3 and later a level
-/// (`thinkingLevel`). Pro models cannot turn thinking off: "off" becomes their lowest setting.
+/// (`thinkingLevel`). Pro models and those from 3 on cannot turn thinking off: "off" becomes their
+/// lowest setting.
 pub(super) fn gemini_thinking(
     model: &str,
     t: &crate::ThinkingConfig,
@@ -208,14 +209,18 @@ pub(super) fn gemini_thinking(
             (false, _) => Some(GeminiThinkingConfig {
                 include_thoughts: Some(false),
                 thinking_budget: None,
-                thinking_level: Some(if pro { "LOW" } else { "MINIMAL" }),
+                thinking_level: Some(if pro || !has_minimal_level(&m) {
+                    "LOW"
+                } else {
+                    "MINIMAL"
+                }),
             }),
         };
     }
     let (budget, level) = match (t.budget_tokens, t.effort) {
         (Some(b), _) => (Some(b), None),
         (None, Some(e)) if budget_based => (Some(gemini_budget(e)), None),
-        (None, Some(e)) => (None, Some(map_gemini_thinking_level(e))),
+        (None, Some(e)) => (None, Some(map_gemini_thinking_level(&m, e))),
         (None, None) => (None, None),
     };
     Some(GeminiThinkingConfig {
@@ -233,10 +238,27 @@ pub(super) fn gemini_budget(effort: ReasoningEffort) -> u32 {
     }
 }
 
-pub(super) fn map_gemini_thinking_level(effort: ReasoningEffort) -> &'static str {
+/// Whether the model takes `MINIMAL`; Google or models.dev lists the others without it
+/// (<https://aistudio.google.com/docs/thinking>).
+fn has_minimal_level(model: &str) -> bool {
+    !["gemini-4", "gemini-3.7-flash", "gemini-3.8-flash"]
+        .iter()
+        .any(|name| model.starts_with(name))
+}
+
+/// Whether the model has `XHIGH`, Gemini's highest level (there is no `max`).
+fn has_xhigh_level(model: &str) -> bool {
+    ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"]
+        .iter()
+        .any(|name| model.starts_with(name))
+}
+
+/// `model` is lowercase, without `models/`.
+fn map_gemini_thinking_level(model: &str, effort: ReasoningEffort) -> &'static str {
     match effort {
         ReasoningEffort::Low => "LOW",
         ReasoningEffort::Medium => "MEDIUM",
+        ReasoningEffort::XHigh | ReasoningEffort::Max if has_xhigh_level(model) => "XHIGH",
         ReasoningEffort::High | ReasoningEffort::XHigh | ReasoningEffort::Max => "HIGH",
     }
 }
