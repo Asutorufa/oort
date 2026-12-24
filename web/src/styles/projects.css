@@ -389,7 +389,8 @@
   font-weight: 500;
 }
 
-.proj-detail {
+.proj-detail,
+.proj-tab {
   display: flex;
   flex-direction: column;
   gap: 16px;
