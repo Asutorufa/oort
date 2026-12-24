@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
 import {
@@ -19,12 +20,15 @@ import {
 } from "../../brand/Icons";
 import { availableCanvasPresets, useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
+import { fade } from "../../lib/motion";
 import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
+import type { Side } from "../../lib/pager";
+import { slidePane } from "../../lib/paneSlide";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
 import { loadMermaid } from "../../lib/mermaid";
-import { Popover, SegmentedControl, Select } from "../ui";
+import { Collapse, Popover, SegmentedControl, Select } from "../ui";
 import {
   canvasExtension,
   computeLineDiff,
@@ -43,6 +47,8 @@ import type { HastNode } from "../attachments/codeLines";
 import { useHighlighter } from "../workspace/workbench/highlighter";
 
 type ViewMode = "preview" | "source" | "diff";
+/** As their tabs stand. */
+const VIEWS: ViewMode[] = ["preview", "source", "diff"];
 type ViewportPreset = "desktop" | "tablet" | "mobile";
 
 interface ConsoleEntry {
@@ -160,6 +166,19 @@ export function CanvasPane({
   const failedPatches = adhoc ? 0 : (currentVersionObj?.failedPatches ?? 0);
 
   const [view, setView] = useState<ViewMode>(streaming ? "source" : "preview");
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const slideBody = useCallback((side: Side, change: () => void) => slidePane({ pane: () => bodyRef.current, side: () => side, change }), []);
+  /** The way the pill goes. */
+  const showView = (next: ViewMode) => {
+    if (next !== view) slideBody(VIEWS.indexOf(next) > VIEWS.indexOf(view) ? "right" : "left", () => setView(next));
+  };
+  /** Another canvas or version: up or down, as their menus list them. */
+  const showCanvas = (from: number, to: number, id: string, version?: number) => {
+    const change = () => onSelectCanvas(id, version);
+    // The same canvas again: back to its latest version.
+    if (from === to) change();
+    else slideBody(to > from ? "below" : "above", change);
+  };
   const [viewport, setViewport] = useState<ViewportPreset>("desktop");
   const [pickMode, setPickMode] = useState(false);
   const [picked, setPicked] = useState<PickedElement | null>(null);
@@ -212,10 +231,10 @@ export function CanvasPane({
     if (streaming && !wasStreamingRef.current) {
       setView("source");
     } else if (!streaming && wasStreamingRef.current) {
-      setView("preview");
+      slideBody("left", () => setView("preview"));
     }
     wasStreamingRef.current = streaming;
-  }, [streaming]);
+  }, [streaming, slideBody]);
 
   // Keep streaming source scrolled to the latest line.
   useEffect(() => {
@@ -487,7 +506,7 @@ export function CanvasPane({
               className="canvas-select"
               ariaLabel={t("canvas.title")}
               value={activeDoc?.id ?? ""}
-              onChange={(id) => onSelectCanvas(id)}
+              onChange={(id) => showCanvas(canvases.findIndex((c) => c.id === activeDoc?.id), canvases.findIndex((c) => c.id === id), id)}
               options={canvases.map((c) => ({ value: c.id, label: c.title }))}
             />
           ) : (
@@ -506,7 +525,7 @@ export function CanvasPane({
               ariaLabel="Version"
               align="end"
               value={String(versionNum ?? activeDoc.versions.length)}
-              onChange={(v) => onSelectCanvas(activeDoc.id, Number(v))}
+              onChange={(v) => showCanvas(versionNum ?? activeDoc.versions.length, Number(v), activeDoc.id, Number(v))}
               options={activeDoc.versions.map((v) => ({ value: String(v.version), label: t("canvas.version", { n: v.version }) }))}
             />
           )}
@@ -703,13 +722,13 @@ export function CanvasPane({
         <SegmentedControl<ViewMode>
           ariaLabel="Canvas view"
           value={view}
-          onChange={setView}
+          onChange={showView}
           options={viewOptions}
         />
 
-        <div className="canvas-toolbar-right">
+        <AnimatePresence initial={false}>
           {view === "preview" && !streaming && (
-            <>
+            <motion.div key="tools" className="canvas-toolbar-right" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }} transition={fade}>
               <button
                 type="button"
                 className={`canvas-tool-btn ${pickMode ? "on" : ""}`}
@@ -755,9 +774,9 @@ export function CanvasPane({
                   )}
                 </div>
               )}
-            </>
+            </motion.div>
           )}
-        </div>
+        </AnimatePresence>
       </div>
 
       {failedPatches > 0 && (
@@ -775,7 +794,7 @@ export function CanvasPane({
       )}
 
       {/* Body: Preview / Source / Diff */}
-      <div className="canvas-body">
+      <div key={canvasId} ref={bodyRef} className="canvas-body">
         {view === "preview" && !streaming && (
           <div className={`canvas-stage ${viewport !== "desktop" ? "framed" : ""}`}>
             <div className="canvas-frame-wrap" style={{ width: viewportWidth }}>
@@ -903,7 +922,7 @@ export function CanvasPane({
           </div>
         </div>
 
-        {consoleOpen && (
+        <Collapse open={consoleOpen}>
           <div className="canvas-console-body">
             {logs.length === 0 ? (
               <div className="canvas-console-empty">{t("canvas.consoleEmpty")}</div>
@@ -916,7 +935,7 @@ export function CanvasPane({
               ))
             )}
           </div>
-        )}
+        </Collapse>
       </div>
     </div>
   );
