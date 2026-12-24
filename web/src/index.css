@@ -1473,7 +1473,9 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .md-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .md-item { position: relative; isolation: isolate; width: 100%; min-width: 0; padding: 8px 10px; gap: 10px; justify-content: flex-start; text-align: left; border: 0; border-radius: 10px; background: transparent; line-height: 1.4; transition: background .15s; }
 .md-item:hover:not(.selected):not(:disabled) { background: var(--bg-hover); }
-.md-item .nav-highlight { z-index: -1; background: var(--accent-soft); border-radius: 10px; }
+/* The selected entry of any settings list is painted by its travelling highlight alone. */
+.mem-item, .au-item, .au-switch-pill, .ch-item, .ch-chips button, .proj-list-item, .proj-mobile-pill { position: relative; isolation: isolate; }
+.item-highlight { z-index: -1; border-radius: inherit; background: var(--accent-soft); }
 .md-item.selected, .md-item.selected:hover:not(:disabled) { background: transparent; color: var(--text-primary); }
 .md-item.selected .md-title { color: var(--accent-text); font-weight: 500; }
 .md-item.selected .md-icon { background: var(--bg-elevated); color: var(--accent-text); }

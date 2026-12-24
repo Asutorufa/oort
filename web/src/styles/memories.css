@@ -13,7 +13,7 @@
 .mem-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .mem-item { width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px; border: 0; background: transparent; display: flex; flex-direction: column; align-items: stretch; gap: 4px; cursor: pointer; transition: background-color .14s; }
 .mem-item:hover:not(.selected):not(:disabled) { background: var(--bg-hover); }
-.mem-item.selected { background: var(--accent-soft); }
+.mem-item.selected { background: transparent; }
 .mem-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .mem-item-title { font-size: 13px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mem-item.selected .mem-item-title { color: var(--accent-text); }

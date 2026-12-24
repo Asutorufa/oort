@@ -188,22 +188,14 @@
     background: var(--bg-surface);
   }
 
-  .settings .pane.left .md-item .nav-highlight {
-    border-radius: 999px;
-  }
-
   .settings .pane.left .md-item:hover:not(.selected):not(:disabled),
   .settings .pane.left .mem-item:hover:not(.selected):not(:disabled) {
     background: var(--bg-hover);
   }
 
-  /* Keep .md-item.selected transparent so .nav-highlight is the single accent layer */
-  .settings .pane.left .md-item.selected {
+  /* Keep the selected entry transparent so .nav-highlight is the single accent layer */
+  .settings .pane.left :is(.md-item, .mem-item).selected {
     background: transparent;
-  }
-
-  .settings .pane.left .mem-item.selected {
-    background: var(--accent-soft);
   }
 
   .settings .pane.left .md-icon {

@@ -93,7 +93,7 @@
   border: 0; border-radius: 12px; background: transparent; cursor: pointer; transition: background 150ms ease-out;
 }
 .ch-item:hover { background: color-mix(in srgb, var(--bg-muted) 75%, transparent); }
-.ch-item.on { background: var(--accent-soft); }
+.ch-item.on { background: transparent; }
 .ch-item-main { display: flex; flex-direction: column; min-width: 0; }
 .ch-item-name { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-list-head { padding: 8px 12px 4px; font-size: 10.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--text-muted); }
@@ -202,7 +202,7 @@
     flex: none; padding: 6px 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--bg-shell) 80%, transparent);
     font-size: 11px; line-height: 16px; font-weight: 500; color: var(--text-secondary);
   }
-  .ch-chips button.on { background: var(--accent-soft); color: var(--text-primary); }
+  .ch-chips button.on { background: transparent; color: var(--text-primary); }
 }
 @media (max-width: 767px) {
   .ch-card { padding: 12px; gap: 8px; }

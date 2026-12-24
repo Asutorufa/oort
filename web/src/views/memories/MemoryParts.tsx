@@ -2,6 +2,7 @@
 import type { Memory, Preset } from "../../api/types";
 import { BotIcon, LockIcon } from "../../brand/Icons";
 import { BotAvatar } from "../../components/everyday/BotAvatar";
+import { ItemHighlight } from "../../components/settings/MasterDetail";
 import { Checkbox, SegmentedControl } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
 import { botName } from "../../lib/bots";
@@ -30,6 +31,7 @@ export function MemoryRow({ m, selected, onOpen }: { m: Memory; selected: boolea
   const t = useT();
   return (
     <button type="button" className={`mem-item ${selected ? "selected" : ""} ${m.enabled ? "" : "off"}`} aria-current={selected || undefined} onClick={onOpen}>
+      {selected && <ItemHighlight />}
       <div className="mem-item-top">
         <span className="mem-item-title">{m.title}</span>
         <span className="mem-item-badges">

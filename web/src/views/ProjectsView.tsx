@@ -7,13 +7,14 @@ import { FolderIcon, PlusIcon, ServerIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ItemHighlight, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
 import { ProjectInstructionsCard } from "../components/settings/ProjectInstructionsCard";
 import { ProjectKnowledgeCard, useProjectDocCount } from "../components/settings/ProjectKnowledgeCard";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useResetOn } from "../hooks/useResetOn";
 import { useViewport } from "../hooks/useViewport";
 import { useT } from "../i18n";
@@ -60,6 +61,7 @@ const toForm = (p: Project): ProjectForm => ({
 });
 
 export function ProjectsView({ selected }: { selected: string | null }) {
+  const detailRef = useSlideOnSelect<HTMLDivElement>(selected);
   const t = useT();
   const toast = useToast();
   const { isPhone } = useViewport();
@@ -355,7 +357,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const projectsList = list.data ?? [];
 
   const detailContent = (current || isNew) && (
-    <div className="proj-detail">
+    <div ref={detailRef} className="proj-detail">
       <ErrorBar error={error ?? list.error} onDismiss={() => setError(null)} />
 
       {current && (
@@ -786,8 +788,10 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                 key={p.id}
                 type="button"
                 className={`proj-mobile-pill ${current?.id === p.id ? "active" : ""}`}
+                aria-current={current?.id === p.id || undefined}
                 onClick={() => navigate("projects", p.id)}
               >
+                {current?.id === p.id && <ItemHighlight />}
                 {p.name} ({p.roots.length})
               </button>
             ))}
@@ -811,8 +815,10 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                   key={p.id}
                   type="button"
                   className={`proj-list-item ${active ? "active" : ""}`}
+                  aria-current={active || undefined}
                   onClick={() => navigate("projects", p.id)}
                 >
+                  {active && <ItemHighlight />}
                   <div className="min-w-0">
                     <div className="proj-list-item-name">{p.name}</div>
                     <div className="proj-list-item-meta">{meta}</div>

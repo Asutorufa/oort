@@ -2,15 +2,16 @@
  * Settings → Notifications & Channels (#98): the built-in Web Notification Center and loopback
  * bridge, and the channels of plugins (`[[channels]]`), all edited from their kind's schema.
  */
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { channels as api, WEB_CHANNEL, type Channel, type ChannelKind } from "../../api/notifications";
 import { PlusIcon } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
-import { HeaderActions, SettingsLoading } from "../../components/settings/MasterDetail";
+import { HeaderActions, ItemHighlight, SettingsLoading } from "../../components/settings/MasterDetail";
 import { Popover } from "../../components/ui";
 import { href, navigate, replace } from "../../hooks/useHashRoute";
+import { useSlideOnSelect } from "../../hooks/useSlideOnSelect";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { ChannelEditor, isPluginKind } from "./ChannelEditor";
@@ -57,7 +58,6 @@ function AddChannel({ kinds, onPick }: { kinds: ChannelKind[]; onPick: (k: Chann
 export function NotificationsView({ selected }: { selected: string | null }) {
   const t = useT();
   const toast = useToast();
-  const reduced = useReducedMotion();
   const [list, setList] = useState<Channel[] | null>(null);
   const [kinds, setKinds] = useState<ChannelKind[]>([]);
   const [deleting, setDeleting] = useState<Channel | null>(null);
@@ -73,6 +73,7 @@ export function NotificationsView({ selected }: { selected: string | null }) {
   }, [toast]);
 
   const current = selected ?? WEB_CHANNEL;
+  const detail = useSlideOnSelect<HTMLDivElement>(current);
   const channel = list?.find((c) => c.id === current);
   useEffect(() => {
     // Not while sliding out: the route has moved on by then.
@@ -139,6 +140,7 @@ export function NotificationsView({ selected }: { selected: string | null }) {
       aria-current={e.id === current ? "page" : undefined}
       onClick={() => navigate("notifications", e.id)}
     >
+      {e.id === current && <ItemHighlight />}
       <span className="ch-item-main">
         <span className="ch-item-name">{e.name}</span>
         <span className="ch-item-sub mono">{e.sub}</span>
@@ -162,21 +164,14 @@ export function NotificationsView({ selected }: { selected: string | null }) {
         <div className="ch-chips" role="tablist">
           {entries.map((e) => (
             <button key={e.id} type="button" role="tab" aria-selected={e.id === current} className={`${e.id === current ? "on" : ""} ${e.plugin ? "plugin" : ""}`} onClick={() => navigate("notifications", e.id)}>
+              {e.id === current && <ItemHighlight id="chip-active" />}
               {e.chip}
             </button>
           ))}
         </div>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={current}
-            initial={reduced ? false : { opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: -2, transition: { duration: 0.1 } }}
-            transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
-          >
-            {channel && <ChannelEditor channel={channel} kind={kinds.find((k) => k.kind === channel.kind && k.available)} onSaved={saved} onDelete={() => setDeleting(channel)} />}
-          </motion.div>
-        </AnimatePresence>
+        <div ref={detail}>
+          {channel && <ChannelEditor key={current} channel={channel} kind={kinds.find((k) => k.kind === channel.kind && k.available)} onSaved={saved} onDelete={() => setDeleting(channel)} />}
+        </div>
       </div>
       <AnimatePresence>
         {deleting && (

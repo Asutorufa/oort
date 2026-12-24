@@ -11,7 +11,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useI18n, useT } from "../i18n";
-import { useFadeOnChange } from "../hooks/useFadeOnChange";
+import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import "../styles/mcp.css";
 
 interface Form {
@@ -372,7 +372,7 @@ function OAuthPanel({ server, onChanged }: { server: McpServer; onChanged: () =>
 }
 
 export function McpView({ selected }: { selected: string | null }) {
-  const detailRef = useFadeOnChange<HTMLElement>(selected);
+  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const list = useResource(mcpServers.list);
   const current = list.data?.find((m) => m.id === selected) ?? null;
   const isNew = selected === "new";

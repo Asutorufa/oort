@@ -79,6 +79,8 @@ The batch button appears from two pending approvals on and counts all of them, b
 
 The chat, Mission Control, My Bots, Connect My Apps and settings stand one below the other in that order (`SHELL_PAGES` in `web/src/lib/pager.ts`), and so do the settings pages, in the order of their navigation: the navigation is vertical, so pages move the same way as its highlight. Changing pages slides the old and the new one together, on phones and desktops alike (`layout/Pager.tsx`: `PagerPane` for pages that mount, `useAway` for the chat and the shell, which stay mounted). The navigation highlight uses the same spring (`glide` in `lib/motion.ts`), so it travels with the page. With reduced motion pages swap at once.
 
+Inside a settings page the list's highlight (`ItemHighlight` in `components/settings/MasterDetail.tsx`) travels to the picked entry and the details beside it slide in 24 px from the same side (`hooks/useSlideOnSelect.ts`). The direction is measured from the entries, so it follows when a narrow screen turns the list into a row of pills; the entries need `aria-current`, and the list and the details a common parent.
+
 A page stays mounted while it slides out, so an effect that corrects the route must first check that the address is still its own (as `useAutoSelect` does), and a page's window-level shortcuts must stop with `useIsPresent`.
 
 ## Composer toolbar

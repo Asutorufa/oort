@@ -19,7 +19,7 @@
 .au-list { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 16px; background: color-mix(in srgb, var(--bg-shell) 70%, transparent); }
 .au .au-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: 12px; background: transparent; text-align: left; color: var(--text-primary); transition: background-color 150ms ease-out; }
 .au .au-item:hover:not(.on) { background: color-mix(in srgb, var(--bg-muted) 75%, transparent); }
-.au .au-item.on { background: var(--accent-soft); }
+.au .au-item.on { background: transparent; }
 .au .au-item.off { color: var(--text-secondary); }
 .au-item-text { min-width: 0; display: flex; flex-direction: column; }
 .au-item-title { font-size: 12px; line-height: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -165,10 +165,11 @@
 /* phone (390px): one column, the list as a row of pills, a 48px bar above */
 @media (max-width: 767px) {
   .au.au-phone { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding-bottom: 24px; }
+  .au-phone > .au-detail { gap: 12px; }
   .au-pills { display: flex; align-items: center; gap: 4px; margin: 0 -12px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
   .au-pills::-webkit-scrollbar { display: none; }
   .au .au-switch-pill { flex: none; padding: 6px 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--bg-shell) 80%, transparent); color: var(--text-secondary); font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; white-space: nowrap; }
-  .au .au-switch-pill.on { background: var(--accent-soft); color: var(--text-primary); }
+  .au .au-switch-pill.on { background: transparent; color: var(--text-primary); }
   .au-section { padding: 12px; gap: 8px; }
   .au-section-head h3 { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0; }
   .au-cadence .segmented { width: 100%; }

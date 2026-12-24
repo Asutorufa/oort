@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { PlusIcon, Spinner } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
-import { spring } from "../../lib/motion";
+import { glide } from "../../lib/motion";
 
 /** Centered loading spinner for settings pages and list panes. */
 export function SettingsLoading({ compact }: { compact?: boolean }) {
@@ -46,6 +46,12 @@ export function useAutoSelect<T extends { id: string }>(view: SettingsView, item
   }, [view, items, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+/**
+ * The highlight behind the selected entry of a list or a row of pills; it travels to the next one as
+ * the details slide in (`useSlideOnSelect`). `id` tells apart two lists on one page.
+ */
+export const ItemHighlight = ({ id = "item-active" }: { id?: string }) => <motion.span layoutId={id} className="nav-highlight item-highlight" transition={glide} aria-hidden="true" />;
+
 /** One row of a settings list: icon, name and a line about it; a dot only when it is switched off. */
 export function ListItem({
   selected,
@@ -71,7 +77,7 @@ export function ListItem({
   return (
     <li>
       <button type="button" className={`md-item ${selected ? "selected" : ""}`} aria-current={selected || undefined} onClick={onSelect}>
-        {selected && <motion.span layoutId="md-item-active" className="nav-highlight" transition={spring} />}
+        {selected && <ItemHighlight />}
         <span className="md-icon" title={iconTitle}>
           {icon}
         </span>

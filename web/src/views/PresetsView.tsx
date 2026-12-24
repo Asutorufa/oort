@@ -13,7 +13,7 @@ import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useT } from "../i18n";
-import { useFadeOnChange } from "../hooks/useFadeOnChange";
+import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useStickerCatalog } from "../components/stickers/store";
 
 // The Bot fields (#256) belong to the Bot editor; saving here keeps them.
@@ -59,7 +59,7 @@ const toForm = (p: Preset): Form => ({
 
 export function PresetsView({ selected }: { selected: string | null }) {
   const stickerPacks = useStickerCatalog()?.packs.filter((p) => p.enabled) ?? [];
-  const detailRef = useFadeOnChange<HTMLElement>(selected);
+  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const t = useT();
   const list = useResource(presets.list);
   const providerList = useResource(providers.list);

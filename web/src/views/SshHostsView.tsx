@@ -10,6 +10,7 @@ import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from ".
 import { SegmentedControl } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useResetOn } from "../hooks/useResetOn";
 import { useT, type Key } from "../i18n";
 
@@ -275,6 +276,7 @@ function ImportModal({ existing, onPick, onClose }: { existing: SshHost[]; onPic
 }
 
 export function SshHostsView({ selected }: { selected: string | null }) {
+  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const t = useT();
   const toast = useToast();
   const list = useResource(ssh.list);
@@ -432,7 +434,7 @@ export function SshHostsView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail">
+      <main ref={detailRef} className="pane detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">

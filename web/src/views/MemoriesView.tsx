@@ -8,7 +8,7 @@ import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
 import { Select, Switch } from "../components/ui";
 import { href, navigate } from "../hooks/useHashRoute";
-import { useFadeOnChange } from "../hooks/useFadeOnChange";
+import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useI18n } from "../i18n";
@@ -56,7 +56,7 @@ const sameForm = (a: Form, b: Form) =>
  * Filter by category or bot, full-text search, edit, switch off, choose which bots see it.
  */
 export function MemoriesView({ selected }: { selected: string | null }) {
-  const detailRef = useFadeOnChange<HTMLElement>(selected);
+  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category | "">("");
   const [botFilter, setBotFilter] = useState("");

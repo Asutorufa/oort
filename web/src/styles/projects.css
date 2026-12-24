@@ -329,7 +329,7 @@
 }
 
 .proj-list-item.active {
-  background: var(--accent-soft);
+  background: transparent;
 }
 
 .proj-list-item.active .proj-list-item-name {
@@ -384,7 +384,7 @@
 
 .proj-mobile-pill.active {
   border: 0;
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--accent-text);
   font-weight: 500;
 }
@@ -470,7 +470,7 @@
   }
 
   .proj-list-item.active {
-    background: var(--accent-soft);
+    background: transparent;
   }
 
   .proj-list-item-meta {

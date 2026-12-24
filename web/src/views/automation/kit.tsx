@@ -1,12 +1,13 @@
 import { motion } from "motion/react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { MoreIcon, PlusIcon, XIcon } from "../../brand/Icons";
-import { HeaderActions } from "../../components/settings/MasterDetail";
+import { HeaderActions, ItemHighlight } from "../../components/settings/MasterDetail";
 import { Popover, Select, Switch } from "../../components/ui";
 import { useToast } from "../../components/common/Toast";
 import { errorText, presets } from "../../api";
 import type { Preset, ToolPolicy } from "../../api/types";
 import { useResource } from "../../hooks/useResource";
+import { useSlideOnSelect } from "../../hooks/useSlideOnSelect";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
@@ -22,17 +23,21 @@ export interface AuItem {
 
 export function AuShell({ items, selected, onSelect, label, children }: { items: AuItem[]; selected: string | null; onSelect: (id: string) => void; label: string; children: ReactNode }) {
   const { isPhone } = useViewport();
+  const detail = useSlideOnSelect<HTMLDivElement>(selected);
   if (isPhone)
     return (
       <div className="au au-phone">
         <nav className="au-pills" aria-label={label}>
           {items.map((i) => (
             <button key={i.id} type="button" className={`au-switch-pill ${i.id === selected ? "on" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
+              {i.id === selected && <ItemHighlight />}
               {i.title}
             </button>
           ))}
         </nav>
-        {children}
+        <div ref={detail} className="au-detail">
+          {children}
+        </div>
       </div>
     );
   return (
@@ -40,6 +45,7 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
       <nav className="au-list" aria-label={label}>
         {items.map((i) => (
           <button key={i.id} type="button" className={`au-item ${i.id === selected ? "on" : ""} ${i.state === "off" ? "off" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
+            {i.id === selected && <ItemHighlight />}
             <span className="au-item-text">
               <span className="au-item-title">{i.title}</span>
               <span className="au-item-sub">{i.sub}</span>
@@ -48,7 +54,9 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
           </button>
         ))}
       </nav>
-      <div className="au-detail">{children}</div>
+      <div ref={detail} className="au-detail">
+        {children}
+      </div>
     </div>
   );
 }

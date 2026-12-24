@@ -17,6 +17,7 @@ import { PER_SHEET, startTagging, stopTagging, useTagJobs } from "../components/
 import { Select, Switch } from "../components/ui";
 import { href, navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useSlideOnSelect } from "../hooks/useSlideOnSelect";
 import { useI18n } from "../i18n";
 
 const ACCEPT = ".zip,.png,.webp,.gif,.webm,.tgs,.toml";
@@ -318,6 +319,7 @@ function StickerEditor({ sticker }: { sticker: Sticker }) {
 }
 
 export function StickersView({ selected }: { selected: string | null }) {
+  const detailRef = useSlideOnSelect<HTMLElement>(selected);
   const { t, fmt } = useI18n();
   const toast = useToast();
   const catalog = useStickerCatalog();
@@ -402,7 +404,7 @@ export function StickersView({ selected }: { selected: string | null }) {
             ))}
           </ul>
         </aside>
-        <main className="pane detail">
+        <main ref={detailRef} className="pane detail">
           {current && (
             <div className="sticker-detail">
               <div className="sticker-detail-head">

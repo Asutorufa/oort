@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextSlide, offset, restingSlide } from "./pager.ts";
+import { comesFrom, nextSlide, offset, restingSlide } from "./pager.ts";
 
 test("pages stand above or below as their position says", () => {
   assert.equal(offset(0, 2), "-100%");
@@ -30,4 +30,12 @@ test("pages under a cover swap without sliding", () => {
     assert.equal(offset(page, s.from), "0%");
   }
   assert.equal(nextSlide(nextSlide(covered, 2, false), 3, false).instant, false);
+});
+
+test("details come in the way the highlight went", () => {
+  assert.deepEqual(comesFrom({ x: 10, y: 40 }, { x: 10, y: 120 }, 24), { x: 0, y: 24 });
+  assert.deepEqual(comesFrom({ x: 10, y: 120 }, { x: 10, y: 40 }, 24), { x: 0, y: -24 });
+  // A row of pills on a phone; pills of different heights do not turn it into a list.
+  assert.deepEqual(comesFrom({ x: 10, y: 40 }, { x: 90, y: 42 }, 24), { x: 24, y: 0 });
+  assert.equal(comesFrom({ x: 10, y: 40 }, { x: 10, y: 40 }, 24), null);
 });

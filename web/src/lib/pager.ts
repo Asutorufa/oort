@@ -24,3 +24,14 @@ export function nextSlide(s: Slide, current: number, covered: boolean): Slide {
 
 /** Where the page at `at` stands while `current` fills the frame. */
 export const offset = (at: number, current: number) => (at === current ? "0%" : at < current ? "-100%" : "100%");
+
+/**
+ * Where the details of a newly picked list item come in from: the way the highlight went, down a
+ * list or along a row of pills. `null` when it did not move.
+ */
+export function comesFrom(was: { x: number; y: number }, now: { x: number; y: number }, distance: number): { x: number; y: number } | null {
+  const dx = now.x - was.x;
+  const dy = now.y - was.y;
+  if (!dx && !dy) return null;
+  return Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx) * distance, y: 0 } : { x: 0, y: Math.sign(dy) * distance };
+}
