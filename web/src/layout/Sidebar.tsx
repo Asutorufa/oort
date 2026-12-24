@@ -24,7 +24,7 @@ import { Collapse, Popover } from "../components/ui";
 import { useT } from "../i18n";
 import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
-import { selectedIn, sideOfNext, slidePane } from "../lib/paneSlide";
+import { sideOfSelected, slidePane } from "../lib/paneSlide";
 import { collapse, fade, glide, instantCollapse, sheetBackdrop, sheetMove, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
@@ -123,7 +123,7 @@ export function Sidebar({
   /** By project or recent: the lists slide past each other, like the pill between their tabs. */
   const showMode = (next: typeof groupMode) => {
     if (next === groupMode) return;
-    slidePane({ pane: () => listRef.current, side: sideOfNext(() => selectedIn([modesRef.current])), change: () => list.setGroupMode(next) });
+    slidePane({ pane: () => listRef.current, side: sideOfSelected(modesRef), change: () => list.setGroupMode(next) });
   };
   /** The archive comes up from its button below the list; back, the chats come down again. */
   const chatsScroll = useRef(0);

@@ -70,7 +70,7 @@
 .u-cell { border-radius: 4px; }
 /* Another metric: the same days change shade, week after week. */
 .u-cell, .u-cal-cell { transition: background-color .4s ease-out calc(var(--week, 0) * 8ms), color .4s ease-out; }
-@media (prefers-reduced-motion: reduce) { .u-cell, .u-cal-cell { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .u-cell, .u-cal-cell { transition: none; } .u-cal-value { animation: none; } }
 .u-cell:hover, .u-cal-cell:hover { outline: 1px solid var(--text-primary); outline-offset: 1px; }
 .u-cal-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 8px; font-size: 13px; font-weight: 500; }
 .u-cal-month { min-width: 128px; text-align: center; }
@@ -78,7 +78,8 @@
 .u-cal-weekday { text-align: center; font-size: 11px; color: var(--text-muted); }
 .u-cal-cell { display: flex; flex-direction: column; justify-content: space-between; height: 48px; padding: 4px 6px; border-radius: 8px; overflow: hidden; }
 .u-cal-date { font-size: 10.5px; opacity: .75; }
-.u-cal-value { font-size: 11.5px; text-align: right; white-space: nowrap; overflow: hidden; }
+.u-cal-value { font-size: 11.5px; text-align: right; white-space: nowrap; overflow: hidden; animation: u-value-in .2s ease-out; }
+@keyframes u-value-in { from { opacity: 0; } }
 .u-cal-cell.l3, .u-cal-cell.l4 { color: var(--on-accent); }
 .u-scale { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 10px; font-size: 11px; color: var(--text-muted); }
 .u-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }

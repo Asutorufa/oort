@@ -11,7 +11,10 @@ if (typeof window !== "undefined") {
   window.addEventListener("keydown", () => (last = null), true);
 }
 
-/** The `ref` of a dialog that scales in (`grow`, `dialog`): it grows out of the press, and goes back there. */
+/**
+ * The `ref` of a dialog that scales in (`grow`, `dialog`): it grows out of the press, and goes back
+ * there. With a ref of its own, call it in a layout effect: after the first paint it would jump.
+ */
 export function fromPress(el: HTMLElement | null) {
   if (!el || !last || performance.now() - last.at > FRESH) return;
   // The middle of the box stays where it is however far it is scaled, unlike its corners.

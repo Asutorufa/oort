@@ -27,7 +27,7 @@ import {
   UndoIcon,
 } from "../../../brand/Icons";
 import { collapse, glide, instantCollapse, unfold } from "../../../lib/motion";
-import { selectedIn, sideOfNext, slidePane } from "../../../lib/paneSlide";
+import { sideOfSelected, slidePane } from "../../../lib/paneSlide";
 import { Select } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
 import { GitBranchSyncBar } from "./GitBranchSyncBar";
@@ -128,7 +128,7 @@ export function GitPanel({
   /** Shows another diff; it slides in from the side its entry of `list` lies on. */
   const slideDiff = (list: string, change: () => void) => {
     const part = (selector: string) => layoutRef.current?.querySelector<HTMLElement>(selector) ?? null;
-    slidePane({ pane: () => part(".wb-git-main"), side: sideOfNext(() => selectedIn([part(list)])), change });
+    slidePane({ pane: () => part(".wb-git-main"), side: sideOfSelected(() => part(list)), change });
   };
   const showView = (next: typeof view) => next !== view && slideDiff(".wb-git-view-switch", () => setView(next));
 

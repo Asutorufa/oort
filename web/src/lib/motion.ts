@@ -44,6 +44,12 @@ export const popover = (from: "top" | "bottom" = "top"): Variants => ({
 export const unfold: Transition = { duration: 0.24, ease: [0.22, 1, 0.36, 1] };
 
 /**
+ * Lines folding out of a list, a dozen at once: every frame lays the list out again, so it is over
+ * sooner than `glide`, and it starts gently, where `unfold` would let the whole list jump.
+ */
+export const foldLine: Transition = { duration: 0.34, ease: [0.45, 0, 0.35, 1] };
+
+/**
  * Docked panels under the chat (the terminal drawer): the slot folds open from the bottom while the
  * panel fades and rises a few pixels. The panel keeps its own height, so what is inside never reflows.
  */

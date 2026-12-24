@@ -99,6 +99,7 @@ export function ChatView({
   const goesOn = wanted !== null && (created.current === wanted || pendingBranchJump?.sessionId === wanted);
   const { id: selected, isPrivate } = useChatSlide({ id: wanted, isPrivate: wantsPrivate }, order, !visible || goesOn);
   useEffect(() => {
+    if (created.current === selected) created.current = null; // Only the first time.
     if (!selected || selected === "new") {
       onSessionHandle?.(null);
       onRightPaneChange?.(false);

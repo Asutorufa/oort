@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { sessions } from "../api";
 import type { SessionDetail } from "../api/types";
 import { useResource } from "./useResource";
@@ -16,11 +16,11 @@ export function useFullDetail(detail: SessionDetail, first?: RefObject<Promise<S
   });
   const { reload } = full;
   const version = `${detail.history.total_count}:${detail.checkpoints.length}`;
-  const [loaded, setLoaded] = useState(version);
+  const loaded = useRef(version);
   useEffect(() => {
-    if (loaded === version) return;
-    setLoaded(version);
+    if (loaded.current === version) return;
+    loaded.current = version;
     void reload();
-  }, [loaded, version, reload]);
+  }, [version, reload]);
   return full;
 }

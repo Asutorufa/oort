@@ -11,7 +11,7 @@ import { SearchIcon, SettingsIcon, StickerIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { glide } from "../../lib/motion";
-import { selectedIn, sideOfNext, slidePane } from "../../lib/paneSlide";
+import { sideOfSelected, slidePane } from "../../lib/paneSlide";
 import { StickerThumb } from "./Sticker";
 import { useStickerCatalog } from "./store";
 
@@ -47,7 +47,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
     if (next === active) return;
     slidePane({
       pane: () => gridRef.current,
-      side: sideOfNext(() => selectedIn([tabsRef.current])),
+      side: sideOfSelected(tabsRef),
       change: () => {
         setTab(next);
         gridRef.current?.scrollTo(0, 0);

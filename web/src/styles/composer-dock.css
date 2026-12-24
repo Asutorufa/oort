@@ -87,7 +87,6 @@
 .dock-choice input { flex: none; width: 14px; height: 14px; margin: 2px 1px 0; accent-color: var(--accent); }
 .dock-choice-text { min-width: 0; overflow-wrap: anywhere; }
 /* Clipped while the frame catches up; the margin keeps focus rings whole. */
-.auto-height { overflow: clip; overflow-clip-margin: 4px; }
 /* A page of its own for a long choice: as tall as it needs, up to a scrolling list. */
 .dock-page, .bot-pop .pick-list { display: flex; flex-direction: column; max-height: min(420px, 56dvh); }
 .dock-page-head { display: flex; align-items: center; gap: 8px; flex: none; height: 34px; margin-bottom: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }

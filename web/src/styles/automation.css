@@ -53,10 +53,10 @@
 .au-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .au-section-head h3 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: -.1px; color: var(--text-primary); }
 .au-section-head p { margin: 2px 0 0; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
-.settings .au .segmented { padding: 2px; gap: 0; border-radius: 12px; background: color-mix(in srgb, var(--bg-muted) 80%, transparent); }
+.settings .au .segmented { padding: 2px; gap: 0; border-radius: 12px; background: var(--seg-track, color-mix(in srgb, var(--bg-muted) 80%, transparent)); }
 .settings .au .segmented button { padding: 4px 8px; border-radius: 10px; font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; }
 .settings .au .segmented button:disabled { opacity: 1; cursor: default; }
-.settings .au .segmented-pill { border-radius: 10px; background: var(--bg-canvas); box-shadow: var(--shadow-xs); }
+.settings .au .segmented-pill { border-radius: 10px; background: var(--seg-pill, var(--bg-canvas)); box-shadow: var(--seg-pill-shadow, var(--shadow-xs)); }
 .au-grid { display: grid; gap: 12px; }
 .au-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .au-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

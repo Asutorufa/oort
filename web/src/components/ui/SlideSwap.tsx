@@ -1,6 +1,7 @@
-import { AnimatePresence, animate, motion, useIsPresent, useReducedMotion, type Variants } from "motion/react";
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion, type Variants } from "motion/react";
+import { useState, type ReactNode, type Ref } from "react";
 import { glide } from "../../lib/motion";
+import { useBoxResize, type BoxResize } from "./useBoxResize";
 
 /** 1: the next one comes from the right (or from below), -1 from the other side. */
 type Way = 1 | -1;
@@ -28,6 +29,15 @@ const passing: Variants = {
 const across = (at: number) => `translateX(${at * 1.12}%)`;
 const down = (at: number) => `translateY(calc(${at / 100} * var(--swap-go, 100%)))`;
 const GAP = 12;
+
+const RESIZE: BoxResize = {
+  transition: glide,
+  prepare: (el, from, to) => {
+    el.style.setProperty("--swap-go", `${Math.max(from.height, to.height) + GAP}px`);
+    // Until the old one is gone (onExitComplete).
+    el.style.overflowY = "clip";
+  },
+};
 
 const roll: Variants = {
   next: (way: Way) => ({ y: `${way * 100}%`, opacity: 0 }),
@@ -65,46 +75,9 @@ function Sheet({ ref, way, vertical, children }: { ref?: Ref<HTMLDivElement>; wa
  * forms and editors. Whatever holds it has to clip (`overflow: clip`) when it goes sideways.
  */
 export function SlideSwap({ id, at, vertical = false, className = "", children }: { id: string; at: number; vertical?: boolean; className?: string; children: ReactNode }) {
-  const reduced = useReducedMotion();
+  const reduced = useReducedMotion() ?? false;
   const way = useWay(id, at);
-  const box = useRef<HTMLDivElement>(null);
-  /** The height on screen, also in the middle of a change. */
-  const height = useRef(0);
-  const shown = useRef(id);
-
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const watch = new ResizeObserver(() => {
-      height.current = el.offsetHeight;
-    });
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el || shown.current === id) return;
-    shown.current = id;
-    const from = height.current;
-    const to = el.offsetHeight;
-    if (reduced) return;
-    el.style.setProperty("--swap-go", `${Math.max(from, to) + GAP}px`);
-    // Until the old one is gone (onExitComplete).
-    el.style.overflowY = "clip";
-    if (from === to) return;
-    // Now, not with the first frame of the animation: the new height would show until then.
-    el.style.height = `${from}px`;
-    const move = animate(el, { height: [from, to] }, glide);
-    const rest = () => {
-      el.style.height = "";
-    };
-    void move.then(rest);
-    return () => {
-      move.stop();
-      rest();
-    };
-  }, [id, reduced]);
+  const box = useBoxResize(id, reduced, RESIZE);
 
   return (
     <div ref={box} className={`slide-swap ${className}`}>

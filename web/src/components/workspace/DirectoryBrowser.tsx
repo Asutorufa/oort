@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { errorText } from "../../api";
 import { workspaces, type DirListing, type RecentWorkspace } from "../../api/workspaces";
@@ -72,9 +72,9 @@ export function DirectoryBrowser({
     crumbs.current?.scrollTo({ left: crumbs.current.scrollWidth });
   }, [current]);
 
+  useLayoutEffect(() => fromPress(dialog.current), []);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    fromPress(dialog.current);
     dialog.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {

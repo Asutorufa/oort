@@ -6,7 +6,7 @@ import { RefreshIcon, XIcon } from "../../brand/Icons";
 import type { ConnState, LogEntry } from "../../hooks/useSessionStream";
 import { useI18n, type Key } from "../../i18n";
 import { spring } from "../../lib/motion";
-import { selectedIn, sideOfNext, slidePane } from "../../lib/paneSlide";
+import { sideOfSelected, slidePane } from "../../lib/paneSlide";
 import { Collapse } from "../ui";
 import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { ContextBar, ContextList } from "./ContextBreakdown";
@@ -73,7 +73,7 @@ export function Inspector({
       await Promise.race([load.catch(() => null), new Promise((done) => window.setTimeout(done, HISTORY_WAIT_MS))]);
       if (wanted.current !== next) return;
     }
-    slidePane({ pane: () => panel.current, side: sideOfNext(() => selectedIn([tabs.current])), change: () => setTab(next) });
+    slidePane({ pane: () => panel.current, side: sideOfSelected(tabs), change: () => setTab(next) });
   };
   if (trace) return <TraceView id={trace} onBack={onCloseTrace} onClose={onClose} onInspect={onInspect} embedded={embedded} />;
   // A loop that is merely alive but idle has nothing to stop.

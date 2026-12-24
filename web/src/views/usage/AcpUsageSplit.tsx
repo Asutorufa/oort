@@ -2,15 +2,10 @@
  * turns. Shown once any ACP agent booked usage (`vendor: "acp"` rows of the model table),
  * tokens or cost; an agent that reports tokens but no cost (a subscription plan) reads as
  * unmetered rather than as free. */
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ModelUsage } from "../../api/analytics";
-import { SlideSwap } from "../../components/ui";
+import { Collapse, SlideSwap } from "../../components/ui";
 import { useT } from "../../i18n";
-import { foldingCard } from "../../lib/motion";
 import { tokens, usd } from "./format";
-
-/** The gap of `.usage`. */
-const GAP = 20;
 
 const tokenSum = (ms: ModelUsage[]) =>
   ms.reduce((n, m) => n + m.input_tokens + m.cached_tokens + m.output_tokens + m.thinking_tokens, 0);
@@ -24,15 +19,10 @@ interface Props {
 
 /** Folds away for a period in which no agent booked anything. */
 export function AcpUsageSplit(props: Props) {
-  const reduced = !!useReducedMotion();
   return (
-    <AnimatePresence initial={false}>
-      {props.models.some((m) => m.vendor === "acp") && (
-        <motion.div key="acp" variants={foldingCard(GAP, reduced)} initial="closed" animate="open" exit="closed">
-          <Split {...props} />
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <Collapse open={props.models.some((m) => m.vendor === "acp")}>
+      <Split {...props} />
+    </Collapse>
   );
 }
 

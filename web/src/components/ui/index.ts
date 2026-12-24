@@ -1,4 +1,3 @@
-export { AutoHeight } from "./AutoHeight";
 export { Fold } from "./Fold";
 export { Morph } from "./Morph";
 export { PickList, type PickItem } from "./PickList";

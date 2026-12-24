@@ -135,7 +135,10 @@ export function Heatmap({
                   return (
                     <span key={d.date} role="img" aria-label={detail(d)} className={`u-cal-cell l${level(v, max)}`} {...mark(d.date)}>
                       <span className="u-cal-date">{parseDay(d.date).getDate()}</span>
-                      <Rolling className="u-cal-value" text={v > 0 ? short(v, metric) : ""} at={METRICS.indexOf(metric)} />
+                      {/* Not `Rolling`: that would be a month of springs and measurements at once. */}
+                      <span key={metric} className="u-cal-value">
+                        {v > 0 ? short(v, metric) : ""}
+                      </span>
                     </span>
                   );
                 })}

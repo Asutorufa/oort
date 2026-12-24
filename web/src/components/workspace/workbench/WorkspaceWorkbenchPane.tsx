@@ -12,7 +12,7 @@ import { errorText } from "../../../api";
 import { navigate } from "../../../hooks/useHashRoute";
 import { useT } from "../../../i18n";
 import { collapse, fadeSlow, glide, instantCollapse, unfold } from "../../../lib/motion";
-import { paneSliding, selectedIn, sideOfNext, slidePane } from "../../../lib/paneSlide";
+import { paneSliding, sideOfSelected, slidePane } from "../../../lib/paneSlide";
 import { useToast } from "../../common/Toast";
 import { FileExplorerTree } from "./FileExplorerTree";
 import { MobileFilesView } from "./MobileFilesView";
@@ -232,12 +232,10 @@ export function WorkspaceWorkbenchPane({
   const slideFile = useCallback(
     (change: () => void, viaTabs = false) => {
       const part = (selector: string) => rootRef.current?.querySelector<HTMLElement>(selector) ?? null;
-      const tab = () => selectedIn([part(".wb-tabs")]);
-      const row = () => selectedIn([part(".wb-explorer-slot")]);
-      const page = () => selectedIn([part(".wb-mobile-switcher")]);
+      const lists = [".wb-mobile-switcher", ...(viaTabs ? [".wb-tabs", ".wb-explorer-slot"] : [".wb-explorer-slot", ".wb-tabs"])];
       slidePane({
         pane: () => part(isPhone && mobileTab !== "editor" ? ".wb-body" : ".wb-editor-body"),
-        side: sideOfNext(page, ...(viaTabs ? [tab, row] : [row, tab])),
+        side: sideOfSelected(...lists.map((list) => () => part(list))),
         change,
       });
     },
@@ -248,7 +246,7 @@ export function WorkspaceWorkbenchPane({
     const part = (selector: string) => rootRef.current?.querySelector<HTMLElement>(selector) ?? null;
     slidePane({
       pane: () => part(".wb-body"),
-      side: sideOfNext(() => selectedIn([part(".wb-mode-tabs"), part(".wb-mobile-switcher")])),
+      side: sideOfSelected(() => part(".wb-mode-tabs"), () => part(".wb-mobile-switcher")),
       change,
     });
   };

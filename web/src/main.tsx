@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme/tokens.css";
 import "./index.css";
+import "./styles/ui.css";
 import "./styles/buttons.css";
 import "./styles/appearance.css";
 import "./styles/fork-search.css";

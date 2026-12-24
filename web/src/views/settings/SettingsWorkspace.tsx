@@ -1,15 +1,15 @@
-import { AnimatePresence, LayoutGroup, motion, useIsPresent, useReducedMotion } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
 import { ArrowLeftIcon, BoltIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, ClockIcon, FolderIcon, LayersIcon, BellIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, PuzzleIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
-import { Popover } from "../../components/ui";
+import { Fold, Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
 import { PagerPane, useSlide } from "../../layout/Pager";
-import { fade, foldingCard, glide } from "../../lib/motion";
+import { fade, glide } from "../../lib/motion";
 import { selectedIn, sideOfNext } from "../../lib/paneSlide";
 import { useSimplified } from "../../lib/uiMode";
 import { AcpAgentsView } from "../AcpAgentsView";
@@ -91,11 +91,11 @@ function useBudgetState(): BudgetState | null {
   return state;
 }
 
-/** On a phone these pages put their title and main button into the top bar (#43, #53, #205). */
 /** What Everyday's settings show (#255); the rest is one click away ("Show all settings"). */
 const EVERYDAY_PAGES: SettingsView[] = ["general", "desktop", "usage", "notifications", "models", "stickers", "memories", "schedules"];
 
-const BAR_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
+/** Drawn with the automation kit, which has a header and spacing of its own (`.au-page`). */
+const AU_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
 
 /** The details of the page's list; the list stands beside them. */
 const detailsIn = (page: HTMLElement | null) => page?.querySelector<HTMLElement>("[data-pane]") ?? null;
@@ -113,7 +113,7 @@ function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView;
   // The first item opens with the page, and a new one that was just saved stays where it is.
   const id = usePaneSlide(picked, String, (from, to) => {
     const pane = () => detailsIn(root.current);
-    const entry = () => selectedIn([pane()?.parentElement], pane());
+    const entry = () => selectedIn(pane()?.parentElement, pane());
     if (!to || (!from && !entry()) || (from === "new" && pane()?.contains(document.activeElement))) return null;
     // The button for a new one stands above the list.
     if (from === "new" || to === "new") return { pane, side: () => (to === "new" ? "above" : "below") };
@@ -122,7 +122,7 @@ function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView;
   const widthClass = view === "general" ? "" : view === "usage" ? "usage-page" : view === "mcp" ? "widest" : "wide";
 
   return (
-    <div ref={root} className={`settings-container ${widthClass} ${BAR_PAGES.includes(view) ? "au-page" : ""}`}>
+    <div ref={root} className={`settings-container ${widthClass} ${AU_PAGES.includes(view) ? "au-page" : ""}`}>
       {inBar ? (
         <div className="settings-actions settings-more-actions" ref={setSlot} />
       ) : (
@@ -184,7 +184,6 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
   const hasBudgetAlert = budget === "warning" || budget === "exceeded";
   // Everyday lists only everyday pages, unless asked for all or a developer page is open (a link).
   const simplified = useSimplified();
-  const reduced = !!useReducedMotion();
   const [showAll, setShowAll] = useState(false);
   const trimmed = simplified && !showAll && EVERYDAY_PAGES.includes(view);
   const groups = trimmed ? GROUPS.map((g) => ({ ...g, pages: g.pages.filter((p) => EVERYDAY_PAGES.includes(p.view)) })).filter((g) => g.pages.length > 0) : GROUPS;
@@ -286,23 +285,25 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
           </button>
           <AnimatePresence initial={false}>
             {groups.map((g) => (
-              <motion.nav key={g.title} aria-label={t(g.title)} variants={foldingCard(0, reduced)} initial="closed" animate="open" exit="closed">
-                <div className="settings-group">{t(g.title)}</div>
-                <AnimatePresence initial={false}>
-                  {g.pages.map((p) => (
-                    <motion.div key={p.view} variants={foldingCard(1, reduced)} initial="closed" animate="open" exit="closed">
-                      <a href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
-                        {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={glide} />}
-                        {p.icon}
-                        <span>{t(p.label)}</span>
-                        {p.view === "usage" && hasBudgetAlert && (
-                          <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
-                        )}
-                      </a>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-              </motion.nav>
+              <Fold key={g.title}>
+                <nav aria-label={t(g.title)}>
+                  <div className="settings-group">{t(g.title)}</div>
+                  <AnimatePresence initial={false}>
+                    {g.pages.map((p) => (
+                      <Fold key={p.view}>
+                        <a href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
+                          {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={glide} />}
+                          {p.icon}
+                          <span>{t(p.label)}</span>
+                          {p.view === "usage" && hasBudgetAlert && (
+                            <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
+                          )}
+                        </a>
+                      </Fold>
+                    ))}
+                  </AnimatePresence>
+                </nav>
+              </Fold>
             ))}
           </AnimatePresence>
           {moreToggle}

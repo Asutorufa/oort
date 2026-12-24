@@ -25,9 +25,9 @@
 }
 .nc-live { font-size: 11px; line-height: 16px; font-weight: 500; color: var(--ok); white-space: nowrap; }
 .nc-live.off { color: var(--warn); }
-.nc-tabs.segmented { width: 100%; padding: 2px; gap: 4px; border-radius: 12px; background: color-mix(in srgb, var(--bg-muted) 80%, transparent); }
+.nc-tabs.segmented { width: 100%; padding: 2px; gap: 4px; border-radius: 12px; background: var(--seg-track, color-mix(in srgb, var(--bg-muted) 80%, transparent)); }
 .nc-tabs.segmented button { padding: 4px 6px; border-radius: 10px; font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; }
-.nc-tabs .segmented-pill { border-radius: 10px; background: var(--bg-canvas); box-shadow: var(--shadow-xs); }
+.nc-tabs .segmented-pill { border-radius: 10px; background: var(--seg-pill, var(--bg-canvas)); box-shadow: var(--seg-pill-shadow, var(--shadow-xs)); }
 
 .nc-list { flex: 1; min-height: 0; overflow-y: auto; }
 .nc-list > .fold + .fold > * { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
@@ -128,9 +128,9 @@
 .ch-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .ch-card-head h3 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: -0.1px; color: var(--text-primary); text-transform: none; }
 .ch-meta { font-size: 11px; line-height: 16px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.ch-mode.segmented { padding: 2px; gap: 0; border-radius: 12px; background: color-mix(in srgb, var(--bg-muted) 80%, transparent); }
+.ch-mode.segmented { padding: 2px; gap: 0; border-radius: 12px; background: var(--seg-track, color-mix(in srgb, var(--bg-muted) 80%, transparent)); }
 .ch-mode.segmented button { padding: 4px 8px; border-radius: 10px; font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; }
-.ch-mode .segmented-pill { border-radius: 10px; background: var(--bg-canvas); box-shadow: var(--shadow-xs); }
+.ch-mode .segmented-pill { border-radius: 10px; background: var(--seg-pill, var(--bg-canvas)); box-shadow: var(--seg-pill-shadow, var(--shadow-xs)); }
 .ch-grid { display: grid; gap: 12px; }
 .ch-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ch-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -162,7 +162,7 @@
     position: fixed;
     inset: 0;
     z-index: 42;
-    background: color-mix(in srgb, var(--overlay) calc(var(--dim, 1) * 100%), transparent);
+    background: color-mix(in srgb, var(--overlay) calc(var(--dim) * 100%), transparent);
     display: flex;
   }
   .sidebar.mobile-drawer {
@@ -388,6 +388,9 @@
   .modal-backdrop {
     align-items: flex-end;
     padding: 0;
+    /* Only the dimming fades with a sheet; a blur of the whole screen would cost frames, or pop in. */
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
   .modal {
     width: 100%;

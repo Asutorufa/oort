@@ -4,7 +4,7 @@
 .mem-cats { position: relative; flex: none; overflow-x: auto; border-radius: 10px; scrollbar-width: none; overscroll-behavior-x: contain; }
 .mem-cats::-webkit-scrollbar { display: none; }
 .mem-cats .segmented.full { min-width: max-content; }
-.mem-cats .segmented.segmented.full button { flex: 1 0 auto; padding: 3px 10px; }
+.mem-cats .segmented.full button { flex: 1 0 auto; padding: 3px 10px; }
 .mem-cats .mem-filter-count { margin-left: 0; }
 @property --cats-left { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --cats-right { syntax: "<length>"; inherits: false; initial-value: 0px; }

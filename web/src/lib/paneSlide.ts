@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 import { sideOf, towards, type Side } from "./pager";
 
@@ -12,7 +13,7 @@ export interface PaneSlide {
   pane: () => HTMLElement | null;
   /** The side the new content comes from, asked once it is there; `null` swaps in place. */
   side: () => Side | null;
-  /** Sets the state that swaps the content. */
+  /** Sets the state that swaps the content; called later, never within `slidePane`, when it slides. */
   change: () => void;
   /** What shows between the old and the new content: a custom property with a color. */
   back?: string;
@@ -28,6 +29,8 @@ const NAME = "pane";
 const GAP = 24;
 let current: object | null = null;
 let named: HTMLElement | null = null;
+/** The new content on its way in where there are no view transitions. */
+let arriving: Animation | null = null;
 
 /** Content that mounts while a pane slides has its entrance already. */
 export const paneSliding = () => current !== null;
@@ -44,7 +47,8 @@ function setName(el: HTMLElement | null) {
 function frameOf(el: HTMLElement) {
   const r = el.getBoundingClientRect();
   const frame = { top: 0, bottom: window.innerHeight, left: r.left, right: r.right };
-  for (let p: HTMLElement | null = el; p; p = p.parentElement) {
+  // The window already bounds what stands above.
+  for (let p: HTMLElement | null = el; p && p !== document.body; p = p.parentElement) {
     if (getComputedStyle(p).overflowY === "visible") continue;
     const q = p.getBoundingClientRect();
     frame.top = Math.max(frame.top, q.top);
@@ -81,21 +85,30 @@ function aim(root: HTMLElement, was: Seen, now: Seen, side: Side) {
   root.style.setProperty("--pane-clip", cut(now));
 }
 
-export function slidePane({ pane, side, change, back }: PaneSlide) {
+/** Without view transitions only the new content can move, so it does not go as far. */
+function slideIn({ pane, side, change }: PaneSlide) {
+  arriving?.cancel();
+  arriving = null;
+  flushSync(change);
+  const now = pane();
+  const from = side();
+  if (!now || !from) return;
+  const [x, y] = towards(from, 48);
+  arriving = now.animate([{ opacity: 0, transform: `translate(${x}px, ${y}px)` }, { opacity: 1, transform: "none" }], {
+    duration: 480,
+    easing: CSS.supports("transition-timing-function", SPRING) ? SPRING : "ease-out",
+  });
+}
+
+export function slidePane(slide: PaneSlide) {
+  const { pane, side, change, back } = slide;
   const el = pane();
   if (!el || reduced() || document.hidden) return change();
+  // Not at once: React may be in the middle of a commit (`usePaneSlide`), where `flushSync` is not
+  // allowed. A microtask still comes before the next paint.
+  if (typeof document.startViewTransition !== "function") return queueMicrotask(() => slideIn(slide));
   const root = document.documentElement;
   const token = {};
-  if (typeof document.startViewTransition !== "function") {
-    // Only the new content can move then, so it does not go as far.
-    flushSync(change);
-    const now = pane();
-    const from = side();
-    if (!now || !from) return;
-    const [x, y] = towards(from, 48);
-    now.animate([{ opacity: 0, transform: `translate(${x}px, ${y}px)` }, { opacity: 1, transform: "none" }], { duration: 480, easing: CSS.supports("transition-timing-function", SPRING) ? SPRING : "ease-out" });
-    return;
-  }
   current = token;
   const was = frameOf(el);
   setName(el);
@@ -130,10 +143,9 @@ export function slidePane({ pane, side, change, back }: PaneSlide) {
 
 const SELECTED = '[aria-current]:not([aria-current="false"]), [aria-selected="true"]';
 
-/** The selected entry of the first list that shows one. */
-export function selectedIn(lists: readonly (Element | null | undefined)[], outside?: Element | null): Element | null {
-  for (const list of lists)
-    for (const el of list?.querySelectorAll(SELECTED) ?? []) if (!outside?.contains(el) && el.getClientRects().length > 0) return el;
+/** The selected entry of `list` that is drawn, `outside` of a part of it. */
+export function selectedIn(list: Element | null | undefined, outside?: Element | null): Element | null {
+  for (const el of list?.querySelectorAll(SELECTED) ?? []) if (!outside?.contains(el) && el.getClientRects().length > 0) return el;
   return null;
 }
 
@@ -162,3 +174,7 @@ export function sideOfNext(...entries: (() => Element | null)[]): () => Side | n
     return null;
   };
 }
+
+/** `sideOfNext` for the selected entries of these lists. */
+export const sideOfSelected = (...lists: (RefObject<Element | null> | (() => Element | null))[]) =>
+  sideOfNext(...lists.map((list) => () => selectedIn(typeof list === "function" ? list() : list.current)));

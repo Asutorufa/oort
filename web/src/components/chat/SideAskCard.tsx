@@ -1,5 +1,5 @@
 import { motion, useDragControls } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { errorText } from "../../api";
 import { sideAsk } from "../../api/sideAsk";
@@ -93,10 +93,11 @@ export function SideAskCard({
     };
   }, [onClose]);
 
-  useEffect(() => {
-    fromPress(card.current);
-    card.current?.focus();
-  }, []);
+  useLayoutEffect(() => {
+    // A sheet comes up from the edge.
+    if (!sheet) fromPress(card.current);
+  }, [sheet]);
+  useEffect(() => card.current?.focus(), []);
 
   const text = answer.trim();
   return createPortal(

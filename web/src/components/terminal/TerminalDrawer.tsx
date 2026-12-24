@@ -18,7 +18,7 @@ import {
 } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { unfold } from "../../lib/motion";
-import { selectedIn, sideOfNext, slidePane } from "../../lib/paneSlide";
+import { sideOfSelected, slidePane } from "../../lib/paneSlide";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
 import { TermTabSwitcher } from "./TermTabSwitcher";
@@ -160,7 +160,7 @@ export default function TerminalDrawer({
   /** Another tab was picked: its terminal slides in from that side. */
   const showTab = (termId: string) => {
     if (termId === active) return;
-    slidePane({ pane: () => bodyRef.current, side: sideOfNext(() => selectedIn([tabsRef.current])), change: () => setActive(termId) });
+    slidePane({ pane: () => bodyRef.current, side: sideOfSelected(tabsRef), change: () => setActive(termId) });
   };
   const panes = useRef(new Map<string, TerminalPaneHandle>());
 

@@ -66,9 +66,9 @@
 .mc-quota .acp-quota.is-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--text-primary); }
 .mc-quota .acp-quota.is-danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--text-primary); }
 /* oort-segmented-track / -item */
-.mission .segmented { padding: 2px; gap: 2px; border-radius: 10px; background: color-mix(in srgb, var(--bg-muted) 80%, transparent); }
+.mission .segmented { padding: 2px; gap: 2px; border-radius: 10px; background: var(--seg-track, color-mix(in srgb, var(--bg-muted) 80%, transparent)); }
 .mission .segmented.sm button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; }
-.mission .segmented-pill { border-radius: 8px; background: var(--bg-canvas); box-shadow: var(--shadow-xs); }
+.mission .segmented-pill { border-radius: 8px; background: var(--seg-pill, var(--bg-canvas)); box-shadow: var(--seg-pill-shadow, var(--shadow-xs)); }
 
 .mc-strip { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .mc-strip::-webkit-scrollbar { display: none; }
