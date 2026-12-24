@@ -54,6 +54,10 @@ pub struct ProviderRecord {
     /// Vendor preset identity, orthogonal to wire protocol (`kind`).
     #[serde(default)]
     pub vendor: oort_llm::Vendor,
+    /// The models.dev provider, when it is not one of the [`oort_llm::Vendor`]s (`vendor` is then
+    /// `Custom`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<String>,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     pub default_model: String,
@@ -74,6 +78,23 @@ pub struct ProviderRecord {
     /// Unix milliseconds.
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl ProviderRecord {
+    /// What the vendor is called in storage, the API and the usage ledger.
+    pub fn vendor_id(&self) -> &str {
+        self.catalog_id
+            .as_deref()
+            .unwrap_or_else(|| self.vendor.as_str())
+    }
+
+    /// Reads a [`Self::vendor_id`] back: `(vendor, catalog_id)`.
+    pub fn parse_vendor(id: &str) -> (oort_llm::Vendor, Option<String>) {
+        match oort_llm::Vendor::parse(id) {
+            Some(vendor) => (vendor, None),
+            None => (oort_llm::Vendor::Custom, Some(id.to_string())),
+        }
+    }
 }
 
 /// How readily a session answers with `render_widget` cards.

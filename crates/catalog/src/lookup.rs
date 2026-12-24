@@ -35,26 +35,32 @@ pub fn is_variant_of(model: &str, base: &str) -> bool {
     !is_minor_version
 }
 
+/// The model named `id`, or the one it is a variant of. Names are lowercase.
+fn best<'a>(id: &str, models: impl Iterator<Item = (String, &'a Model)>) -> Option<&'a Model> {
+    let mut best: Option<(usize, &Model)> = None;
+    for (name, model) in models {
+        if name == id {
+            return Some(model);
+        }
+        if is_variant_of(id, &name) && best.is_none_or(|(len, _)| name.len() > len) {
+            best = Some((name.len(), model));
+        }
+    }
+    best.map(|(_, m)| m)
+}
+
 impl Provider {
     /// The entry of `id`, or of the model it is a variant of.
     pub fn model(&self, id: &str) -> Option<&Model> {
         let id = id.trim();
         let id = id.strip_prefix("models/").unwrap_or(id);
-        if let Some(m) = self.models.get(id) {
-            return Some(m);
-        }
-        let id = id.to_ascii_lowercase();
-        let mut best: Option<(usize, &Model)> = None;
-        for (name, model) in &self.models {
-            let name = name.to_ascii_lowercase();
-            if name == id {
-                return Some(model);
-            }
-            if is_variant_of(&id, &name) && best.is_none_or(|(len, _)| name.len() > len) {
-                best = Some((name.len(), model));
-            }
-        }
-        best.map(|(_, m)| m)
+        self.models.get(id).or_else(|| {
+            let names = self.models.iter();
+            best(
+                &id.to_ascii_lowercase(),
+                names.map(|(name, m)| (name.to_ascii_lowercase(), m)),
+            )
+        })
     }
 }
 
@@ -64,14 +70,35 @@ impl Catalog {
         self.provider(provider)?.model(model)
     }
 
+    /// The list price of a model.
     pub fn cost(&self, provider: &str, model: &str) -> Option<Cost> {
-        self.model(provider, model)?.cost
+        match self.model(provider, model) {
+            Some(m) => m.cost,
+            None => self.retired(provider, model)?.cost,
+        }
+    }
+
+    /// models.dev drops a maker's models before its API does. Gateways that charge the maker's
+    /// price list them longer, as `anthropic/claude-sonnet-4.5`.
+    fn retired(&self, maker: &str, model: &str) -> Option<&Model> {
+        if !["anthropic", "openai", "google"].contains(&maker) {
+            return None;
+        }
+        let id = model.trim().to_ascii_lowercase().replace('.', "-");
+        ["openrouter", "vercel"].iter().find_map(|gateway| {
+            let models = self.provider(gateway)?.models.iter();
+            let own = models.filter_map(|(name, m)| {
+                let name = name.strip_prefix(maker)?.strip_prefix('/')?;
+                Some((name.to_ascii_lowercase().replace('.', "-"), m))
+            });
+            best(&id, own)
+        })
     }
 
     /// The limits of a model, also when only its maker lists it.
     pub fn limit(&self, provider: Option<&str>, model: &str) -> Option<Limit> {
         provider
-            .and_then(|p| self.model(p, model))
+            .and_then(|p| self.model(p, model).or_else(|| self.retired(p, model)))
             .or_else(|| self.by_maker(model))
             .map(|m| m.limit)
     }

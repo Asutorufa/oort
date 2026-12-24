@@ -39,7 +39,8 @@ pub struct ProviderView {
     pub id: String,
     pub name: String,
     pub kind: ProviderKind,
-    pub vendor: Vendor,
+    /// A built-in vendor or a models.dev provider id.
+    pub vendor: String,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     pub api_key_source: SecretSource,
@@ -60,7 +61,7 @@ impl From<&ProviderRecord> for ProviderView {
             id: p.id.clone(),
             name: p.name.clone(),
             kind: p.kind,
-            vendor: p.vendor,
+            vendor: p.vendor_id().to_string(),
             base_url: p.base_url.clone(),
             api_key: p.api_key.as_deref().map(secret::mask),
             api_key_source: secret::source(p.api_key.as_deref()),
@@ -81,7 +82,8 @@ impl From<&ProviderRecord> for ProviderView {
 pub struct ProviderInput {
     pub name: Option<String>,
     pub kind: Option<ProviderKind>,
-    pub vendor: Option<Vendor>,
+    /// A built-in vendor or a models.dev provider id.
+    pub vendor: Option<String>,
     pub base_url: Option<String>,
     /// Empty, missing or the masked value: keep the stored key.
     pub api_key: Option<String>,
@@ -107,6 +109,21 @@ fn default_vendor_for_kind(kind: ProviderKind) -> Vendor {
     }
 }
 
+/// Any provider of the catalog may be named; its endpoint is still the caller's to give.
+fn parse_vendor(id: &str) -> Result<(Vendor, Option<String>), ApiError> {
+    let (vendor, catalog_id) = ProviderRecord::parse_vendor(id.trim());
+    if let Some(id) = &catalog_id
+        && oort_catalog::current().provider(id).is_none()
+    {
+        return Err(ApiError::BadRequest(format!("unknown vendor `{id}`")));
+    }
+    Ok((vendor, catalog_id))
+}
+
+fn catalog_url(catalog_id: &Option<String>) -> Option<String> {
+    crate::catalog::base_url(catalog_id.as_deref()?)
+}
+
 fn normalize_extra_body(v: Option<Value>) -> Result<Option<Value>, ApiError> {
     match v {
         None | Some(Value::Null) => Ok(None),
@@ -124,12 +141,17 @@ impl ProviderInput {
         let kind = self
             .kind
             .ok_or_else(|| ApiError::BadRequest("`kind` is required".into()))?;
+        let (vendor, catalog_id) = match &self.vendor {
+            Some(id) => parse_vendor(id)?,
+            None => (default_vendor_for_kind(kind), None),
+        };
         let rec = ProviderRecord {
             id: new_id(),
             name: required(self.name, "name")?,
             kind,
-            vendor: self.vendor.unwrap_or_else(|| default_vendor_for_kind(kind)),
-            base_url: merge_opt(None, self.base_url),
+            base_url: merge_opt(None, self.base_url).or_else(|| catalog_url(&catalog_id)),
+            vendor,
+            catalog_id,
             api_key: secret::merge(None, self.api_key.as_deref()),
             default_model: self.default_model.unwrap_or_default().trim().to_string(),
             extra_headers: secret::merge_map(&BTreeMap::new(), self.extra_headers.as_ref()),
@@ -159,6 +181,11 @@ impl ProviderInput {
             Some(v) => normalize_extra_body(Some(v))?,
             None => cur.extra_body.clone(),
         };
+        let (vendor, catalog_id) = match &self.vendor {
+            // Also one that has left the catalog since.
+            Some(id) if id != cur.vendor_id() => parse_vendor(id)?,
+            _ => (cur.vendor, cur.catalog_id.clone()),
+        };
         let rec = ProviderRecord {
             id: cur.id.clone(),
             name: match self.name {
@@ -166,8 +193,10 @@ impl ProviderInput {
                 None => cur.name.clone(),
             },
             kind: cur.kind,
-            vendor: self.vendor.unwrap_or(cur.vendor),
-            base_url: merge_opt(cur.base_url.clone(), self.base_url),
+            base_url: merge_opt(cur.base_url.clone(), self.base_url)
+                .or_else(|| catalog_url(&catalog_id)),
+            vendor,
+            catalog_id,
             api_key: secret::merge(cur.api_key.as_deref(), self.api_key.as_deref()),
             default_model: self
                 .default_model
@@ -221,6 +250,12 @@ fn validate_provider(p: &ProviderRecord) -> Result<(), ApiError> {
         return Err(ApiError::BadRequest(
             "openai_compatible providers need a base_url".into(),
         ));
+    }
+    // The protocol's default host is another vendor's.
+    if let (Some(id), None) = (&p.catalog_id, &p.base_url) {
+        return Err(ApiError::BadRequest(format!(
+            "vendor `{id}` needs a base_url"
+        )));
     }
     Ok(())
 }
@@ -873,118 +908,4 @@ impl SkillInput {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn provider_views_mask_and_updates_keep_secrets() {
-        let rec = ProviderInput {
-            name: Some("g".into()),
-            kind: Some(ProviderKind::Gemini),
-            api_key: Some("AIzaSyD-0123456789-9x2Q".into()),
-            extra_headers: Some(BTreeMap::from([
-                ("x-api-key".into(), "supersecretvalue1234".into()),
-                ("x-org".into(), "acme".into()),
-            ])),
-            ..Default::default()
-        }
-        .create()
-        .unwrap();
-        let view = ProviderView::from(&rec);
-        assert_eq!(view.api_key.as_deref(), Some("AIza…9x2Q"));
-        assert_eq!(view.api_key_source, SecretSource::Inline);
-        assert_eq!(view.extra_headers["x-api-key"], "supe…1234");
-        assert_eq!(view.extra_headers["x-org"], "acme");
-        let json = serde_json::to_string(&view).unwrap();
-        assert!(!json.contains("0123456789") && !json.contains("supersecret"));
-
-        // Echo the view back (what a form does) with one change: secrets survive.
-        let updated = ProviderInput {
-            api_key: view.api_key.clone(),
-            extra_headers: Some(view.extra_headers.clone()),
-            default_model: Some("gemini-2.5-flash".into()),
-            ..Default::default()
-        }
-        .apply(&rec)
-        .unwrap();
-        assert_eq!(updated.api_key, rec.api_key);
-        assert_eq!(updated.extra_headers, rec.extra_headers);
-        assert_eq!(updated.default_model, "gemini-2.5-flash");
-        assert!(updated.updated_at > rec.updated_at);
-
-        // Empty keeps, env reference replaces and is shown unmasked.
-        let kept = ProviderInput {
-            api_key: Some(String::new()),
-            ..Default::default()
-        }
-        .apply(&rec)
-        .unwrap();
-        assert_eq!(kept.api_key, rec.api_key);
-        let env = ProviderInput {
-            api_key: Some("env:GEMINI_API_KEY".into()),
-            ..Default::default()
-        }
-        .apply(&rec)
-        .unwrap();
-        let v = ProviderView::from(&env);
-        assert_eq!(v.api_key.as_deref(), Some("env:GEMINI_API_KEY"));
-        assert_eq!(v.api_key_source, SecretSource::Env);
-
-        let err = ProviderInput {
-            kind: Some(ProviderKind::Openai),
-            ..Default::default()
-        }
-        .apply(&rec)
-        .unwrap_err();
-        assert!(err.to_string().contains("kind"));
-    }
-
-    #[test]
-    fn mcp_validation_and_token_merge() {
-        let rec = McpServerInput {
-            name: Some("remote".into()),
-            transport: Some(McpTransportKind::StreamableHttp),
-            url: Some("http://localhost:9/mcp".into()),
-            auth: Some(AuthInput::Bearer {
-                token: Some("tok-0123456789abcdef".into()),
-            }),
-            ..Default::default()
-        }
-        .create()
-        .unwrap();
-        let McpServerView { auth, .. } = McpServerView::from(&rec);
-        let AuthView::Bearer { token, .. } = auth else {
-            panic!()
-        };
-        assert_eq!(token, "tok-…cdef");
-        let kept = McpServerInput {
-            auth: Some(AuthInput::Bearer { token: Some(token) }),
-            ..Default::default()
-        }
-        .apply(&rec)
-        .unwrap();
-        assert_eq!(kept.auth, rec.auth);
-
-        for bad in [
-            McpServerInput {
-                name: Some("bad name".into()),
-                transport: Some(McpTransportKind::Stdio),
-                command: Some("x".into()),
-                ..Default::default()
-            },
-            McpServerInput {
-                name: Some("a__b".into()),
-                transport: Some(McpTransportKind::Stdio),
-                command: Some("x".into()),
-                ..Default::default()
-            },
-            McpServerInput {
-                name: Some("nocmd".into()),
-                transport: Some(McpTransportKind::Stdio),
-                ..Default::default()
-            },
-        ] {
-            assert!(bad.create().is_err());
-        }
-    }
-}
+mod tests;

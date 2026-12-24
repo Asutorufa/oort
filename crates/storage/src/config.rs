@@ -13,13 +13,13 @@ use sqlx::{QueryBuilder, Row, Sqlite};
 use crate::{SqliteSessionStore, backend, classify, found, from_json, from_json_opt, to_json};
 
 pub(crate) fn provider_from_row(r: &SqliteRow) -> Result<ProviderRecord, StoreError> {
-    let vendor_str: String = r.get("vendor");
-    let vendor = oort_agent::Vendor::parse(&vendor_str).unwrap_or(oort_agent::Vendor::Custom);
+    let (vendor, catalog_id) = ProviderRecord::parse_vendor(r.get("vendor"));
     Ok(ProviderRecord {
         id: r.get("id"),
         name: r.get("name"),
         kind: ProviderKind::parse(r.get("kind"))?,
         vendor,
+        catalog_id,
         base_url: r.get("base_url"),
         api_key: r.get("api_key"),
         default_model: r.get("default_model"),
@@ -165,7 +165,7 @@ where
     .bind(&p.id)
     .bind(&p.name)
     .bind(p.kind.as_str())
-    .bind(p.vendor.as_str())
+    .bind(p.vendor_id())
     .bind(&p.base_url)
     .bind(&p.api_key)
     .bind(&p.default_model)
@@ -203,7 +203,7 @@ where
     )
     .bind(&p.name)
     .bind(p.kind.as_str())
-    .bind(p.vendor.as_str())
+    .bind(p.vendor_id())
     .bind(&p.base_url)
     .bind(&p.api_key)
     .bind(&p.default_model)

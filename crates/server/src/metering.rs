@@ -30,6 +30,8 @@ pub struct Meter {
     pub is_subagent: bool,
     pub provider_id: Option<String>,
     pub vendor: String,
+    /// See [`LlmUsageRecord::base_url`].
+    pub base_url: Option<String>,
     pub kind: ProviderKind,
     /// The model of requests that do not name one (the client's default).
     pub model: String,
@@ -174,6 +176,7 @@ impl Call {
             is_subagent: self.meter.is_subagent,
             provider_id: self.meter.provider_id.clone(),
             vendor: self.meter.vendor.clone(),
+            base_url: self.meter.base_url.clone(),
             model: self.model.clone(),
             purpose: self.purpose,
             tokens: TokenCounts::from_usage(&usage, self.meter.kind),

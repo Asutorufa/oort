@@ -8,6 +8,7 @@ description = "SQLite session persistence for oort-agent"
 
 [dependencies]
 oort-agent = { path = "../agent" }
+oort-catalog = { path = "../catalog" }
 oort-llm = { path = "../llm" }
 async-trait = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

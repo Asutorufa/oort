@@ -116,8 +116,13 @@ async fn insert_usage(
     };
     let (cost, saved) = match call.reported_cost_usd {
         Some(c) => (c.max(0.0), 0.0),
-        None => pricing::resolve(overrides, &call.vendor, &call.model)
-            .map_or((0.0, 0.0), |p| pricing::cost(p, call.tokens)),
+        None => pricing::resolve(
+            overrides,
+            &call.vendor,
+            call.base_url.as_deref(),
+            &call.model,
+        )
+        .map_or((0.0, 0.0), |p| pricing::cost(p, call.tokens)),
     };
     let t = call.tokens;
     sqlx::query(
@@ -165,8 +170,10 @@ async fn reprice(conn: &mut SqliteConnection, pattern: &str) -> Result<(), Store
         updated_at: None,
     };
     let rows = sqlx::query(
-        "SELECT id, vendor, model, input_tokens, cached_input_tokens, cache_write_tokens, \
-         output_tokens, thinking_tokens FROM usage_ledger WHERE vendor != 'acp'",
+        "SELECT u.id, u.vendor, u.model, u.input_tokens, u.cached_input_tokens, \
+         u.cache_write_tokens, u.output_tokens, u.thinking_tokens, p.base_url \
+         FROM usage_ledger u LEFT JOIN providers p ON p.id = u.provider_id \
+         WHERE u.vendor != 'acp'",
     )
     .fetch_all(&mut *conn)
     .await
@@ -177,7 +184,8 @@ async fn reprice(conn: &mut SqliteConnection, pattern: &str) -> Result<(), Store
             continue;
         }
         let vendor: String = r.get("vendor");
-        let (cost, saved) = pricing::resolve(&overrides, &vendor, &model)
+        let base_url: Option<String> = r.get("base_url");
+        let (cost, saved) = pricing::resolve(&overrides, &vendor, base_url.as_deref(), &model)
             .map_or((0.0, 0.0), |p| pricing::cost(p, tokens_of(&r)));
         sqlx::query(
             "UPDATE usage_ledger SET estimated_cost_usd = ?, cache_saved_usd = ? WHERE id = ?",
@@ -237,13 +245,16 @@ pub(crate) async fn backfill(store: &SqliteSessionStore) -> Result<(), StoreErro
     .fetch_all(&mut *tx)
     .await
     .map_err(backend)?;
-    let providers: BTreeMap<String, (String, String)> =
-        sqlx::query("SELECT id, vendor, kind FROM providers")
+    let providers: BTreeMap<String, (String, String, Option<String>)> =
+        sqlx::query("SELECT id, vendor, kind, base_url FROM providers")
             .fetch_all(&mut *tx)
             .await
             .map_err(backend)?
             .iter()
-            .map(|r| (r.get("id"), (r.get("vendor"), r.get("kind"))))
+            .map(|r| {
+                let provider = (r.get("vendor"), r.get("kind"), r.get("base_url"));
+                (r.get("id"), provider)
+            })
             .collect();
     let overrides = load_overrides(&mut tx).await?;
     for r in rows {
@@ -257,11 +268,11 @@ pub(crate) async fn backfill(store: &SqliteSessionStore) -> Result<(), StoreErro
         let config = json(r.get("config_json"));
         let provider_id = config["provider_id"].as_str().map(str::to_string);
         let legacy: String = r.get("session_provider");
-        let (vendor, kind) = provider_id
+        let (vendor, kind, base_url) = provider_id
             .as_ref()
             .and_then(|id| providers.get(id))
             .cloned()
-            .unwrap_or_else(|| (legacy_vendor(&legacy).into(), legacy.clone()));
+            .unwrap_or_else(|| (legacy_vendor(&legacy).into(), legacy.clone(), None));
         let kind = ProviderKind::parse(&kind).unwrap_or(ProviderKind::Openai);
         let model = json(r.get("request_json"))["model"]
             .as_str()
@@ -273,6 +284,7 @@ pub(crate) async fn backfill(store: &SqliteSessionStore) -> Result<(), StoreErro
             is_subagent: false,
             provider_id,
             vendor,
+            base_url,
             model,
             purpose: CallPurpose::Turn,
             tokens: TokenCounts::from_usage(&usage, kind),
@@ -600,7 +612,7 @@ impl AnalyticsStore for SqliteSessionStore {
                     0.0
                 },
                 has_pricing: vendor == ACP_VENDOR
-                    || pricing::resolve(&overrides, &vendor, &model).is_some(),
+                    || pricing::resolve(&overrides, &vendor, None, &model).is_some(),
                 model,
                 vendor,
             })

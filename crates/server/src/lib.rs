@@ -18,6 +18,7 @@ pub mod bots;
 pub mod canvas;
 pub mod canvas_file;
 pub mod canvas_preview;
+pub mod catalog;
 pub mod channels;
 pub mod codex_app_server;
 pub mod commands;

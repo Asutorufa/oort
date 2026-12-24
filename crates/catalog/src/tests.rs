@@ -227,6 +227,19 @@ fn models_are_found_under_the_names_they_go_by() {
 }
 
 #[test]
+fn prices() {
+    let c = Catalog::bundled().unwrap();
+    let input = |provider, model| c.cost(provider, model).map(|p| p.input);
+    assert_eq!(input("anthropic", "claude-opus-5-6"), Some(4.0));
+    // No longer listed by the maker.
+    assert_eq!(input("anthropic", "claude-sonnet-4-5-20250929"), Some(3.0));
+    assert_eq!(input("openai", "gpt-5-mini-2025-08-07"), Some(0.25));
+    assert_eq!(input("openai", "gpt-5.99"), None);
+    // Regions have their own.
+    assert_ne!(input("zai", "glm-5.3"), input("zhipuai", "glm-5.3"));
+}
+
+#[test]
 fn thinking_levels() {
     use Level::*;
     let c = Catalog::bundled().unwrap();

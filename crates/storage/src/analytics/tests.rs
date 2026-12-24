@@ -36,6 +36,7 @@ fn call(session_id: Option<&str>, at: &str) -> LlmUsageRecord {
         is_subagent: false,
         provider_id: None,
         vendor: "anthropic".into(),
+        base_url: None,
         model: "claude-sonnet-4-5".into(),
         purpose: CallPurpose::Turn,
         tokens: TokenCounts {
@@ -239,6 +240,51 @@ async fn price_changes_reprice_recorded_calls_on_request() {
         0.0
     );
     assert!(store.delete_pricing("house-model", true).await.is_err());
+}
+
+/// The ledger does not say which region a call went to; its provider does.
+#[tokio::test]
+async fn a_region_keeps_its_price_when_calls_are_repriced() {
+    let store = SqliteSessionStore::in_memory().await.unwrap();
+    let at = "2026-11-10T03:00:00Z";
+    let china = "https://open.bigmodel.cn/api/paas/v4";
+    sqlx::query(
+        "INSERT INTO providers (id, name, kind, vendor, base_url, default_model, \
+         extra_headers_json, created_at, updated_at) \
+         VALUES ('p', 'GLM', 'openai_compatible', 'zai', ?, 'glm-5.3', '{}', 0, 0)",
+    )
+    .bind(china)
+    .execute(store.pool())
+    .await
+    .unwrap();
+    let mut record = call(None, at);
+    record.provider_id = Some("p".into());
+    record.vendor = "zai".into();
+    record.model = "glm-5.3".into();
+    record.base_url = Some(china.into());
+    store.record_llm_call(&record).await.unwrap();
+    let cost = async || {
+        let report = store.usage_report(query(at, 0)).await.unwrap();
+        report.summary.cost_usd
+    };
+    let booked = cost().await;
+    let price = |url| crate::pricing::resolve(&[], "zai", url, "glm-5.3").unwrap();
+    let of = |url| crate::pricing::cost(price(url), record.tokens).0;
+    assert!((booked - of(Some(china))).abs() < 1e-9);
+    assert!((booked - of(None)).abs() > 1e-6);
+
+    let free = PricingOverride {
+        model_pattern: "glm-5.3".into(),
+        input_per_m: Some(0.0),
+        cached_input_per_m: None,
+        cache_write_per_m: None,
+        output_per_m: None,
+        updated_at: None,
+    };
+    store.put_pricing(&free, true).await.unwrap();
+    assert_eq!(cost().await, 0.0);
+    store.delete_pricing("glm-5.3", true).await.unwrap();
+    assert!((cost().await - booked).abs() < 1e-9);
 }
 
 #[tokio::test]

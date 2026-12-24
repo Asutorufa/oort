@@ -90,6 +90,7 @@ pub async fn book_turn(
         is_subagent: false,
         provider_id: agent.as_ref().map(|a| a.id.clone()),
         vendor: oort_storage::analytics::ACP_VENDOR.into(),
+        base_url: None,
         model: agent
             .map(|a| a.name)
             // Same label as before #176 so ledger rows of deleted agents keep grouping together.

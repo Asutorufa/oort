@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use oort_server::catalog::CatalogSync;
 use oort_server::config::Cli;
 use oort_server::registry::DesktopRuntimeState;
 use oort_server::{Protocols, Registry, ServerConfig, SessionManager, router, serve};
@@ -125,12 +126,16 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
             .with_workspace_upload_max_bytes(cfg.workspace_upload_max_bytes)
             .with_plugin_dir(cfg.plugin_dir.clone())
             .with_reviewer_model_dir(cfg.reviewer_model_dir.clone())
+            .with_catalog(CatalogSync::new(cfg.catalog_dir.clone(), &cfg.catalog_url))
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {
                 // Opt-in for trusted local setups; private targets are refused by default (SSRF).
                 allow_private: cfg.web_fetch_allow_private,
                 ..Default::default()
             }),
     );
+    // Before anything is priced or asked to think; newer ones are fetched in the background.
+    registry.catalog.load().await;
+    registry.catalog.spawn();
     registry.reload_sandbox().await;
     tracing::info!(dirs = ?cfg.skill_dirs, redirect_uri = %registry.oauth.redirect_uri(), "skills and OAuth configured");
     if let Some(path) = &cfg.mcp_config {

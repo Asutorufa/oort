@@ -28,6 +28,7 @@ oort-approval-rules = { path = "../approval-rules" }
 oort-channels = { path = "../channels" }
 oort-codex-app-server = { path = "../codex-app-server" }
 oort-agent = { path = "../agent" }
+oort-catalog = { path = "../catalog" }
 oort-llm = { path = "../llm" }
 oort-lsp = { path = "../lsp" }
 oort-mcp = { path = "../mcp" }
@@ -49,6 +50,7 @@ base64 = "0.22"
 chrono = { workspace = true }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
+flate2 = "1"
 futures-util = { workspace = true }
 hmac = "0.12"
 hyper = { version = "1", features = ["server", "http1", "http2"] }

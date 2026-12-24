@@ -7,6 +7,7 @@ fn provider(id: &str, name: &str) -> ProviderRecord {
         name: name.into(),
         kind: ProviderKind::Gemini,
         vendor: oort_agent::Vendor::Gemini,
+        catalog_id: None,
         base_url: None,
         api_key: Some("env:GEMINI_API_KEY".into()),
         default_model: "gemini-2.5-flash".into(),

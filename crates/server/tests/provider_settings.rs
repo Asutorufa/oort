@@ -441,3 +441,52 @@ async fn web_search_is_offered_once_and_its_key_stays_masked() {
     assert!(test["error"].as_str().unwrap().contains("turned off"));
     s.stop().await;
 }
+
+/// A vendor only the models.dev catalog knows keeps its id and gets its endpoint once.
+#[tokio::test]
+async fn a_catalog_vendor_is_saved_with_its_endpoint_and_keeps_its_id() {
+    let s = server("prov-catalog").await;
+    let list = s.get("/catalog/vendors").await;
+    // Tests never go online.
+    assert_eq!(list["online"], false);
+    assert_eq!(list["checked_at"], Value::Null);
+    let vendors = list["vendors"].as_array().unwrap();
+    let vendor = |id: &str| vendors.iter().find(|v| v["id"] == id);
+    assert!(vendor("anthropic").is_none(), "built in");
+    let groq = vendor("groq").unwrap();
+    assert_eq!(groq["kinds"][0], "openai_compatible");
+    assert_eq!(groq["env"], "GROQ_API_KEY");
+
+    let body = json!({ "name": "G", "kind": "openai_compatible", "vendor": "groq",
+                       "api_key": "k", "default_model": "m" });
+    let made = s.ok("POST", "/providers", Some(body)).await;
+    assert_eq!(made["vendor"], "groq");
+    assert_eq!(made["base_url"], groq["base_url"]);
+    let path = format!("/providers/{}", made["id"].as_str().unwrap());
+    let edit = json!({ "name": "G2", "base_url": "https://proxy.example/v1" });
+    s.ok("PUT", &path, Some(edit)).await;
+    let saved = s.get(&path).await;
+    assert_eq!(
+        (&saved["vendor"], &saved["base_url"]),
+        (&json!("groq"), &json!("https://proxy.example/v1"))
+    );
+
+    let bad = json!({ "name": "X", "kind": "openai_compatible", "vendor": "no-such-vendor",
+                      "base_url": "https://x.example/v1", "default_model": "m" });
+    assert_eq!(s.send("POST", "/providers", Some(bad)).await.status(), 400);
+
+    let models = s.get("/catalog/models?vendor=gemini").await;
+    let models = models.as_array().unwrap();
+    assert!(
+        models
+            .iter()
+            .any(|m| m["context_window"].as_u64() > Some(200_000))
+    );
+    assert_eq!(
+        s.send("GET", "/catalog/vendors/groq/logo", None)
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(s.send("POST", "/catalog/refresh", None).await.status(), 502);
+}
