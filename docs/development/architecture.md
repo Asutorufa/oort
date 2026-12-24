@@ -26,6 +26,7 @@ oort-widgets        → oort-agent
 oort-terminal       → oort-agent, oort-tools
 oort-workbench      → oort-lsp, oort-tools
 oort-stickers       → oort-agent, oort-llm, oort-plugins, oort-storage
+oort-proactive      → oort-channels, oort-storage
 oort-project-docs   → oort-agent, oort-llm, oort-storage, oort-tools
 oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray   (stand alone)
 ```
@@ -73,6 +74,7 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
 - [`crates/terminal`](../../crates/terminal) (`oort-terminal`): PTY terminals, local and over SSH, with scrollback and attach
 - [`crates/workbench`](../../crates/workbench) (`oort-workbench`): What the workspace pane does: file edits, search, git and language servers over a session's folders
 - [`crates/stickers`](../../crates/stickers) (`oort-stickers`): Sticker catalog, packs (the built-in one included), markers, tagging, Telegram import and the sticker tools
+- [`crates/proactive`](../../crates/proactive) (`oort-proactive`): When a bot may write to a chat first (#293): limits, quiet hours and backing off
 - [`crates/project-docs`](../../crates/project-docs) (`oort-project-docs`): Project knowledge base: text extraction (PDF included), chunking, ingestion and its tools
 
 These crates have their own error type, which `crates/server/src/api/error.rs` turns into an HTTP answer. HTTP handlers and everything that needs the `SessionManager` or the `Registry` stay in the server. SSH and Git worktrees stay in `oort-tools`: its workspace tools and sandbox use both, so separate crates would depend on each other.

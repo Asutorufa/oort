@@ -238,6 +238,12 @@ impl SessionManager {
                 "message seq {seq} is not a user message"
             )));
         }
+        let tags = self.registry.proactive.message_tags(id).await?;
+        if tags.contains_key(&seq) {
+            return Err(ApiError::BadRequest(format!(
+                "message seq {seq} was sent by the bot"
+            )));
+        }
         if seq > 0 && !oort_agent::compact::is_turn_boundary(all_msgs, seq) {
             return Err(ApiError::BadRequest(
                 "cannot edit in the middle of a tool call".into(),

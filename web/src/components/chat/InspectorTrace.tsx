@@ -114,13 +114,13 @@ function TraceDoc({ d, onInspect }: { d: SessionDetail; onInspect: (t: TurnUsage
       flush(key);
       if (p.kind === "text" && p.text.trim()) {
         flow.push(
-          m.role === "user" ? (
+          m.role === "user" && !m.tag ? (
             <div key={key} className="trace-prompt">
               <Markdown text={p.text} />
             </div>
           ) : (
             <div key={key} className="trace-answer">
-              <Markdown text={p.text} />
+              <Markdown text={m.tag?.text ?? p.text} />
             </div>
           ),
         );

@@ -14,6 +14,7 @@ import { collapse, instantCollapse, tap } from "../../lib/motion";
 import { BOT_GROUPS, botFolders, botName, withPrimary, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
 import { BotAvatarPicker, EMOJIS } from "./BotAvatarPicker";
 import { BotFolders } from "./BotFolders";
+import { BotOutreach } from "./BotOutreach";
 import type { RosterData } from "./BotRosterView";
 import { chatWith } from "./chatWith";
 
@@ -387,6 +388,8 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
             )}
             <p className="muted">{t("bots.bindingHint")}</p>
           </section>
+
+          {bot && <BotOutreach key={bot.id} bot={bot} />}
         </div>
       </div>
       <AnimatePresence>

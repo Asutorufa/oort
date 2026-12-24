@@ -212,6 +212,18 @@ pub struct Registry {
     pub automation: Arc<dyn SessionAutomationStore>,
     /// Web Notification Center and IM channels (#98).
     pub channels: Arc<crate::channels::ChannelHub>,
+    /// Proactive outreach (#293): what bots sent by themselves.
+    pub proactive: Arc<dyn oort_storage::proactive::ProactiveStore>,
+    /// What they mean to come back to.
+    pub followups: Arc<dyn oort_storage::proactive::FollowUpStore>,
+    /// What each keeps from one look to the next.
+    pub bot_state: Arc<dyn oort_storage::proactive::BotStateStore>,
+    /// What they go over at night.
+    pub dreams: Arc<dyn oort_storage::proactive::DreamStore>,
+    /// Those deciding right now what to write.
+    pub(crate) decisions: Arc<crate::proactive::Decisions>,
+    /// When they may, and how it went.
+    pub outreach: Arc<dyn oort_storage::proactive::OutreachStore>,
     /// Limits of the autonomous runs going on now.
     pub unattended: Arc<crate::automation::guard::Guards>,
     /// `--public-url`, when given.
@@ -264,6 +276,11 @@ pub trait Stores:
     + oort_storage::notifications::NotificationStore
     + oort_storage::notifications::ChannelStore
     + oort_storage::mcp_skills::McpSkillApprovalStore
+    + oort_storage::proactive::ProactiveStore
+    + oort_storage::proactive::OutreachStore
+    + oort_storage::proactive::FollowUpStore
+    + oort_storage::proactive::BotStateStore
+    + oort_storage::proactive::DreamStore
     + 'static
 {
 }
@@ -296,6 +313,11 @@ impl<
         + oort_storage::notifications::NotificationStore
         + oort_storage::notifications::ChannelStore
         + oort_storage::mcp_skills::McpSkillApprovalStore
+        + oort_storage::proactive::ProactiveStore
+        + oort_storage::proactive::OutreachStore
+        + oort_storage::proactive::FollowUpStore
+        + oort_storage::proactive::BotStateStore
+        + oort_storage::proactive::DreamStore
         + 'static,
 > Stores for T
 {
@@ -414,6 +436,8 @@ pub struct ToolSelection<'a> {
     /// The provider searches the web itself (its server-side `web_search` is on): the built-in
     /// `web_search` is not offered beside it (#262).
     pub native_web_search: bool,
+    /// What a bot's session can do about writing to its chat first (#293).
+    pub outreach: crate::proactive::tools::Offer,
 }
 
 pub(super) fn secret_err(e: SecretError) -> ApiError {
@@ -480,6 +504,12 @@ impl Registry {
             triggers: store.clone(),
             trigger_queue: Default::default(),
             automation: store.clone(),
+            proactive: store.clone(),
+            outreach: store.clone(),
+            followups: store.clone(),
+            bot_state: store.clone(),
+            dreams: store.clone(),
+            decisions: Arc::default(),
             unattended: Arc::new(crate::automation::guard::Guards::new(store.clone())),
             channels: Arc::new(crate::channels::ChannelHub::new(
                 store.clone(),

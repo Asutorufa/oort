@@ -367,8 +367,8 @@ pub(super) async fn asked(
         session_id: Some(session),
         payload: json!({ "request_id": id, "source": request.source,
             "session_title": session_title }),
-        turn_secs: None,
         actions: actions(&id, &request),
+        ..Default::default()
     };
     notify(m, n).await;
 }

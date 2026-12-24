@@ -115,6 +115,9 @@ impl SessionStore for SqliteSessionStore {
         for (i, cp) in state.checkpoints().iter().enumerate() {
             insert_compaction(&mut tx, &id, i as u32 + 1, cp).await?;
         }
+        if let Some(from) = &meta.lineage.forked_from {
+            crate::proactive::copy_tags(&mut tx, from, &id).await?;
+        }
         tx.commit().await.map_err(backend)?;
         Ok(id)
     }
@@ -784,14 +787,18 @@ impl SessionStore for SqliteSessionStore {
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
-        sqlx::query(
-            "UPDATE sessions SET is_branch_hidden = 1              WHERE (branch_root_id = ?1 OR id = ?1) AND id <> ?2",
+        let hidden: Vec<String> = sqlx::query_scalar(
+            "UPDATE sessions SET is_branch_hidden = 1 WHERE (branch_root_id = ?1 OR id = ?1) \
+             AND id <> ?2 RETURNING id",
         )
         .bind(root_id)
         .bind(target_session_id)
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await
         .map_err(classify)?;
+        for from in &hidden {
+            crate::proactive::move_web_chat(&mut tx, from, target_session_id).await?;
+        }
         sqlx::query("UPDATE sessions SET is_branch_hidden = 0, updated_at = ?1 WHERE id = ?2")
             .bind(now_ms())
             .bind(target_session_id)
@@ -880,8 +887,10 @@ impl SessionStore for SqliteSessionStore {
                     .execute(&mut *tx)
                     .await
                     .map_err(classify)?;
+                crate::proactive::move_web_chat(&mut tx, id, &next_id).await?;
             }
         }
+        crate::proactive::forget_web_chat(&mut tx, id).await?;
         tx.commit().await.map_err(backend)?;
         self.remove_unreferenced(files).await
     }

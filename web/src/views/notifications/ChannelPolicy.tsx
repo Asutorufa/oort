@@ -43,12 +43,18 @@ function Bindings({ channel }: { channel: Channel }) {
               {`chat:${b.external_chat_id}${b.external_thread_id ? ` · thread:${b.external_thread_id}` : ""} → ${b.session_id.slice(0, 8)}`}
             </span>
             <span className="ch-pill">{t("ch.bound")}</span>
+            {b.is_direct === null && (
+              <span className="ch-pill neutral" title={t("outreach.directUnknownHint")}>
+                {t("outreach.directUnknown")}
+              </span>
+            )}
           </div>
           <button type="button" className="ch-unbind" onClick={() => void unbind(b)}>
             {t("ch.unbind")}
           </button>
         </div>
       ))}
+      {list.some((b) => b.is_direct === null) && <p className="ch-hint">{t("outreach.directUnknownHint")}</p>}
     </div>
   );
 }

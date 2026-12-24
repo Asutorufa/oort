@@ -55,21 +55,28 @@ impl Registry {
     /// Adds the MCP servers of active plugins that are switched on and start; the others are
     /// left out with a warning, so that an unattended run does not fail on them.
     pub async fn add_plugin_servers(&self, ids: &mut Vec<String>) {
-        for id in self.plugins.active_mcp_ids() {
-            if ids.contains(&id) {
-                continue;
-            }
-            let rec = match self.config.get_mcp_server(&id).await {
+        let mut more = self.plugins.active_mcp_ids();
+        more.retain(|id| !ids.contains(id));
+        ids.extend(self.reachable_servers(&more).await);
+    }
+
+    /// Those of `ids` that are switched on and start; the others are left out with a warning.
+    pub async fn reachable_servers(&self, ids: &[String]) -> Vec<String> {
+        let checks = ids.iter().map(async |id| {
+            let rec = match self.config.get_mcp_server(id).await {
                 Ok(r) if r.is_enabled => r,
-                _ => continue,
+                _ => return None,
             };
             match self.pool.executor(&rec).await {
-                Ok(_) => ids.push(id),
+                Ok(_) => Some(id.clone()),
                 Err(e) => {
-                    tracing::warn!(server = %rec.name, error = %e, "plugin MCP server left out")
+                    tracing::warn!(server = %rec.name, error = %e, "MCP server left out of an unattended run");
+                    None
                 }
             }
-        }
+        });
+        let found = futures_util::future::join_all(checks).await;
+        found.into_iter().flatten().collect()
     }
 
     /// Marks the servers too large to list in every request. Unreachable servers stay
@@ -209,7 +216,9 @@ impl Registry {
         }
         // Reactions in the chat the session is, or later gets, bound to (#288). Private chats
         // cannot be bound to one.
-        if discovery && !sel.private {
+        use crate::proactive::tools::Offer;
+        let deciding = matches!(sel.outreach, Offer::Decide | Offer::Dream);
+        if discovery && !sel.private && !deciding {
             let target = sel
                 .runtime
                 .as_ref()
@@ -218,6 +227,13 @@ impl Registry {
                 Namespace::None,
                 Arc::new(crate::channels::react::executor(target)),
             );
+        }
+        if let Some(tools) = crate::proactive::tools::executor(
+            sel.outreach,
+            self,
+            sel.runtime.as_ref().map(|r| r.session_id.as_str()),
+        ) {
+            b = b.add(Namespace::None, Arc::new(tools));
         }
         // Read-only knowledge-base tools over the session's project (#109).
         if let Some(scope) = &sel.project_docs {
@@ -638,6 +654,9 @@ impl Registry {
                     memory: cfg.memory.clone(),
                     private: oort_agent::is_private_session(session_id),
                     native_web_search: false,
+                    outreach: crate::proactive::tools::Offer::of(
+                        state.tool_snapshot().unwrap_or_default(),
+                    ),
                 },
                 false,
             )

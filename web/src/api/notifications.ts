@@ -4,7 +4,7 @@ import { request } from "./client";
 
 const seg = encodeURIComponent;
 
-export type NotificationEvent = "turn_completed" | "needs_approval" | "elicitation_required" | "session_halted" | "scheduled_run_completed" | "test";
+export type NotificationEvent = "turn_completed" | "needs_approval" | "elicitation_required" | "session_halted" | "scheduled_run_completed" | "proactive_message" | "test";
 export type Severity = "info" | "ok" | "warn" | "danger";
 export type NotificationFilter = "all" | "unread" | "approval";
 
@@ -35,7 +35,7 @@ export type CenterEvent =
   | { kind: "removed"; ids: string[]; counts: NotificationCounts }
   | { kind: "reset"; counts: NotificationCounts };
 
-export const EVENTS = ["turn_completed", "needs_approval", "elicitation_required", "session_halted", "scheduled_run_completed"] as const;
+export const EVENTS = ["turn_completed", "needs_approval", "elicitation_required", "session_halted", "scheduled_run_completed", "proactive_message"] as const;
 
 export interface Rules {
   events: string[];
@@ -146,6 +146,9 @@ export interface ChannelBinding {
   external_thread_id: string;
   session_id: string;
   last_message_id: string | null;
+  /** `null`: not known until the chat's next message. */
+  is_direct: boolean | null;
+  last_inbound_at: number | null;
   created_at: number;
   updated_at: number;
 }

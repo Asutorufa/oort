@@ -6,6 +6,7 @@ use std::sync::Arc;
 use oort_agent::{LoopInput, SessionStatus};
 use oort_llm::Message;
 use oort_storage::attachments::Attachment;
+use oort_storage::proactive::MessageTag;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -91,6 +92,29 @@ impl SessionManager {
     /// Stores `message` at the end of an idle session without running it (#280). Fails with
     /// `Conflict`, before anything is changed, while the session is in use.
     pub(crate) async fn append_idle(&self, id: &str, message: &Message) -> Result<(), ApiError> {
+        self.append(id, message, None, None).await
+    }
+
+    /// [`SessionManager::append_idle`] with a mark of what the message is (#293). With `at`, only
+    /// as the message of that seq: a `Conflict` when others came first.
+    pub(crate) async fn append_tagged(
+        &self,
+        id: &str,
+        message: &Message,
+        tag: &MessageTag,
+        at: Option<usize>,
+    ) -> Result<(), ApiError> {
+        super::private::reject_private(id, "outreach")?;
+        self.append(id, message, Some(tag), at).await
+    }
+
+    async fn append(
+        &self,
+        id: &str,
+        message: &Message,
+        tag: Option<&MessageTag>,
+        at: Option<usize>,
+    ) -> Result<(), ApiError> {
         let busy = || ApiError::Conflict("the session is busy".into());
         let idle = async || {
             let stored = self.store.load_state(id).await?;
@@ -125,8 +149,20 @@ impl SessionManager {
             if active.contains_key(id) {
                 return Err(busy());
             }
-            let seq = idle().await?.state.messages().len() as u64;
-            self.store.append_message(id, seq, message, None).await?;
+            let len = idle().await?.state.messages().len();
+            if at.is_some_and(|at| at != len) {
+                return Err(ApiError::Conflict(
+                    "the conversation went on in the meantime".into(),
+                ));
+            }
+            let seq = len as u64;
+            match tag {
+                Some(tag) => {
+                    let store = &self.registry.proactive;
+                    store.append_tagged_message(id, seq, message, tag).await?;
+                }
+                None => self.store.append_message(id, seq, message, None).await?,
+            }
         }
         self.notify_updated(id).await;
         Ok(())

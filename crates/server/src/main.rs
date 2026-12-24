@@ -234,6 +234,7 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
     manager.registry().private.remove_files();
     oort_server::automation::start(&manager).await?;
     oort_server::channels::start(&manager);
+    oort_server::proactive::start(&manager).await?;
     // Local MCP servers (and the browsers they run) stop once unused for a while.
     manager
         .registry()

@@ -13,6 +13,8 @@
 //!   [`presence`] and [`voice`] are the other ways a turn shows in a chat.
 //! - [`questions`] puts what running tools ask into chats, [`webhook`] hands HTTP requests to
 //!   channel processes.
+//! - [`proactive`] sends what a bot says by itself (#293); [`turns`] keeps that and the chat's own
+//!   messages apart.
 //!
 //! The protocol itself (messages, events, adapters, rules) is the `oort-channels` crate.
 //! Concrete platforms (Telegram, Slack, webhooks …) are not built in: they are plugins. The
@@ -25,13 +27,16 @@ pub mod dispatch;
 mod events;
 pub mod inbound;
 pub mod media;
+mod outreach;
 mod pickers;
 mod presence;
+pub mod proactive;
 mod questions;
 pub mod react;
 pub mod runtime;
 mod stickers;
 mod stream;
+mod turns;
 mod voice;
 mod webhook;
 
@@ -139,6 +144,7 @@ pub struct ChannelHub {
     spoken: voice::Spoken,
     listings: pickers::Listings,
     webhooks: webhook::Limit,
+    turns: turns::Turns,
 }
 
 impl ChannelHub {
@@ -157,6 +163,7 @@ impl ChannelHub {
             spoken: Default::default(),
             listings: Default::default(),
             webhooks: Default::default(),
+            turns: Default::default(),
         }
     }
 

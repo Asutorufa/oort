@@ -73,6 +73,7 @@ impl PrefixSource {
             visuals: req.visuals,
             widgets: req.widgets,
             sticker_packs: req.sticker_packs.clone(),
+            outreach: req.outreach,
         }
     }
 
@@ -90,6 +91,7 @@ impl PrefixSource {
             visuals: None,
             widgets: Some(cfg.widgets),
             sticker_packs: cfg.sticker_choice.clone(),
+            outreach: Default::default(),
         }
     }
 
@@ -106,6 +108,7 @@ impl PrefixSource {
             visuals: self.visuals.or(fallback.visuals),
             widgets: self.widgets.or(fallback.widgets),
             sticker_packs: self.sticker_packs.or(fallback.sticker_packs),
+            outreach: self.outreach,
         }
     }
 }
@@ -226,6 +229,13 @@ impl SessionManager {
         let private = oort_agent::is_private_session(session_id);
         let groups = &choices.groups;
         let skills = &choices.skills;
+        let outreach = match &choices.memory {
+            _ if !source.outreach.is_nothing() => source.outreach,
+            Some(bot) if !unattended && !private && spawn_depth == 0 => {
+                crate::proactive::tools::Offer::to_bot(&self.registry, &bot.bot_id).await?
+            }
+            _ => crate::proactive::tools::Offer::Nothing,
+        };
         let remote_note = local_roots
             .iter()
             .find_map(|r| r.ssh_host().filter(|_| project.is_none()).map(|h| (h, r)))
@@ -306,6 +316,7 @@ impl SessionManager {
                     memory: choices.memory.clone(),
                     private,
                     native_web_search,
+                    outreach,
                 },
                 true,
             )

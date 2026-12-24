@@ -35,6 +35,8 @@ pub struct Notice {
     pub turn_secs: Option<u64>,
     /// Buttons for two-way chats that may answer.
     pub actions: Vec<MessageAction>,
+    /// Not for two-way chats.
+    pub one_way: bool,
 }
 
 /// A short form of a tool call's arguments: the command, path or URL when there is one.
@@ -110,6 +112,7 @@ async fn notify_skip(
     let mut sinks: Vec<ChannelRecord> = channels
         .into_iter()
         .filter(|c| c.id != WEB && !skip.contains(&c.id) && wants(c))
+        .filter(|c| !(n.one_way && c.mode == "bidirectional"))
         .collect();
     // The session's bindings and bot, read once, and only when some channel needs them.
     let related = match &n.session_id {
@@ -437,6 +440,32 @@ async fn turn_ended(
         ),
     };
     notify_skip(m, notice, &skip).await;
+}
+
+/// A message a bot wrote to a chat of the web UI by itself (#293): it is in the session already,
+/// this is what calls the user there. Not in two-way chats: whether a bot may write first there
+/// is decided for each of them.
+pub(super) async fn proactive_message(m: &Arc<SessionManager>, sid: &str, text: &str) {
+    let Ok(stored) = m.store().load_state(sid).await else {
+        return;
+    };
+    let title = stored.meta.title.trim();
+    let bot = m.session_bot(&stored.meta).await;
+    let name = bot.as_ref().map(|b| {
+        let shown = b.display_name.as_deref().filter(|n| !n.trim().is_empty());
+        shown.unwrap_or(&b.name)
+    });
+    let notice = Notice {
+        event_type: "proactive_message",
+        severity: "info",
+        title: name.unwrap_or(title).to_string(),
+        body: clip(text, 200),
+        session_id: Some(sid.into()),
+        payload: json!({ "session_title": title, "bot_id": bot.as_ref().map(|b| &b.id) }),
+        one_way: true,
+        ..Default::default()
+    };
+    notify(m, notice).await;
 }
 
 /// A finished scheduled run (#53).

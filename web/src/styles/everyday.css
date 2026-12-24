@@ -83,6 +83,7 @@
 /* A bot's reply: its face in the gutter (a soft ring turns while it works), its name over the text. */
 .avatar.bot-face { position: relative; margin-top: -3px; }
 .msg-bot-name { margin-bottom: -8px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-secondary); }
+.outreach-label { align-self: flex-start; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11px; line-height: 16px; }
 .row-assistant.live .avatar.bot-face::after {
   content: ""; position: absolute; inset: -3px; border-radius: 999px;
   border: 1.5px solid transparent; border-top-color: var(--accent); border-right-color: color-mix(in srgb, var(--accent) 40%, transparent);
@@ -222,6 +223,22 @@
 .avatar-pick.img img { width: 100%; height: 100%; object-fit: cover; }
 .bot-avatar-preview { display: inline-flex; flex: none; }
 .bots-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.bot-outreach-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.bot-outreach-chat { display: flex; flex-direction: column; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.bot-outreach-chat small { font-size: 12px; color: var(--text-secondary); }
+.bot-outreach-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bot-outreach-name .au-pill { display: inline-flex; align-items: center; gap: 4px; }
+.bot-outreach-name a { color: inherit; }
+.bot-outreach-allow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bot-outreach-allow > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bot-outreach-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.bot-outreach-foot button { margin-left: auto; flex: none; }
+.bot-outreach-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.bot-outreach-runs li > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+.bot-outreach-runs a, .bot-outreach-runs button { margin-left: auto; }
+.bot-outreach-runs a { color: var(--accent-text); }
+.bot-outreach-runs p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
 /* New chat with a bot: the bot's face and bio instead of the generic mark. */
 .welcome-bot { display: flex; flex-direction: column; align-items: center; gap: 10px; }

@@ -28,6 +28,7 @@ sessions and answer approvals. Stickers travel both ways (see "Stickers" under
 | `crates/server/src/channels/questions.rs` | Questions of tools (MCP elicitation) as cards |
 | `crates/server/src/channels/media.rs`, `voice.rs` | Files between the staging folder and the attachment store; speech both ways |
 | `crates/server/src/channels/presence.rs` | `typing` and status reactions while a turn runs |
+| `crates/server/src/channels/proactive.rs`, `turns.rs` | [Messages a bot sends by itself](proactive.md) |
 | `crates/server/src/channels/react.rs` | `channel_react`: reactions the model sets itself |
 | `crates/server/src/channels/webhook.rs` | `/api/channels/{id}/webhook` |
 | `crates/server/src/channels/runtime.rs` | One supervised process per plugin channel |
@@ -63,7 +64,7 @@ session, the inbox or another channel.
 
 ## Notifications & channels (#98)
 
-`crates/server/src/channels/` turns session lifecycle events into notifications. The dispatcher follows every session hub through Mission Control's tap and makes `turn_completed` (not for subagents or unattended runs), `needs_approval` (one per call), `elicitation_required` (a tool asks a question), `session_halted`, and `scheduled_run_completed` (when a schedule's run ends, ok or not). Each one is stored in the inbox (`notifications`, the newest 500 are kept) when the `web` channel's rules want it, and sent to every enabled channel whose rules match, in a detached task with a 10 s timeout and three attempts. An approval request is settled (`resolved_at`) as soon as its call runs or is refused, whoever answered it; the messages channels got for it are then edited.
+`crates/server/src/channels/` turns session lifecycle events into notifications. The dispatcher follows every session hub through Mission Control's tap and makes `turn_completed` (not for subagents or unattended runs), `needs_approval` (one per call), `elicitation_required` (a tool asks a question), `session_halted`, `scheduled_run_completed` (when a schedule's run ends, ok or not), and `proactive_message` (a bot wrote to a chat of the web UI [by itself](proactive.md); not sent to two-way channels). Each one is stored in the inbox (`notifications`, the newest 500 are kept) when the `web` channel's rules want it, and sent to every enabled channel whose rules match, in a detached task with a 10 s timeout and three attempts. An approval request is settled (`resolved_at`) as soon as its call runs or is refused, whoever answered it; the messages channels got for it are then edited.
 
 Rules (`rules_json`): `events`, `min_turn_duration_secs` (for `turn_completed`), `quiet_hours` (`HH:MM-HH:MM` in the server's local time, may wrap midnight; text after the second time is ignored), `only_when_unattended` (default `true`: nothing about a session that a browser tab shows in the foreground). `scope` (`auto` | `bound` | `all`, absent = `auto`) says whose sessions a channel hears about: `bound` only sessions bound to this channel, or talking to the Named Bot its `chat_policy.default_preset_id` names (that one needs a configured `chat_id`); `all` every session; `auto` is `bound` for a `bidirectional` channel and `all` for a `notify_only` one, so Bot A's approvals never reach Bot B's chat. A two-way channel with no bound chat and no `chat_id` sends nothing (no `default` chat); one-way sinks keep their placeholder (`crates/channels/src/scope.rs`). Each tab says what it shows with `PUT /api/notifications/focus` (`{client_id, session_id, visible}`), again every 30 s; the server forgets it after 75 s without news, and when the tab's event stream (`?client_id=`) ends. Opening a chat, or coming back to its tab or window, calls `POST /api/sessions/:id/read`, which also reads the session's notifications (open approvals stay in the Approval tab) and tells every tab through the stream. Browser popups come from the inbox's SSE stream on each device (`desktopNotify.ts`), no longer from the session list.
 
@@ -245,6 +246,7 @@ Settings.
 | `/status`, `/usage` | The session; its tokens and cost |
 | `/model [number or name]` | List the models of the session's provider, or switch to one (one the provider does not list works too, by its full id). In an external agent's session: the models the agent offers |
 | `/preset [number or name]`, `/agent [number or name]`, `/project [number or name]` | List presets (bots are marked), enabled external agents or projects, or choose what `/new` uses in this chat (`channel_chat_settings`); `default` goes back to the channel's. A preset and an agent exclude each other: choosing one drops the other |
+| `/proactive [on\|off\|cancel <number>]` | Whether bots may write to this chat first and what they plan to come back to, see [Proactive outreach](proactive.md) |
 | `/compact`, `/retry`, `/stop` | Summarize, try again after an error, stop the turn |
 | `/approve [number]`, `/deny [number] [reason]` | Answer a waiting tool call |
 | `/answer <text>` | Answer a question |
@@ -266,7 +268,7 @@ adds `set_commands`, for platforms with a command menu.
 |---|---|
 | `notifications` | One inbox item: `event_type`, `severity`, `title`, `body`, `payload_json` (call id, tool, durations, costs; never secrets), `is_read`, `resolved_at` (when an approval was answered, from anywhere) |
 | `notification_channels` | One channel: `kind`, `mode` (`notify_only` / `bidirectional`), `enabled`, `config_json` (the kind's settings; secret values masked on read), `rules_json`, `chat_policy_json`. The `web` row is the inbox itself and cannot be deleted |
-| `channel_session_bindings` | A chat (and thread) bound to a session: `(channel_id, external_chat_id, external_thread_id)` is unique; `last_message_id` is what the next answer replies to |
+| `channel_session_bindings` | A chat (and thread) bound to a session: `(channel_id, external_chat_id, external_thread_id)` is unique; `last_message_id` is what the next answer replies to; `is_direct` (`NULL`: not known yet) and `last_inbound_at` are for [proactive outreach](proactive.md) |
 | `channel_chat_settings` | What `/preset`, `/agent` and `/project` chose in a chat (and thread) for its next `/new` |
 | `channel_sent_messages` | What the platform called each message a channel sent for a notification (`notification_id`, `channel_id` → message id, chat, thread). The newest 2,000 are kept. Used to edit approval cards and to find the session a reply belongs to, across restarts |
 
@@ -285,6 +287,7 @@ agents alike.
 | `TurnEnded { error: None }` | `turn_completed`, `ok` | Body: the start of the last answer. Not for subagents, and not for unattended runs (they get one `scheduled_run_completed` at the end). The answer itself goes to bound chats first (below) |
 | `TurnEnded { error: Some }` | `session_halted`, `danger` | |
 | a schedule's run ends | `scheduled_run_completed` | `ok` or `danger`, with duration and cost |
+| a bot wrote to a web chat [by itself](proactive.md) | `proactive_message`, `info` | Title: the bot; body: the start of the message. Inbox and one-way channels only |
 
 When a turn ends, any approval still pending for that session is settled ("The turn ended"). At
 start-up, approvals left open by an earlier run are loaded again so they settle the same way.

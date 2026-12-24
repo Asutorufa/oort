@@ -179,13 +179,32 @@ pub async fn route(
                 msg,
             };
             super::stickers::absorb(m, &mut chat.msg).await;
+            // Until it is with its session, the bot says nothing there by itself (#293).
+            let turn = hub
+                .turns
+                .take(&ch.id, &chat.msg.chat_id, chat.thread())
+                .await;
             let out = message(&mut chat).await;
+            // Afterwards, since the message may be what binds the chat.
+            let spoke = !chat.msg.text.trim_start().starts_with('/');
+            let noted = hub
+                .store
+                .note_inbound(
+                    &ch.id,
+                    &chat.msg.chat_id,
+                    chat.thread(),
+                    chat.msg.is_direct,
+                    spoke,
+                )
+                .await;
+            drop(turn);
             // What a command or a failure left.
             files::discard(Some(&staging), &chat.msg.attachments);
             let out = out?;
             for text in &out.replies {
                 chat.say(text.clone(), out.session_id.clone());
             }
+            noted?;
             Ok(out)
         }
         InboundEvent::MessageEdited(e) => events::edited(m, &ch, &policy, e).await,
