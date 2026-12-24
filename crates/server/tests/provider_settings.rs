@@ -441,3 +441,187 @@ async fn web_search_is_offered_once_and_its_key_stays_masked() {
     assert!(test["error"].as_str().unwrap().contains("turned off"));
     s.stop().await;
 }
+
+/// A vendor only the models.dev catalog knows keeps its id and gets its endpoint once.
+#[tokio::test]
+async fn a_catalog_vendor_is_saved_with_its_endpoint_and_keeps_its_id() {
+    let s = server("prov-catalog").await;
+    let list = s.get("/catalog/vendors").await;
+    // Tests never go online.
+    assert_eq!(list["online"], false);
+    assert_eq!(list["checked_at"], Value::Null);
+    let vendors = list["vendors"].as_array().unwrap();
+    let vendor = |id: &str| vendors.iter().find(|v| v["id"] == id);
+    assert!(vendor("anthropic").is_none(), "built in");
+    let groq = vendor("groq").unwrap();
+    assert_eq!(groq["kinds"][0], "openai_compatible");
+    assert_eq!(groq["env"], "GROQ_API_KEY");
+
+    let body = json!({ "name": "G", "kind": "openai_compatible", "vendor": "groq",
+                       "api_key": "k", "default_model": "m" });
+    let made = s.ok("POST", "/providers", Some(body)).await;
+    assert_eq!(made["vendor"], "groq");
+    assert_eq!(made["base_url"], groq["base_url"]);
+    let path = format!("/providers/{}", made["id"].as_str().unwrap());
+    let edit = json!({ "name": "G2", "base_url": "https://proxy.example/v1" });
+    s.ok("PUT", &path, Some(edit)).await;
+    let saved = s.get(&path).await;
+    assert_eq!(
+        (&saved["vendor"], &saved["base_url"]),
+        (&json!("groq"), &json!("https://proxy.example/v1"))
+    );
+
+    let bad = json!({ "name": "X", "kind": "openai_compatible", "vendor": "no-such-vendor",
+                      "base_url": "https://x.example/v1", "default_model": "m" });
+    assert_eq!(s.send("POST", "/providers", Some(bad)).await.status(), 400);
+
+    let models = s.get("/catalog/models?vendor=gemini").await;
+    let models = models.as_array().unwrap();
+    assert!(
+        models
+            .iter()
+            .any(|m| m["context_window"].as_u64() > Some(200_000))
+    );
+    assert_eq!(
+        s.send("GET", "/catalog/vendors/groq/logo", None)
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(s.send("POST", "/catalog/refresh", None).await.status(), 502);
+}
+
+/// The thinking levels of a model, before and after its provider is saved.
+#[tokio::test]
+async fn a_model_says_which_thinking_levels_it_takes() {
+    let s = server("prov-model-info").await;
+    let form = json!({ "kind": "anthropic", "vendor": "anthropic" });
+    let path = "/providers/model-info?model=claude-opus-4-6";
+    let info = s.ok("POST", path, Some(form)).await;
+    let thinking = &info["thinking"];
+    assert_eq!(
+        thinking["options"],
+        json!(["off", "low", "medium", "high", "max"])
+    );
+    assert_eq!(thinking["sent"]["xhigh"], "high");
+    assert_eq!(thinking["sent"]["minimal"], "low");
+    assert!(info["context_window"].as_u64() >= Some(200_000));
+
+    let body = json!({ "name": "Z", "kind": "openai_compatible", "vendor": "zai",
+                       "base_url": "https://api.z.ai/api/paas/v4", "api_key": "k",
+                       "default_model": "glm-5",
+                       "defaults": { "reasoning_effort": "minimal", "temperature": null,
+                                     "max_output_tokens": null, "context_window": null,
+                                     "timeout_secs": 60 } });
+    let made = s.ok("POST", "/providers", Some(body)).await;
+    assert_eq!(made["defaults"]["reasoning_effort"], "minimal");
+    let id = made["id"].as_str().unwrap();
+    let info = s
+        .get(&format!("/providers/{id}/model-info?model=glm-5"))
+        .await;
+    assert_eq!(info["thinking"]["options"], json!(["off", "medium"]));
+    assert_eq!(info["thinking"]["switch"], true);
+    // The offline model takes anything.
+    let mock = mock_id(&s).await;
+    let info = s
+        .get(&format!("/providers/{mock}/model-info?model=mock"))
+        .await;
+    assert_eq!(info["thinking"]["sent"]["max"], "max");
+}
+
+/// A provider that refuses the thinking level `max` and answers everything else.
+async fn fake_without_max() -> String {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+    use axum::routing::post;
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        post(|axum::Json(body): axum::Json<Value>| async move {
+            if body["reasoning_effort"] == "max" {
+                let error = json!({ "error": { "param": "reasoning_effort",
+                    "message": "Invalid value for 'reasoning_effort': 'max'" } });
+                return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response();
+            }
+            let chunk = json!({ "choices": [{ "index": 0, "delta": { "content": "Fine." },
+                                              "finish_reason": "stop" }] });
+            let sse = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+            ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+/// A refused thinking level is a stored notice, wherever the chat goes on.
+#[tokio::test]
+async fn a_refused_thinking_level_stays_in_the_chat() {
+    let s = server("prov-refused-level").await;
+    let body = json!({ "name": "Picky", "kind": "openai_compatible",
+                       "base_url": fake_without_max().await, "api_key": "k",
+                       "default_model": "picky-1",
+                       "defaults": { "reasoning_effort": "max", "temperature": null,
+                                     "max_output_tokens": null, "context_window": null,
+                                     "timeout_secs": 60 } });
+    let pid = s.ok("POST", "/providers", Some(body)).await["id"].clone();
+    let id = s
+        .create(json!({ "provider_id": pid, "model": "picky-1", "title": "Levels" }))
+        .await;
+    let sse = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    let answered = |n: usize| move |d: &Value| status(d) == "idle" && raw_len(d) == n;
+    s.steer(&id, "one").await;
+    s.wait_for(&id, answered(2)).await;
+    // What was refused is remembered: the second turn has nothing to say.
+    s.steer(&id, "two").await;
+    let d = s.wait_for(&id, answered(4)).await;
+
+    let notices = d["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 1, "{d}");
+    let n = &notices[0];
+    assert_eq!(n["kind"], "thinking_adjusted");
+    assert_eq!(
+        (&n["level"], &n["after_seq"]),
+        (&json!("warning"), &json!(0))
+    );
+    assert_eq!(n["meta"]["asked"], "max");
+    assert_ne!(n["meta"]["sent"], "max");
+    assert!(n["message"].as_str().unwrap().contains("`max`"), "{n}");
+
+    let events = read_sse(sse, |evs| {
+        evs.iter().any(|e| e["event"]["event"] == "completed")
+    })
+    .await;
+    let told: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["event"]["event"] == "notice")
+        .map(|e| &e["event"])
+        .collect();
+    assert_eq!(told.len(), 1, "{events:?}");
+    for key in ["id", "after_seq", "kind", "meta"] {
+        assert_eq!(told[0][key], n[key]);
+    }
+
+    // Branches keep what belongs to the messages they share.
+    let kept = async |path: &str, body: Value| {
+        let d = s
+            .ok("POST", &format!("/sessions/{id}/{path}"), Some(body))
+            .await;
+        d["notices"].as_array().unwrap().len()
+    };
+    assert_eq!(kept("fork", json!({ "up_to_seq": 2 })).await, 1);
+    assert_eq!(kept("messages/2/edit", json!({ "content": "2" })).await, 1);
+    assert_eq!(kept("messages/3/regenerate", json!({})).await, 1);
+    assert_eq!(kept("messages/1/regenerate", json!({})).await, 0);
+
+    // So does a private chat, in its own database.
+    let private = s
+        .create(json!({ "provider_id": pid, "model": "picky-2", "ephemeral": true }))
+        .await;
+    s.steer(&private, "one").await;
+    let d = s.wait_for(&private, answered(2)).await;
+    assert_eq!(d["notices"].as_array().unwrap().len(), 1, "{d}");
+    s.stop().await;
+}

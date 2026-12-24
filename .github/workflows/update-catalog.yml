@@ -1,0 +1,100 @@
+name: Update model catalog
+
+# Keeps the bundled models.dev snapshot fresh: one pull request, updated in place until it is merged.
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-catalog
+
+jobs:
+  update:
+    name: Refresh models-dev.json.gz
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: bot/models-dev
+      FILE: crates/catalog/data/models-dev.json.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main # there is a tag of the same name
+          persist-credentials: false
+
+      - name: Fetch the catalog
+        id: fetch
+        run: |
+          python3 scripts/update_models_dev.py --summary "$RUNNER_TEMP/summary.md"
+          if git diff --quiet -- "$FILE"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        if: steps.fetch.outputs.changed == 'true'
+        with:
+          toolchain: stable
+
+      # A pull request opened with the workflow's token starts no other workflow, so it is tested here.
+      - name: Test with the new catalog
+        id: test
+        if: steps.fetch.outputs.changed == 'true'
+        continue-on-error: true
+        run: cargo test --locked -p oort-catalog -p oort-llm -p oort-storage --lib
+
+      - name: Open or update the pull request
+        if: steps.fetch.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTS: ${{ steps.test.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bot="41898282+github-actions[bot]@users.noreply.github.com"
+          title="chore(catalog): update the models.dev snapshot"
+
+          pr=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            others=$(gh pr view "$pr" --json commits --jq '[.commits[].authors[].email] | unique[]' | grep -vxF "$bot" || true)
+            if [ -n "$others" ]; then
+              echo "::warning::#$pr has commits of someone else; left as it is"
+              exit 0
+            fi
+          fi
+
+          {
+            if [ "$TESTS" != success ]; then
+              printf '> [!WARNING]\n> Tests fail with this snapshot ([log](%s)). `src/overlay.rs` or the tests of `crates/catalog` may need an update.\n\n' "$RUN_URL"
+            fi
+            printf 'The current <https://models.dev/api.json>: '
+            cat "$RUNNER_TEMP/summary.md"
+            printf '\n[Workflow run](%s), which also ran the tests of the crates that use it.\n' "$RUN_URL"
+          } > "$RUNNER_TEMP/body.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "$bot"
+          git switch -c "$BRANCH"
+          git add -- "$FILE"
+          git commit -m "$title"
+          gh auth setup-git
+          git push --force origin "$BRANCH"
+
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head "$BRANCH" --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+      - name: Report failed tests
+        if: steps.test.outcome == 'failure'
+        run: |
+          echo "::error::The tests fail with the new catalog; see the pull request"
+          exit 1

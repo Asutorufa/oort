@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
+use oort_catalog::Level;
 use reqwest::Client as HttpClient;
 use reqwest::header::HeaderMap;
 use serde::Serialize;
@@ -10,12 +11,14 @@ use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
 use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
 use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
+use crate::models::WireProtocol;
 use crate::openai_responses::{compat_needs_chat, merge_extra_body};
 use crate::sse::parse_sse_stream;
+use crate::thinking::{Choice, Endpoint, Plan, Sent, ThinkingOptions};
 use crate::types::{
     ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource, ImageSource,
-    Message, ReasoningEffort, Role, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition,
-    Usage, Vendor, extract_domain,
+    Message, Role, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor,
+    extract_domain,
 };
 use crate::vendor::ProviderOptions;
 
@@ -175,9 +178,33 @@ impl GeminiClient {
         Ok(apply_headers(builder, &headers))
     }
 
+    fn thinks_at<'a>(&'a self, model: &'a str) -> Endpoint<'a> {
+        Endpoint {
+            protocol: WireProtocol::Gemini,
+            vendor: self.vendor,
+            options: &self.options,
+            base_url: normalize_base_url(&self.base_url, DEFAULT_GEMINI_BASE_URL),
+            model,
+        }
+    }
+
+    fn thinking(&self, request: &ChatRequest) -> Result<Plan, Error> {
+        let model = request.resolve_model(&self.model)?;
+        Ok(self.thinks_at(model).plan(request.thinking.as_ref()))
+    }
+
+    #[cfg(test)]
     pub(crate) fn build_request_body(
         &self,
         request: &ChatRequest,
+    ) -> Result<(String, GeminiGenerateContentRequest), Error> {
+        self.request_body(request, self.thinking(request)?.choice())
+    }
+
+    fn request_body(
+        &self,
+        request: &ChatRequest,
+        thinking: Choice,
     ) -> Result<(String, GeminiGenerateContentRequest), Error> {
         let model = request.resolve_model(&self.model)?.to_string();
         let (system_text, non_system) = request.split_system_messages();
@@ -285,7 +312,7 @@ impl GeminiClient {
         let thinking_config = request
             .thinking
             .as_ref()
-            .and_then(|t| gemini_thinking(&model, t));
+            .and_then(|t| gemini_thinking(&model, thinking, t));
 
         let generation_config = build_generation_config(request, thinking_config);
 
@@ -311,17 +338,24 @@ impl GeminiClient {
         ))
     }
 
+    #[cfg(test)]
     pub(crate) fn build_request_json(
         &self,
         request: &ChatRequest,
     ) -> Result<(String, Value), Error> {
-        let (model, body) = self.build_request_body(request)?;
+        let model = request.resolve_model(&self.model)?.to_string();
+        let body = self.request_json(request, self.thinking(request)?.choice())?;
+        Ok((model, body))
+    }
+
+    fn request_json(&self, request: &ChatRequest, thinking: Choice) -> Result<Value, Error> {
+        let (_, body) = self.request_body(request, thinking)?;
         let mut val = serde_json::to_value(body)?;
         merge_extra_body(&mut val, self.extra_body.as_ref());
         merge_extra_body(&mut val, request.extra_body.as_ref());
         // Sorted keys whatever `serde_json` features the build unified (#120).
         crate::canonical::canonicalize(&mut val);
-        Ok((model, val))
+        Ok(val)
     }
 }
 
@@ -346,33 +380,44 @@ impl Attach for GeminiClient {
 
 impl LlmClient for GeminiClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
-        let (model, body) = self.build_request_json(&request)?;
-        let url = self.action_url(&model, "generateContent");
-        let req_builder = self.apply_auth(
-            self.http.post(url).json(&body),
-            request.client_identity.as_ref(),
-        )?;
-
-        let resp = send(req_builder, &self.options).await?;
-        let api_resp: GeminiGenerateContentResponse = resp.json().await?;
+        let url = self.action_url(request.resolve_model(&self.model)?, "generateContent");
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, thinking),
+                |body| {
+                    let post = self.http.post(&url).json(body);
+                    self.apply_auth(post, request.client_identity.as_ref())
+                },
+            )
+            .await?;
+        let api_resp: GeminiGenerateContentResponse = resp.response.json().await?;
         parse_gemini_response(api_resp)
     }
 
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, Error> {
-        let (model, body) = self.build_request_json(&request)?;
-        let url = self.action_url(&model, "streamGenerateContent");
-        let req_builder = self.apply_auth(
-            self.http
-                .post(url)
-                .query(&[("alt", "sse")])
-                .header("Accept", "text/event-stream")
-                .json(&body),
-            request.client_identity.as_ref(),
-        )?;
+        let url = self.action_url(request.resolve_model(&self.model)?, "streamGenerateContent");
+        let resp = self
+            .thinking(&request)?
+            .send(
+                &self.options,
+                |thinking| self.request_json(&request, thinking),
+                |body| {
+                    let post = (self.http.post(&url).query(&[("alt", "sse")]))
+                        .header("Accept", "text/event-stream")
+                        .json(body);
+                    self.apply_auth(post, request.client_identity.as_ref())
+                },
+            )
+            .await?;
+        let adjusted = resp.adjusted();
+        let sse = parse_sse_stream(bytes_stream(resp.response));
+        Ok(Sent::stream(adjusted, gemini_sse_to_events(sse)))
+    }
 
-        let resp = send(req_builder, &self.options).await?;
-        let sse = parse_sse_stream(bytes_stream(resp));
-        Ok(Box::pin(gemini_sse_to_events(sse)))
+    fn thinking_options(&self) -> ThinkingOptions {
+        self.thinks_at(&self.model).thinking_options()
     }
 
     async fn list_models(&self) -> Result<Vec<String>, Error> {
@@ -456,5 +501,6 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use codec::takes_budget;
 use codec::*;
 use stream::*;

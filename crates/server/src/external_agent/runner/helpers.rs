@@ -33,6 +33,17 @@ pub(super) fn needs_turn(state: &AgentState) -> bool {
             .is_some_and(|m| m.role == Role::User)
 }
 
+/// Where the messages still to be sent begin: after the last answer, and after what a completed
+/// turn took (`consumed`), which may have left no answer behind (`/compact`).
+pub(super) fn unsent_from(messages: &[Message], consumed: Option<i64>) -> usize {
+    let answered = messages
+        .iter()
+        .rposition(|m| m.role != Role::User)
+        .map_or(0, |i| i + 1);
+    let taken = consumed.map_or(0, |seq| usize::try_from(seq + 1).unwrap_or(0));
+    answered.max(taken).min(messages.len())
+}
+
 pub(super) fn phase_kind(p: &Phase) -> PhaseKind {
     match p {
         Phase::Ready => PhaseKind::Ready,

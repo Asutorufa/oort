@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use oort_agent::{ModelClient, ProviderKind, ProviderRecord, RetryingModel};
 use oort_llm::{
     AnthropicClient, ChatRequest, ClientIdentity, GeminiClient, LlmClient, Message, OpenAIClient,
-    OpenAIResponsesClient, RoutedClient, Vendor,
+    OpenAIResponsesClient, ProviderOptions, RoutedClient, Vendor,
 };
 use oort_storage::analytics::CallPurpose;
 use oort_storage::approval_rules::{ApprovalReviewerKind, ApprovalReviewerSettings};
@@ -55,12 +55,15 @@ impl Registry {
             app_url: Some("https://github.com/Asutorufa/oort".into()),
             ..Default::default()
         };
+        let mut options = ProviderOptions::default();
+        options.identity = identity;
+        options.catalog_id = rec.catalog_id.clone();
         macro_rules! configure {
             ($client:expr) => {{
                 let mut c = $client
                     .with_http_client(http.clone())
                     .with_vendor(rec.vendor)
-                    .with_identity(identity.clone())
+                    .with_options(options.clone())
                     .with_extra_body(rec.extra_body.clone());
                 if let Some(b) = base {
                     c = c.with_base_url(b);
@@ -88,7 +91,7 @@ impl Registry {
                     // These serve different models over different protocols.
                     let mut c = RoutedClient::new(rec.vendor, key, model)
                         .with_http_client(http.clone())
-                        .with_identity(identity.clone())
+                        .with_options(options.clone())
                         .with_extra_body(rec.extra_body.clone());
                     if let Some(b) = base {
                         c = c.with_base_url(b);
@@ -133,6 +136,22 @@ impl Registry {
             Some(id) => self.config.get_provider(id).await.ok(),
             None => None,
         }
+    }
+
+    /// What can be chosen about the thinking of `model`; `None` for the offline provider.
+    pub fn thinking_options(
+        rec: &ProviderRecord,
+        model: &str,
+    ) -> Result<Option<oort_llm::ThinkingOptions>, ApiError> {
+        // Nothing is sent, so the form can ask before it has a key.
+        let rec = ProviderRecord {
+            api_key: Some("unused".into()),
+            ..rec.clone()
+        };
+        Ok(match Self::build(&rec, model)? {
+            Built::Mock => None,
+            Built::Llm(p) => Some(p.thinking_options()),
+        })
     }
 
     /// Model ids the provider offers, sorted (`mock` for the offline provider).
@@ -185,7 +204,7 @@ impl Registry {
     pub(super) async fn meter(&self, cfg: &SessionConfig, session_id: &str) -> Meter {
         let record = self.provider_record(cfg).await;
         let (vendor, kind) = match &record {
-            Some(p) => (p.vendor.as_str().to_string(), p.kind),
+            Some(p) => (p.vendor_id().to_string(), p.kind),
             // Legacy sessions only know the protocol they were created with.
             None => (
                 match cfg.provider.as_str() {
@@ -204,6 +223,7 @@ impl Registry {
             is_subagent: self.is_private_subagent(session_id).await,
             provider_id: cfg.provider_id.clone(),
             vendor,
+            base_url: record.and_then(|p| p.base_url),
             kind,
             model: cfg.model.clone(),
         }
@@ -270,7 +290,8 @@ impl Registry {
             session_id: None,
             is_subagent: false,
             provider_id: Some(rec.id.clone()),
-            vendor: rec.vendor.as_str().to_string(),
+            vendor: rec.vendor_id().to_string(),
+            base_url: rec.base_url.clone(),
             kind: rec.kind,
             model: model_id.clone(),
         };
@@ -486,7 +507,8 @@ impl ReviewerFactory for Registry {
                             None => false,
                         },
                         provider_id: Some(rec.id.clone()),
-                        vendor: rec.vendor.as_str().to_string(),
+                        vendor: rec.vendor_id().to_string(),
+                        base_url: rec.base_url.clone(),
                         kind: rec.kind,
                         model: model_id.clone(),
                     };
@@ -539,7 +561,8 @@ impl ReviewerFactory for Registry {
                         session_id: None,
                         is_subagent: false,
                         provider_id: Some(rec.id.clone()),
-                        vendor: rec.vendor.as_str().to_string(),
+                        vendor: rec.vendor_id().to_string(),
+                        base_url: rec.base_url.clone(),
                         kind: rec.kind,
                         model: model_id.clone(),
                     };

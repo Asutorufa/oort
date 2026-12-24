@@ -12,6 +12,7 @@ import { useT } from "../../i18n";
 import { currentWorkspace, loadChatDefaults, reconcileChatDefaults, saveChatDefaults, type ChatDefaults, type WorkspaceMode } from "../../lib/chatDefaults";
 import { NEW_DRAFT } from "../../lib/drafts";
 import { NEW_PRIVATE_DRAFT } from "../../lib/privateChat";
+import { forgetModelInfo } from "../../hooks/useModelInfo";
 import { clearModelLists } from "../../lib/modelList";
 import { fade, fadeSlow } from "../../lib/motion";
 import { ErrorBar } from "../common";
@@ -90,6 +91,7 @@ export function Welcome({
     skillList.reload();
     agentList.reload();
     clearModelLists();
+    forgetModelInfo();
   });
 
   const reloadAgents = agentList.reload;

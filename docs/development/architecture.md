@@ -12,9 +12,10 @@ use `thiserror` for their errors and `tokio` for async work.
 web/ (React + Vite) ──HTTP + SSE──► oort-server
                                       depends on every crate below
 
-oort-llm            (nothing of Oort)
+oort-catalog        (nothing of Oort)
+oort-llm            → oort-catalog
 oort-agent          → oort-llm
-oort-storage        → oort-agent, oort-llm
+oort-storage        → oort-agent, oort-catalog, oort-llm
 oort-mcp            → oort-agent, oort-llm
 oort-skills         → oort-agent
 oort-tools          → oort-agent, oort-llm, oort-mcp, oort-sandbox
@@ -31,6 +32,7 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
 
 ## Crates
 
+- [`crates/catalog`](../../crates/catalog) (`oort-catalog`): Vendors, models, limits, thinking levels and prices of [models.dev](https://models.dev); see [Model catalog](#model-catalog)
 - [`crates/llm`](../../crates/llm) (`oort-llm`): Pure-HTTP LLM API client crate (no third-party LLM SDKs) supporting:
   - **OpenAI Chat Completions & Legacy Completions** (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) & OpenAI-compatible APIs
   - **OpenAI Responses API** (`/v1/responses`, `/v1/models`)
@@ -84,6 +86,15 @@ These crates have their own error type, which `crates/server/src/api/error.rs` t
   - `oort-acp-mock`: a scripted agent used by the tests
 - [`crates/codex-app-server`](../../crates/codex-app-server) (`oort-codex-app-server`): wire client for OpenAI Codex's native `codex app-server` protocol (newline-delimited JSON-RPC over stdio, #176): typed requests, notifications and server requests (`protocol/`), overload retry, and `oort-codex-app-server-mock` for the tests
 - [`crates/server`](../../crates/server) (`oort-server`) + [`web/`](../../web/): Oort app (axum + SSE backend, React/Vite frontend)
+
+## Model catalog
+
+`oort-catalog` holds the `api.json` of models.dev, always replaced as a whole. What Oort knows beyond it (its own vendor names, endpoints models.dev leaves out, regional endpoints) is a thin overlay in `overlay.rs` and never changes the base.
+
+- **Where it comes from**: a snapshot in the crate (`crates/catalog/data/README.md` says how to renew it), then the copy saved in `--catalog-dir`, then `--catalog-url`, asked once a day with the ETag. A download that does not parse or lacks the main vendors is thrown away and the last one stays. `--catalog-url ""` turns fetching off, logos included.
+- **What it is used for**: thinking levels, default prices, the default context window (the model's, at most 200,000), and the providers beyond the built-in ones in the editor. It is advice, not a gate: `GET /models` of the provider stays the first source of model ids, and an unlisted model works.
+- **Vendors**: a provider made from the catalog stores its models.dev id and a copy of the base URL, so a later catalog never moves an existing provider.
+- **Logos** go through the server and are kept in `--catalog-dir`. Only ids in the catalog are asked for, and the SVG is used as an image or a mask, never put into the page.
 
 ## LLM provider library
 
@@ -157,6 +168,16 @@ prefix of a session (`system_prompt`, `frozen_tools`, `config_json`, builtin gro
 except for an explicit refresh, which writes all of them in one UPDATE that bumps
 `prefix_version` by one (`0057_refreshable_session_prefix`, `SessionStore::update_session_prefix`).
 
+**Notices** (`session_notices`, `0073_session_notices`) are what a chat shows between its messages
+and the model never sees, so they are kept apart from `messages` and `compactions`. Each has
+the `seq` of the message it follows (`after_seq`, -1 before the first), a `level` (`info` or
+`warning`), a `message`, and a `kind` that says what `meta` holds: `notice` for the words of an
+external agent, `thinking_adjusted` for a thinking level the provider refused (`{asked, sent}`,
+which the web UI puts in its own language). `crates/server/src/notices.rs` stores one first and then
+sends it as a `notice` event with the same fields. Forks, edits and regenerated answers copy the
+notices of the messages they share; deleting a session deletes its own. The JSON export has them, the
+Markdown export does not.
+
 | Migration | Tables it adds |
 |---|---|
 | `0001_init` | `sessions`, `messages`, `compactions` |
@@ -185,6 +206,7 @@ except for an explicit refresh, which writes all of them in one UPDATE that bump
 | `0065_channel_chat_settings` | `channel_chat_settings` (#282) |
 | `0061_skill_versions` | `skill_versions` (filled by a trigger on `skills`), `skill_settings` (#265) |
 | `0051_named_bots` | Bot columns on `presets` (#256) |
+| `0073_session_notices` | `session_notices` |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

@@ -48,6 +48,8 @@ pub enum ToolChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReasoningEffort {
+    /// Hardly any; the least of models that cannot be told not to think.
+    Minimal,
     Low,
     Medium,
     High,

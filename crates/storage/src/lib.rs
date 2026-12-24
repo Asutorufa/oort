@@ -36,6 +36,7 @@ mod config;
 pub mod desktop;
 pub mod mcp_skills;
 pub mod message_codec;
+mod notices;
 pub mod notifications;
 pub mod plugins;
 pub mod pricing;

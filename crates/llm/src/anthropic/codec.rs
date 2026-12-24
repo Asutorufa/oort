@@ -16,8 +16,11 @@ pub(super) enum AnthropicThinkingConfig {
     },
     #[serde(rename = "enabled")]
     EnabledNoBudget,
-    /// MiniMax; the level goes in `output_config.effort`.
-    Adaptive,
+    /// Claude 4.6 and later, MiniMax; the level goes in `output_config.effort`.
+    Adaptive {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        display: Option<&'static str>,
+    },
     Disabled,
 }
 

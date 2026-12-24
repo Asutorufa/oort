@@ -19,7 +19,7 @@
 
 ## Features
 
-- 🔀 **Bring any model.** OpenAI, Anthropic, Gemini, DeepSeek, Qwen, GLM, xAI, MiniMax, Kimi, OpenCode, Azure, Cloudflare, Ollama and any compatible endpoint. Switch models in the middle of a chat.
+- 🔀 **Bring any model.** OpenAI, Anthropic, Gemini, DeepSeek, Qwen, GLM, xAI, MiniMax, Kimi, OpenCode, Azure, Cloudflare, Ollama, the many other providers listed on [models.dev](https://models.dev) and any compatible endpoint. Switch models, and how hard they think, in the middle of a chat.
 - 🌿 **Everyday & Workbench modes.** Switch between a calm **Everyday** workspace (with **My Bots**, **Memory Notebook**, **Routines & Goals**) and a full **Workbench** developer view, with Light/Dark themes and Forest Sage, Terracotta, or Monochrome accents.
 - 🤝 **Bring your coding agents.** Run Claude Code, Codex, Antigravity or any ACP agent as a chat—locally or over SSH/HTTP—with the same approvals, plans, cards and history.
 - ✅ **Plans, approvals & OS sandbox.** Review structured multi-step plans before execution, inspect inline diffs for file changes, auto-approve safe commands with static allow/deny rules, and confine shell commands in an OS-level sandbox.
@@ -76,7 +76,12 @@ The web UI is embedded into `target/release/oort-server`, so the binary runs sta
 | Azure OpenAI | your deployment | ✅ | | ✅ | Custom resource base URL |
 | Cloudflare Workers AI | `@cf/meta/llama-4-scout-17b-16e-instruct` | | | | Account base URL |
 | Ollama | `llama3.1:8b` | | | | Local models, no key |
+| More from models.dev | depends on the provider | | | | Groq, Mistral, Cerebras, Fireworks AI, Hugging Face and many others; the base URL is filled in |
 | Custom | any | | | | Any OpenAI, Anthropic or Gemini compatible endpoint |
+
+**Thinking levels.** The model picker offers only the levels the chosen model takes, from *Minimal* to *Max*. A model that can only turn thinking on or off shows just that, and one whose thinking cannot be changed shows no control. If a provider refuses a level, Oort tries the next closest one and says so in the chat.
+
+**Model catalog.** Providers, thinking levels, context windows and default prices come from models.dev. A copy is built in, so it works offline; a newer one is fetched once a day (`--catalog-url ""` turns that off). See [Model catalog](docs/development/architecture.md#model-catalog).
 
 ## Configuration
 
@@ -92,6 +97,7 @@ Everything day to day is in **Settings**: **Models**, **External agents**, **Pre
 | `--tls-cert <PATH>` / `--tls-key <PATH>` | — | Custom certificate (otherwise self-signed in `~/.oort/tls`) |
 | `--db <URL>` | `sqlite://~/.oort/oort.db` | SQLite database path |
 | `--web-dist <PATH>` | — | Override embedded web UI directory |
+| `--catalog-url <URL>` | `https://models.dev/api.json` | Where the model catalog is updated from, once a day (empty: never) |
 | `--workspace <PATH>` | `.` | Default folder for built-in file tools |
 | `--no-tray` | — | Disable desktop tray / menu bar icon |
 

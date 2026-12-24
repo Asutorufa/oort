@@ -275,7 +275,9 @@ impl SessionManager {
                     max_context_tokens: req
                         .max_context_tokens
                         .or(provider.defaults.context_window)
-                        .unwrap_or(200_000),
+                        .unwrap_or_else(|| {
+                            crate::catalog::default_context_window(&provider, &model)
+                        }),
                     max_tokens: req.max_tokens,
                     project: project.as_ref(),
                     local_roots,

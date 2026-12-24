@@ -19,3 +19,37 @@
 .chip-input-x:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 .chip-input-list { max-height: 280px; overflow-y: auto; }
 .chip-input-serves { margin-left: 8px; font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: var(--bg-selected); color: var(--text-secondary); vertical-align: 1px; }
+
+/* More providers: the models.dev catalog. */
+.catalog-logo { position: relative; display: inline-block; }
+.catalog-logo img { position: absolute; inset: 0; opacity: 0; }
+.vendor-letter { display: inline-grid; place-items: center; font-weight: 600; line-height: 1; color: var(--text-muted); }
+
+/* The vendor and protocol of a saved provider. */
+.pf-type { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.pf-type-note { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+@media (max-width: 640px) { .pf-type-note { margin-left: 0; } }
+
+/* ----- vendors of the catalog ----- */
+.vendor-more-icons { display: flex; align-items: center; gap: 8px; height: 20px; }
+.modal-body:has(> .vendor-list) { overflow: hidden; gap: 12px; }
+.vendor-search { position: relative; flex: none; }
+.vendor-search > svg { position: absolute; left: 12px; top: 50%; translate: 0 -50%; color: var(--text-muted); pointer-events: none; }
+.vendor-search > input { width: 100%; padding-left: 38px; }
+/* One height, so the dialog does not jump while searching. */
+.vendor-list { height: min(520px, 54vh); overflow-y: auto; margin: 0 -8px; padding: 0 8px; overscroll-behavior: contain; }
+.vendor-list > h4 { margin: 4px 0 6px; font-size: 12px; font-weight: 500; color: var(--text-muted); }
+.vendor-list > .vendor-rows + h4 { margin-top: 20px; }
+.vendor-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px; margin: 0 -4px; }
+.vendor-row { justify-content: flex-start; gap: 10px; min-width: 0; padding: 7px 8px; border-color: transparent; border-radius: 10px; background: transparent; text-align: left; }
+.vendor-row:hover:not(:disabled) { background: var(--bg-hover); }
+.vendor-row:focus-visible { outline-offset: -2px; }
+.vendor-row.on { background: var(--accent-soft); }
+.vendor-row > svg { flex: none; margin-left: auto; color: var(--accent); }
+.vendor-row-logo { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--bg-elevated); color: var(--text-primary); }
+.vendor-row-text { display: flex; flex-direction: column; min-width: 0; }
+.vendor-row-text > span { overflow: hidden; text-overflow: ellipsis; }
+.vendor-row-name { font-size: 13px; font-weight: 500; line-height: 18px; }
+.vendor-row-host { font-size: 11.5px; line-height: 16px; color: var(--text-muted); }
+.vendor-none { margin: 0; padding: 48px 24px; text-align: center; font-size: 13px; color: var(--text-muted); }
+.vendor-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; font-size: 12px; color: var(--text-muted); }

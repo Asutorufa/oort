@@ -32,7 +32,7 @@ export interface UiCall {
   arguments: unknown;
 }
 
-export type Vendor =
+export type BuiltinVendor =
   | "openai"
   | "anthropic"
   | "gemini"
@@ -50,6 +50,9 @@ export type Vendor =
   | "azure"
   | "cloudflare_workers_ai"
   | "custom";
+
+/** A built-in vendor or a models.dev provider id. */
+export type Vendor = BuiltinVendor | (string & {});
 
 export interface WebSearchToolConfig {
   enabled: boolean;
@@ -620,13 +623,7 @@ export interface LoopError {
 }
 
 /** Provider-neutral thinking level (`default`: leave it to the provider / model). */
-export type ReasoningEffort = "default" | "off" | "low" | "medium" | "high";
-
-export const REASONING_LEVELS: { value: ReasoningEffort; label: Key; description: Key }[] = (["default", "off", "low", "medium", "high"] as const).map((v) => ({
-  value: v,
-  label: `reasoning.${v}` as const,
-  description: `reasoning.${v}.desc` as const,
-}));
+export type ReasoningEffort = "default" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ProviderDefaults {
   reasoning_effort: ReasoningEffort;

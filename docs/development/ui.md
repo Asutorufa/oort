@@ -54,7 +54,7 @@ The web UI is available in English, Japanese and Korean (`web/src/i18n`). The fi
 
 Every LLM call (conversation turns, subagents, compaction and title requests) and every executed tool call is appended to its own ledger (`usage_ledger`, `tool_usage_ledger`). Deleting a chat keeps those rows (`session_id` becomes `NULL`). Calls of [private chats](sessions.md#private-chats-278) are stored with `is_private` and without session or title; the report sums them up in `private_usage`, shown as one row that opens nothing. Recording only observes the streams: requests, history and the provider's prefix cache are unchanged. A stream that is interrupted before the provider reports usage is not counted.
 
-Costs are estimates. A price is resolved from your override, then the built-in list-price table (`crates/storage/src/pricing.rs`, a 2026-11 snapshot), then `ollama` = free; unknown models count as $0 until you set a price. The budget only warns (a dot in the settings navigation); it never stops a chat. Usage recorded before this feature is copied into the ledger once at startup.
+Costs are estimates. A price is resolved from your override, then the [model catalog](architecture.md#model-catalog) by vendor and endpoint URL (`crates/storage/src/pricing.rs`), then `ollama` = free; the higher prices some models have for a long context are not counted; unknown models count as $0 until you set a price. The budget only warns (a dot in the settings navigation); it never stops a chat. Usage recorded before this feature is copied into the ledger once at startup.
 
 | Endpoint | Meaning |
 |---|---|

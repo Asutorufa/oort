@@ -18,6 +18,7 @@ use crate::Error;
 use crate::client::{ChatStream, LlmClient};
 use crate::http::insert_header;
 use crate::models::ModelInfo;
+use crate::thinking::ThinkingOptions;
 use crate::types::{ChatRequest, ChatResponse, ClientIdentity, Vendor};
 
 pub const DEFAULT_AI_GATEWAY_URL: &str = "https://gateway.ai.cloudflare.com";
@@ -377,5 +378,9 @@ impl<C: GatewayTarget> LlmClient for CloudflareAiGatewayClient<C> {
 
     async fn list_model_info(&self) -> Result<Vec<ModelInfo>, Error> {
         self.inner.list_model_info().await
+    }
+
+    fn thinking_options(&self) -> ThinkingOptions {
+        self.inner.thinking_options()
     }
 }

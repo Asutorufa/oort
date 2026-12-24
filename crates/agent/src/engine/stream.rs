@@ -79,6 +79,13 @@ impl Agent {
                                     delta: d.clone(),
                                 }).await
                             }
+                            StreamEvent::ThinkingAdjusted { asked, sent } => {
+                                self.events.emit(AgentEvent::ThinkingAdjusted {
+                                    asked: asked.clone(),
+                                    sent: sent.clone(),
+                                    after_seq: blocks.seq as i64 - 1,
+                                }).await
+                            }
                             StreamEvent::ServerToolUse { id, name, action, input, .. } => {
                                 self.events.emit(AgentEvent::ServerToolUse {
                                     block_id: blocks.text(),

@@ -633,7 +633,8 @@ pub struct SessionDetail {
     /// The thinking level requests use: the session's, or the provider's when it is `default`.
     pub effective_reasoning_effort: oort_agent::ReasoningEffort,
     /// Vendor of this session's provider (for UI capability detection, e.g. web search toggle).
-    pub provider_vendor: oort_agent::Vendor,
+    /// A built-in vendor or a models.dev provider id.
+    pub provider_vendor: String,
     /// Effective provider-hosted server tools (session override or provider defaults).
     pub effective_server_tools: oort_agent::ServerToolConfig,
     pub settings: SessionConfig,
@@ -654,6 +655,8 @@ pub struct SessionDetail {
     pub history: HistoryWindow,
     pub plan: Option<serde_json::Value>,
     pub checkpoints: Vec<CheckpointView>,
+    /// What is shown between the messages and never sent to the model.
+    pub notices: Vec<oort_agent::SessionNotice>,
     pub active_view: ActiveView,
     pub usage: UsageView,
     pub context: ContextView,
@@ -732,7 +735,7 @@ impl SessionDetail {
             active,
             last_error: None,
             effective_reasoning_effort: Default::default(),
-            provider_vendor: Default::default(),
+            provider_vendor: oort_agent::Vendor::default().as_str().into(),
             effective_server_tools: Default::default(),
             phase: state.phase.clone(),
             system_prompt: state.system_prompt().to_string(),
@@ -758,6 +761,7 @@ impl SessionDetail {
                     summary: c.summary_message.clone(),
                 })
                 .collect(),
+            notices: Vec::new(),
             active_view: ActiveView {
                 from_seq: state.latest_checkpoint().map_or(0, |c| c.up_to_index),
                 // A copy of the history: windowed responses leave it out.
@@ -882,6 +886,7 @@ pub struct SessionExport {
     pub frozen_tools: Vec<ToolDefinition>,
     pub messages: Vec<RawMessage>,
     pub compactions: Vec<CheckpointView>,
+    pub notices: Vec<oort_agent::SessionNotice>,
     pub llm_calls: Vec<LlmCallStats>,
     pub phase: Phase,
     pub pending_steers: Vec<Message>,

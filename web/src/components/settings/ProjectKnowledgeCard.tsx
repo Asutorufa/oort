@@ -31,20 +31,25 @@ const KIND_LABEL: Record<string, string> = {
   note: "Note",
 };
 
-/** Number of documents in a project, for the tab label (refreshes on changes). */
+/** The last known counts, so a project seen before has its number from the first drawing. */
+const docCounts = new Map<string, number>();
+
+/** Number of documents in a project, for the tab label (refreshes on changes); null until known. */
 export function useProjectDocCount(projectId: string | null): number | null {
-  const [count, setCount] = useState<number | null>(null);
+  const [fetched, setFetched] = useState<{ projectId: string; count: number | null } | null>(null);
   useEffect(() => {
-    if (!projectId) {
-      setCount(null);
-      return;
-    }
+    if (!projectId) return;
     let active = true;
+    const arrived = (count: number | null) => {
+      if (count == null) docCounts.delete(projectId);
+      else docCounts.set(projectId, count);
+      if (active) setFetched({ projectId, count });
+    };
     const load = () =>
       projectDocs
         .list(projectId)
-        .then((l) => active && setCount(l.documents.length))
-        .catch(() => active && setCount(null));
+        .then((l) => arrived(l.documents.length))
+        .catch(() => arrived(null));
     void load();
     window.addEventListener(PROJECT_DOCS_CHANGED, load);
     return () => {
@@ -52,7 +57,9 @@ export function useProjectDocCount(projectId: string | null): number | null {
       window.removeEventListener(PROJECT_DOCS_CHANGED, load);
     };
   }, [projectId]);
-  return count;
+  if (!projectId) return null;
+  // Never the number of the project shown before.
+  return fetched?.projectId === projectId ? fetched.count : (docCounts.get(projectId) ?? null);
 }
 
 export function ProjectKnowledgeCard({ projectId }: { projectId: string }) {

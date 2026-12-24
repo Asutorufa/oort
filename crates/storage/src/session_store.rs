@@ -4,8 +4,8 @@ use oort_agent::{
     AgentState, ApprovalPolicyKind, CompactionCheckpoint, HandoffStatus, HistoryMessage,
     HistorySearchHit, HistorySearchQuery, HistorySearchScope, LlmCallStats, NewSession,
     ReasoningEffort, ServerToolConfig, SessionGroups, SessionGroupsQuery, SessionId,
-    SessionListQuery, SessionMeta, SessionMode, SessionPage, SessionSearchHit, SessionSnapshot,
-    SessionStore, StepDelta, StoreError, StoredSession, TitleSource,
+    SessionListQuery, SessionMeta, SessionMode, SessionNotice, SessionPage, SessionSearchHit,
+    SessionSnapshot, SessionStore, StepDelta, StoreError, StoredSession, TitleSource,
 };
 use oort_llm::{Message, Role, Usage};
 use sqlx::types::Json;
@@ -305,6 +305,18 @@ impl SessionStore for SqliteSessionStore {
         }
         update_status(&mut tx, id, &delta.snapshot).await?;
         tx.commit().await.map_err(backend)
+    }
+
+    async fn add_notice(&self, id: &str, notice: &SessionNotice) -> Result<(), StoreError> {
+        self.insert_notice(id, notice).await
+    }
+
+    async fn list_notices(&self, id: &str) -> Result<Vec<SessionNotice>, StoreError> {
+        self.select_notices(id).await
+    }
+
+    async fn copy_notices(&self, from: &str, to: &str, messages: usize) -> Result<(), StoreError> {
+        self.clone_notices(from, to, messages).await
     }
 
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError> {

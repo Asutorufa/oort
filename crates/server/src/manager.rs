@@ -511,6 +511,7 @@ impl SessionManager {
                         .and_then(|c| c.thinking_ms),
                 })
                 .collect(),
+            notices: self.store.list_notices(id).await?,
             compactions: state
                 .checkpoints()
                 .iter()

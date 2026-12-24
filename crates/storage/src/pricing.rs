@@ -1,10 +1,11 @@
 //! Model unit prices (USD per 1M tokens) and the cost / cache-savings calculation.
 //!
-//! Resolution order: user override → built-in table (exact, then longest prefix, per vendor)
-//! → `ollama` is free → unknown (`None`, billed as $0 and reported as unpriced).
+//! Resolution order: user override → the models.dev catalog ([`oort_catalog`]: exact, then the
+//! model it is a variant of) → `ollama` is free → unknown (`None`, billed as $0 and reported as
+//! unpriced).
 //!
-//! The built-in table is a list-price snapshot (2026-11) and only an estimate: tiers, batch or
-//! off-peak discounts are not modelled. Users correct it with overrides.
+//! List prices are only an estimate: the higher ones of a long context, batch or off-peak
+//! discounts are not modelled. Users correct them with overrides.
 
 use oort_agent::ProviderKind;
 use oort_llm::Usage;
@@ -108,111 +109,33 @@ impl PricingOverride {
     }
 }
 
-/// Anthropic: cache reads 0.1× input unless listed, 5-minute cache writes 1.25× input.
-const ANTHROPIC: &[(&str, Price)] = &[
-    ("claude-fable-5-2", Price::new(8.0, 0.20, 10.0, 40.0)),
-    ("claude-fable-5-1", Price::new(10.0, 1.0, 12.5, 50.0)),
-    ("claude-fable-5", Price::new(10.0, 1.0, 12.5, 50.0)),
-    ("claude-opus-5-5", Price::new(4.0, 0.20, 5.0, 20.0)),
-    ("claude-opus-5", Price::new(5.0, 0.50, 6.25, 25.0)),
-    ("claude-opus-4-8", Price::new(5.0, 0.50, 6.25, 25.0)),
-    ("claude-opus-4-7", Price::new(5.0, 0.50, 6.25, 25.0)),
-    ("claude-opus-4-6", Price::new(5.0, 0.50, 6.25, 25.0)),
-    ("claude-opus-4-5", Price::new(5.0, 0.50, 6.25, 25.0)),
-    ("claude-opus-4-1", Price::new(15.0, 1.50, 18.75, 75.0)),
-    ("claude-opus-4", Price::new(15.0, 1.50, 18.75, 75.0)),
-    ("claude-sonnet-5-5", Price::new(2.0, 0.10, 2.5, 10.0)),
-    ("claude-sonnet-5", Price::new(2.0, 0.20, 2.5, 10.0)),
-    ("claude-sonnet-4-6", Price::new(3.0, 0.30, 3.75, 15.0)),
-    ("claude-sonnet-4-5", Price::new(3.0, 0.30, 3.75, 15.0)),
-    ("claude-sonnet-4", Price::new(3.0, 0.30, 3.75, 15.0)),
-    ("claude-haiku-5-5", Price::new(0.10, 0.01, 0.125, 0.50)),
-    ("claude-haiku-4-5", Price::new(1.0, 0.10, 1.25, 5.0)),
-];
-
-const OPENAI: &[(&str, Price)] = &[
-    ("gpt-5.5", Price::new(5.0, 0.50, 5.0, 30.0)),
-    ("gpt-5.2", Price::new(1.75, 0.175, 1.75, 14.0)),
-    ("gpt-5.1", Price::new(1.25, 0.125, 1.25, 10.0)),
-    ("gpt-5", Price::new(1.25, 0.125, 1.25, 10.0)),
-    ("gpt-5-mini", Price::new(0.25, 0.025, 0.25, 2.0)),
-    ("gpt-5-nano", Price::new(0.05, 0.005, 0.05, 0.40)),
-    ("o3", Price::new(2.0, 0.50, 2.0, 8.0)),
-    ("o4-mini", Price::new(1.10, 0.275, 1.10, 4.40)),
-];
-
-const GEMINI: &[(&str, Price)] = &[
-    ("gemini-3.1-pro", Price::new(2.0, 0.20, 2.0, 12.0)),
-    ("gemini-3-flash", Price::new(0.50, 0.05, 0.50, 3.0)),
-    ("gemini-2.5-pro", Price::new(1.25, 0.125, 1.25, 10.0)),
-    ("gemini-2.5-flash", Price::new(0.30, 0.03, 0.30, 2.50)),
-];
-
-/// Off-peak rates (weekday peak hours are billed at twice these). The older names are served,
-/// and billed, as the current Flash model.
-const DEEPSEEK_FLASH: Price = Price::new(0.15, 0.003, 0.15, 0.60);
-const DEEPSEEK: &[(&str, Price)] = &[
-    ("deepseek-v4-pro", Price::new(0.66, 0.022, 0.66, 1.98)),
-    ("deepseek-v4-flash", DEEPSEEK_FLASH),
-    ("deepseek-flash", DEEPSEEK_FLASH),
-    ("deepseek-chat", DEEPSEEK_FLASH),
-    ("deepseek-reasoner", DEEPSEEK_FLASH),
-];
-
-const QWEN: &[(&str, Price)] = &[("qwen3-max", Price::new(0.78, 0.156, 0.78, 3.90))];
-
-fn table(vendor: &str) -> &'static [(&'static str, Price)] {
-    match vendor {
-        "anthropic" => ANTHROPIC,
-        "openai" => OPENAI,
-        "gemini" => GEMINI,
-        "deepseek" => DEEPSEEK,
-        "qwen" => QWEN,
-        _ => &[],
-    }
-}
-
-/// Whether `model` is a variant (snapshot date, preview, …) of the table entry `base`. A short
-/// number after the base is a different model version (`claude-opus-4` vs `claude-opus-4-9`),
-/// and so is a dotted one (`gpt-5` vs `gpt-5.9`).
-fn is_variant_of(model: &str, base: &str) -> bool {
-    let Some(rest) = model.strip_prefix(base) else {
-        return false;
-    };
-    let Some(tail) = rest.strip_prefix(['-', '@', ':']) else {
-        return false;
-    };
-    let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-    let is_minor_version =
-        (1..=2).contains(&digits) && matches!(tail.as_bytes().get(digits), None | Some(b'-'));
-    // `-09-2025`-style preview dates only follow a word (`-preview-09-2025`), so a leading
-    // short number is always a version.
-    !is_minor_version
-}
-
-fn builtin(vendor: &str, model: &str) -> Option<Price> {
-    let table = table(vendor);
-    table
-        .iter()
-        .find(|(name, _)| *name == model)
-        .or_else(|| {
-            table
-                .iter()
-                .filter(|(name, _)| is_variant_of(model, name))
-                .max_by_key(|(name, _)| name.len())
-        })
-        .map(|(_, price)| *price)
+/// The list price in the models.dev catalog. The endpoint tells apart the regions of a vendor,
+/// which charge differently.
+fn listed(vendor: &str, base_url: Option<&str>, model: &str) -> Option<Price> {
+    let provider = oort_catalog::overlay::provider_id(vendor, base_url)?;
+    let cost = oort_catalog::current().cost(provider, model)?;
+    Some(Price {
+        input: cost.input,
+        cached_input: cost.cache_read.unwrap_or(cost.input),
+        cache_write: cost.cache_write.unwrap_or(cost.input),
+        output: cost.output,
+    })
 }
 
 /// `None`: no price is known (the UI asks the user to set one).
-pub fn resolve(overrides: &[PricingOverride], vendor: &str, model: &str) -> Option<Price> {
+pub fn resolve(
+    overrides: &[PricingOverride],
+    vendor: &str,
+    base_url: Option<&str>,
+    model: &str,
+) -> Option<Price> {
     // An exact override beats a prefix one; among prefixes the longest wins.
     overrides
         .iter()
         .filter(|o| o.matches(model))
         .max_by_key(|o| (!o.model_pattern.ends_with('*'), o.model_pattern.len()))
         .map(PricingOverride::price)
-        .or_else(|| builtin(vendor, model))
+        .or_else(|| listed(vendor, base_url, model))
         .or_else(|| (vendor == "ollama").then_some(Price::FREE))
 }
 
@@ -245,12 +168,13 @@ mod tests {
     }
 
     #[test]
-    fn override_beats_builtin_beats_ollama_free() {
-        let sonnet = resolve(&[], "anthropic", "claude-sonnet-4-5").unwrap();
+    fn override_beats_catalog_beats_ollama_free() {
+        let resolve = |all: &[PricingOverride], vendor, model| resolve(all, vendor, None, model);
+        let sonnet = resolve(&[], "anthropic", "claude-sonnet-4-6").unwrap();
         assert_eq!((sonnet.input, sonnet.output), (3.0, 15.0));
 
-        let custom = [over("claude-sonnet-4-5", 1.0, 2.0)];
-        let p = resolve(&custom, "anthropic", "claude-sonnet-4-5").unwrap();
+        let custom = [over("claude-sonnet-4-6", 1.0, 2.0)];
+        let p = resolve(&custom, "anthropic", "claude-sonnet-4-6").unwrap();
         assert_eq!((p.input, p.cached_input, p.output), (1.0, 1.0, 2.0));
 
         assert_eq!(resolve(&[], "ollama", "llama4"), Some(Price::FREE));
@@ -260,7 +184,7 @@ mod tests {
                 .input,
             5.0
         );
-        assert_eq!(resolve(&[], "custom", "claude-sonnet-4-5"), None);
+        assert_eq!(resolve(&[], "custom", "claude-sonnet-4-6"), None);
         assert_eq!(resolve(&[], "openai", "my-finetune"), None);
     }
 
@@ -271,24 +195,22 @@ mod tests {
             over("gpt-5*", 2.0, 2.0),
             over("gpt-5-mini", 3.0, 3.0),
         ];
-        assert_eq!(resolve(&all, "openai", "gpt-5-mini").unwrap().input, 3.0);
-        assert_eq!(resolve(&all, "openai", "gpt-5.2").unwrap().input, 2.0);
-        assert_eq!(resolve(&all, "openai", "gpt-4o").unwrap().input, 1.0);
+        let input = |model| resolve(&all, "openai", None, model).unwrap().input;
+        assert_eq!(input("gpt-5-mini"), 3.0);
+        assert_eq!(input("gpt-5.2"), 2.0);
+        assert_eq!(input("gpt-4o"), 1.0);
     }
 
     #[test]
-    fn builtin_prefix_matching_respects_versions() {
-        let input = |vendor, model| resolve(&[], vendor, model).map(|p| p.input);
-        assert_eq!(input("anthropic", "claude-opus-4-20250514"), Some(15.0));
-        assert_eq!(input("anthropic", "claude-opus-4-5-20251101"), Some(5.0));
-        assert_eq!(input("anthropic", "claude-opus-4-9"), None);
-        assert_eq!(input("openai", "gpt-5-mini-2025-08-07"), Some(0.25));
-        assert_eq!(input("openai", "gpt-5-2025-08-07"), Some(1.25));
-        assert_eq!(input("openai", "gpt-5.9"), None);
-        assert_eq!(
-            input("gemini", "gemini-2.5-flash-preview-09-2025"),
-            Some(0.30)
-        );
+    fn the_endpoint_selects_the_price_list() {
+        let input = |url| resolve(&[], "zai", url, "glm-5.3").unwrap().input;
+        let global = input(None);
+        assert_eq!(input(Some("https://api.z.ai/api/paas/v4")), global);
+        assert_ne!(input(Some("https://open.bigmodel.cn/api/paas/v4")), global);
+        // A subscription.
+        assert_eq!(input(Some("https://api.z.ai/api/coding/paas/v4")), 0.0);
+        // A provider without rules of its own.
+        assert!(resolve(&[], "groq", None, "openai/gpt-oss-120b").is_some());
     }
 
     #[test]

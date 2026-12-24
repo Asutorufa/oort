@@ -28,6 +28,7 @@ import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from ".
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useI18n, useT } from "../i18n";
 
 type Kind = "stdio" | "ssh" | "remote";
@@ -290,10 +291,10 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
 
   useAutoSelect("acp", list.data, selected);
 
-  useEffect(() => {
+  useResetOn([current?.id, current?.updated_at, isNew, prefill], () => {
     setForm(current ? toForm(current.name, current.enabled, current.transport, current.options) : (prefill ?? blank));
     setError(null);
-  }, [current?.id, current?.updated_at, isNew, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   // A saved agent shows what its last test found until it is tested again.
   const stored = (a: AcpAgent | null): Probe | undefined => (a?.probe ? { state: "done", report: a.probe } : undefined);
@@ -635,7 +636,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                         </Field>
                       </div>
                       <Field label={t("acp.field.args")} hint={t("acp.field.argsHint")}>
-                        <LinesEditor value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@agentclientprotocol/claude-agent-acp"} />
+                        <LinesEditor key={current?.id} value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@agentclientprotocol/claude-agent-acp"} />
                       </Field>
                       <div className="acp-checkbox-pill">
                         <Checkbox checked={form.inherit_env} onChange={(v) => set("inherit_env", v)} label={t("acp.field.inheritEnv")} />
@@ -661,7 +662,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                         <input className="mono" value={form.cwd_override} placeholder="~/repos" spellCheck={false} autoCapitalize="off" onChange={(e) => set("cwd_override", e.target.value)} />
                       </Field>
                       <Field label={t("acp.field.args")} hint={t("acp.field.argsHint")}>
-                        <LinesEditor value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@agentclientprotocol/claude-agent-acp"} />
+                        <LinesEditor key={current?.id} value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@agentclientprotocol/claude-agent-acp"} />
                       </Field>
                     </>
                   )}
@@ -713,6 +714,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
 
               {form.kind === "remote" ? (
                 <SecretRows
+                  key={current?.id}
                   title={t("acp.headers.title")}
                   hint={t("acp.env.hint")}
                   value={form.headers}
@@ -722,6 +724,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                 />
               ) : (
                 <SecretRows
+                  key={current?.id}
                   title={t("acp.env.title")}
                   hint={t("acp.env.hint")}
                   value={form.env}

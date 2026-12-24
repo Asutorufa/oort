@@ -208,11 +208,13 @@ impl SessionManager {
         let fwd_hub = Arc::clone(&hub);
         let activity = Arc::clone(&self.private);
         let active_id = id.to_string();
+        let fwd_store = Arc::clone(&self.store);
         let forwarder = tokio::spawn(async move {
             while let Some(event) = ev_rx.recv().await {
                 if matches!(event, AgentEvent::AssistantMessage { .. }) {
                     activity.touch(&active_id);
                 }
+                let event = crate::notices::keep(&*fwd_store, &active_id, event).await;
                 // Widgets are announced as soon as the assistant message declaring them is
                 // committed (the history keeps them; this is a convenience for live clients).
                 let widgets: Vec<(String, serde_json::Value)> = match &event {

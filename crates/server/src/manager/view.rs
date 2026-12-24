@@ -201,7 +201,7 @@ impl SessionManager {
             .as_ref()
             .map(|p| p.defaults.reasoning_effort)
             .unwrap_or_default());
-        let provider_vendor = provider_rec.as_ref().map(|p| p.vendor).unwrap_or_default();
+        let provider_vendor = (provider_rec.as_ref()).map(|p| p.vendor_id().to_string());
         let effective_server_tools = stored
             .meta
             .enabled_server_tools
@@ -248,10 +248,13 @@ impl SessionManager {
             window_from,
         );
         detail.context_breakdown = breakdown;
+        detail.notices = self.store.list_notices(id).await?;
         detail.bot = bot;
         detail.last_error = last_error;
         detail.effective_reasoning_effort = effective;
-        detail.provider_vendor = provider_vendor;
+        if let Some(vendor) = provider_vendor {
+            detail.provider_vendor = vendor;
+        }
         detail.effective_server_tools = effective_server_tools;
         for p in &mut detail.pending_approvals {
             if p.call.name == oort_tools::PROPOSE_PLAN {

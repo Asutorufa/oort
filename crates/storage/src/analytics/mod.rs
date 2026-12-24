@@ -61,6 +61,8 @@ pub struct LlmUsageRecord {
     pub is_subagent: bool,
     pub provider_id: Option<String>,
     pub vendor: String,
+    /// The provider's endpoint, which tells regions with their own prices apart. Not stored.
+    pub base_url: Option<String>,
     pub model: String,
     pub purpose: CallPurpose,
     pub tokens: TokenCounts,

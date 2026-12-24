@@ -27,6 +27,8 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings  # needs we
 
 The [lint workflow](../../.github/workflows/lint.yml) runs the format, lint and type checks on every pull request and push to `main`. The web UI is linted with oxlint ([`web/.oxlintrc.json`](../../web/.oxlintrc.json)); its React Compiler rules (`refs`, `purity`, `set-state-in-effect`, …) are turned off.
 
+The [catalog workflow](../../.github/workflows/update-catalog.yml) runs every Monday, or by hand, and opens a pull request when models.dev has changed (branch `bot/models-dev`, updated in place until it is merged; left alone once someone else has committed to it). It runs the tests that read the snapshot itself, because a pull request opened with the workflow's token starts no other workflow; when they fail, the pull request says so. It needs *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*.
+
 ## Where the tests are
 
 | Location | What it covers |

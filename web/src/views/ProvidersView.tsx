@@ -2,7 +2,6 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useState } from "react";
 import { errorText, providers } from "../api";
 import {
-  REASONING_LEVELS,
   type ProviderDefaults,
   type ProviderKind,
   type ProviderTest,
@@ -10,12 +9,13 @@ import {
   type ServerToolConfig,
   type Vendor,
 } from "../api/types";
+import { modelCatalog, type CatalogVendors } from "../api/modelCatalog";
 import {
+  catalogPreset,
   detectRegion,
-  getProtocolOption,
   getSearchEngines,
   getVendorPreset,
-  VENDOR_PRESETS,
+  type VendorPreset,
   type RegionId,
 } from "../api/vendorCatalog";
 import { ChevronDown, ModelIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
@@ -26,13 +26,17 @@ import { KeyValueEditor, SecretInput } from "../components/forms";
 import { Checkbox, Collapse, Combobox, SegmentedControl, Switch } from "../components/ui";
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
+import { forgetListedModels, useListedModels } from "../hooks/useListedModels";
+import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { enter, spring, tap } from "../lib/motion";
 import { editText, parseExtraBody, setPath, type JsonObject } from "./providers/extraBody";
-import { blank, CONTEXT_PRESETS, KNOWN_DEFAULT_URLS, OUTPUT_PRESETS, toForm, toInput, type Form } from "./providers/form";
+import { blank, contextPresets, DEFAULT_CONTEXT, KNOWN_DEFAULT_URLS, OUTPUT_PRESETS, toForm, toInput, type Form } from "./providers/form";
 import { OpenRouterOptions } from "./providers/OpenRouterOptions";
 import { Label, NumberField, ResultBanner, Section, SliderField } from "./providers/parts";
 import { VendorOptions } from "./providers/VendorOptions";
+import { VendorPicker } from "./providers/VendorPicker";
 
 // ----- view ----------------------------------------------------------------------------------
 
@@ -49,15 +53,33 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const [modelsState, setModelsState] = useState<"idle" | "loading" | { error: string }>("idle");
   const [advanced, setAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [catalog, setCatalog] = useState<CatalogVendors | null>(null);
   const ids = { name: useId(), base: useId(), model: useId(), temp: useId(), timeout: useId() };
 
-  useEffect(() => {
+  const page = current ? current.id : isNew ? "new" : null;
+  useResetOn([page, current?.updated_at], () => {
     setForm(current ? toForm(current) : blank);
     setFormTest(null);
     setError(null);
     setModels([]);
     setModelsState("idle");
-  }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
+
+  useEffect(() => {
+    let live = true;
+    // Without it only the built-in vendors are offered.
+    modelCatalog.vendors().then((c) => live && setCatalog(c), () => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // The models known without a key; the provider's own list replaces them.
+  const known = useListedModels(form.kind === "mock" ? null : page, form.vendor, form.base_url.trim());
+  const listed = known ?? [];
+
+  const info = useModelInfo(current?.id ?? null, current || isNew ? form.default_model.trim() : "", toInput(form));
+  const reasoning = useReasoning(info, form.defaults.reasoning_effort);
 
   useAutoSelect("models", list.data, selected, (p) => p.is_enabled);
 
@@ -65,8 +87,18 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const dirty = !!current && JSON.stringify(form) !== JSON.stringify(toForm(current));
   const setD = <K extends keyof ProviderDefaults>(k: K, v: ProviderDefaults[K]) => setForm((f) => ({ ...f, defaults: { ...f.defaults, [k]: v } }));
   const { t, fmt } = useI18n();
-  const preset = getVendorPreset(form.vendor);
-  const proto = getProtocolOption(form.vendor, form.kind) ?? preset.protocols[0];
+  const renewed = (c: CatalogVendors) => {
+    forgetListedModels();
+    setCatalog(c);
+  };
+  const presetOf = (vendor: Vendor): VendorPreset => {
+    const listed = catalog?.vendors.find((v) => v.id === vendor);
+    return listed ? catalogPreset(listed) : getVendorPreset(vendor);
+  };
+  const preset = presetOf(form.vendor);
+  const catalogEntry = catalog?.vendors.find((v) => v.id === form.vendor);
+  const vendorName = preset.id === form.vendor ? preset.name : form.vendor;
+  const proto = preset.protocols.find((p) => p.kind === form.kind) ?? preset.protocols[0];
   const activeRegion = detectRegion(proto, form.base_url);
   const searchEngines = getSearchEngines(proto, activeRegion);
   const isMock = form.kind === "mock";
@@ -75,12 +107,18 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const editExtra = (change: (body: JsonObject | null) => JsonObject | null) =>
     setForm((f) => ({ ...f, extra_body_text: editText(f.extra_body_text, change) }));
 
+  /** Whether the URL is a vendor's own, and not one the user typed. */
+  const isAutoUrl = (f: Form) => {
+    const url = f.base_url.trim();
+    return !url || KNOWN_DEFAULT_URLS.has(url) || presetOf(f.vendor).protocols.some((p) => p.defaultBaseUrl === url);
+  };
+
   const selectVendor = (v: Vendor) => {
     if (current) return;
-    const nextPreset = getVendorPreset(v);
+    const nextPreset = presetOf(v);
     const nextProto = nextPreset.protocols[0];
     setForm((f) => {
-      const autoUrl = !f.base_url.trim() || KNOWN_DEFAULT_URLS.has(f.base_url.trim());
+      const autoUrl = isAutoUrl(f);
       return {
         ...f,
         vendor: v,
@@ -93,10 +131,10 @@ export function ProvidersView({ selected }: { selected: string | null }) {
 
   const selectProtocol = (kind: ProviderKind) => {
     if (current) return;
-    const nextProto = getProtocolOption(form.vendor, kind);
+    const nextProto = preset.protocols.find((p) => p.kind === kind);
     if (!nextProto) return;
     setForm((f) => {
-      const autoUrl = !f.base_url.trim() || KNOWN_DEFAULT_URLS.has(f.base_url.trim());
+      const autoUrl = isAutoUrl(f);
       const matchedRegion = activeRegion ? nextProto.regions?.find((r) => r.id === activeRegion.id) : null;
       const nextUrl =
         nextProto.kind === "openai" && f.vendor === "openai"
@@ -188,7 +226,9 @@ export function ProvidersView({ selected }: { selected: string | null }) {
     }
   };
 
-  const level = REASONING_LEVELS.find((l) => l.value === form.defaults.reasoning_effort) ?? REASONING_LEVELS[0];
+  const modelIds = models.length ? models : listed.map((m) => m.id);
+  const contextWindow = info?.context_window ?? null;
+  const defaultWindow = Math.min(contextWindow ?? DEFAULT_CONTEXT, DEFAULT_CONTEXT);
   const basePlaceholder = isMock
     ? t("prov.baseUnused")
     : preset.baseRequired
@@ -239,13 +279,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
             <header className="pf-head">
               <div>
                 <h2>{current ? current.name : t("prov.add")}</h2>
-                <p>
-                  {current
-                    ? isMock
-                      ? `Mock · ${t("prov.sub.mock")}`
-                      : `${preset.name} · ${proto.label}`
-                    : t("prov.addSub")}
-                </p>
+                {(isMock || !current) && <p>{current ? `Mock · ${t("prov.sub.mock")}` : t("prov.addSub")}</p>}
               </div>
               <div className="pf-head-aside">
                 <span className="pf-status">{form.is_enabled ? t("common.enabled") : t("common.disabled")}</span>
@@ -254,51 +288,36 @@ export function ProvidersView({ selected }: { selected: string | null }) {
             </header>
             <ErrorBar error={error} onDismiss={() => setError(null)} />
 
-            {!isMock && (
+            {current && !isMock && (
+              <div className="pf-type">
+                <span className="vendor-row-logo">
+                  <ProviderIcon vendor={form.vendor} size={18} />
+                </span>
+                <span className="vendor-row-text">
+                  <span className="vendor-row-name">{vendorName}</span>
+                  <span className="vendor-row-host">{proto.label}</span>
+                </span>
+                <span className="pf-type-note">{t("prov.typeLocked")}</span>
+              </div>
+            )}
+            {!current && (
               <div className="pf-vendor">
-                <div className="kind-tiles vendor-grid" role="radiogroup" aria-label={t("prov.kinds")}>
-                  {VENDOR_PRESETS.map((v) => {
-                    const on = form.vendor === v.id;
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        disabled={!!current && !on}
-                        className={`kind-tile ${on ? "on" : ""}`}
-                        onClick={() => selectVendor(v.id)}
-                        title={current && !on ? t("prov.kindLocked") : undefined}
-                      >
-                        {on && <motion.span layoutId="kind-tile-active" className="kind-tile-ring" transition={spring} />}
-                        <span className="kind-tile-icon">
-                          <ProviderIcon vendor={v.id} size={20} />
-                        </span>
-                        <span className="kind-tile-name">{v.name}</span>
-                        <span className="kind-tile-sub">{v.sub}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <VendorPicker value={form.vendor} name={vendorName} catalog={catalog} onCatalog={renewed} onPick={selectVendor} />
                 <Collapse open={preset.protocols.length > 1}>
                   <div className="pf-protocol-bar">
-                    <Label hint={current ? <span className="field-hint">{t("prov.protocolLocked")}</span> : undefined}>
-                      {t("prov.protocol")}
-                    </Label>
+                    <Label>{t("prov.protocol")}</Label>
                     <SegmentedControl<ProviderKind>
                       full
                       ariaLabel={t("prov.protocol")}
                       value={form.kind}
-                      onChange={(k) => !current && selectProtocol(k)}
+                      onChange={selectProtocol}
                       options={preset.protocols.map((p) => ({
                         value: p.kind,
                         label: p.recommended ? `${p.label} (${t("prov.protocolRecommended")})` : p.label,
-                        disabled: !!current && p.kind !== form.kind,
                       }))}
                     />
                   </div>
                 </Collapse>
-                {current && <p className="pf-note">{t("prov.kindLockedNote")}</p>}
               </div>
             )}
 
@@ -321,7 +340,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
               <div className="pf-grid">
                 <div className="pf-field">
                   <Label htmlFor={ids.name}>{t("prov.name")}</Label>
-                  <input id={ids.name} value={form.name} placeholder={t("prov.example", { value: preset.name })} onChange={(e) => set("name", e.target.value)} />
+                  <input id={ids.name} value={form.name} placeholder={t("prov.example", { value: vendorName })} onChange={(e) => set("name", e.target.value)} />
                 </div>
                 <div className="pf-field">
                   <Label htmlFor={ids.base}>{t("prov.baseUrl")}</Label>
@@ -331,7 +350,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
               </div>
               {!isMock && (
                 <div className="pf-field">
-                  <Label hint={preset.apiKeyOptional ? <span className="field-hint">{t("prov.apiKeyOptional")}</span> : undefined}>
+                  <Label hint={catalogEntry?.doc ? <a className="field-hint" href={catalogEntry.doc} target="_blank" rel="noreferrer">{t("cat.docs")}</a> : preset.apiKeyOptional ? <span className="field-hint">{t("prov.apiKeyOptional")}</span> : undefined}>
                     {t("prov.apiKey")}
                   </Label>
                   <SecretInput current={current?.api_key} source={current?.api_key_source} value={form.api_key} onChange={(v) => set("api_key", v)} envName={preset.env} />
@@ -496,10 +515,10 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 >
                   {t("prov.defaultModel")}
                 </Label>
-                <Combobox value={form.default_model} onChange={(v) => set("default_model", v)} options={models} placeholder={preset.defaultModel ? t("prov.example", { value: preset.defaultModel }) : "model-id"} />
+                <Combobox value={form.default_model} onChange={(v) => set("default_model", v)} options={modelIds} placeholder={preset.defaultModel ? t("prov.example", { value: preset.defaultModel }) : "model-id"} />
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span
-                    key={typeof modelsState === "object" ? "err" : models.length ? "n" : "none"}
+                    key={typeof modelsState === "object" ? "err" : models.length ? "n" : listed.length ? "known" : known || isMock ? "none" : "wait"}
                     className={`field-hint ${typeof modelsState === "object" ? "error-text" : ""}`}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
@@ -510,7 +529,11 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                       ? t("prov.modelsError", { error: modelsState.error })
                       : models.length
                         ? t("prov.modelsFound", { count: models.length })
-                        : t("prov.modelsHint")}
+                        : listed.length
+                          ? t("cat.modelsKnown", { count: listed.length })
+                          : known || isMock
+                            ? t("prov.modelsHint")
+                            : "\u00a0"}
                   </motion.span>
                 </AnimatePresence>
               </div>
@@ -522,14 +545,13 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 <SegmentedControl<ReasoningEffort>
                   full
                   ariaLabel={t("reasoning.label")}
-                  value={form.defaults.reasoning_effort}
+                  value={reasoning.value}
                   onChange={(v) => setD("reasoning_effort", v)}
-                  options={REASONING_LEVELS.map((l) => ({ value: l.value, label: t(l.label), title: t(l.description) }))}
+                  options={reasoning.options}
                 />
                 <AnimatePresence mode="wait" initial={false}>
-                  <motion.span key={level.value} className="field-hint" initial={{ opacity: 0, y: -2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
-                    {t(level.description)}
-                    {level.value !== "default" && ` · ${t("prov.reasoningIgnored")}`}
+                  <motion.span key={reasoning.note ?? reasoning.value} className="field-hint" initial={{ opacity: 0, y: -2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+                    {reasoning.note ?? (reasoning.fixed ? t("reasoning.fixed") : reasoning.description)}
                   </motion.span>
                 </AnimatePresence>
               </div>
@@ -563,8 +585,11 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 </div>
                 <div className="pf-field">
                   <Label>{t("prov.contextWindow")}</Label>
-                  <NumberField value={form.defaults.context_window} onChange={(v) => setD("context_window", v)} placeholder={t("prov.defaultValue", { n: fmt.number(200000) })} presets={CONTEXT_PRESETS} />
-                  <span className="field-hint">{t("prov.contextHint")}</span>
+                  <NumberField value={form.defaults.context_window} onChange={(v) => setD("context_window", v)} placeholder={t("prov.defaultValue", { n: fmt.number(defaultWindow) })} presets={contextPresets(contextWindow)} />
+                  <span className="field-hint">
+                    {contextWindow ? `${t("cat.contextMax", { n: fmt.number(contextWindow) })} ` : ""}
+                    {t("prov.contextHint")}
+                  </span>
                 </div>
               </div>
             </Section>

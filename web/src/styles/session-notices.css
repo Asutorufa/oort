@@ -1,0 +1,20 @@
+/* Notices between the messages: an external agent's warnings, a refused thinking level. */
+.session-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+.session-notice > svg { flex: none; margin-top: 6px; color: var(--text-muted); }
+.session-notice.warning > svg { color: var(--warn); }
+.session-notice-body { flex: 1; min-width: 0; padding: 4px 0; }
+.session-notice-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.session-notice-body p.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.session-notice-more { padding: 0; border: 0; background: none; color: var(--text-secondary); font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.session-notice-more:hover { color: var(--text-primary); }

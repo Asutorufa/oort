@@ -21,7 +21,7 @@ fn body<T: serde::Serialize>(b: T) -> Value {
 
 #[test]
 fn anthropic_maps_effort_to_a_budget_and_drops_sampling_params() {
-    let c = AnthropicClient::new("k", "claude-x");
+    let c = AnthropicClient::new("k", "claude-opus-4-5");
     let b = body(
         c.build_request_body(
             &req(Some(ThinkingConfig::with_effort(ReasoningEffort::Medium))),
@@ -150,20 +150,96 @@ fn gemini_uses_budgets_for_2x_and_levels_for_later_models() {
         128
     );
     assert_eq!(
-        cfg("gemini-3-pro-preview", e(ReasoningEffort::High))["thinkingLevel"],
+        cfg("gemini-3.1-pro-preview", e(ReasoningEffort::High))["thinkingLevel"],
         "HIGH"
     );
     assert!(
-        cfg("gemini-3-pro-preview", e(ReasoningEffort::High))
+        cfg("gemini-3.1-pro-preview", e(ReasoningEffort::High))
             .get("thinkingBudget")
             .is_none()
     );
+    // Not listed: what was asked for, and the least there may be for "off".
     assert_eq!(
-        cfg("gemini-3-flash", ThinkingConfig::default())["thinkingLevel"],
+        cfg("gemini-9-flash", e(ReasoningEffort::XHigh))["thinkingLevel"],
+        "XHIGH"
+    );
+    assert_eq!(
+        cfg("gemini-9-flash", ThinkingConfig::default())["thinkingLevel"],
         "MINIMAL"
     );
+    for (model, top, off) in [
+        ("gemini-4-neon", "XHIGH", "LOW"),
+        ("models/gemini-4-hydrogen", "XHIGH", "LOW"),
+        ("gemini-helium", "XHIGH", "MINIMAL"),
+        ("gemini-4-carbon", "HIGH", "LOW"),
+        ("gemini-3.8-flash", "HIGH", "LOW"),
+        ("gemini-3.7-flash", "HIGH", "LOW"),
+        ("gemini-3.6-flash", "HIGH", "MINIMAL"),
+        ("gemini-3.1-pro-preview", "HIGH", "LOW"),
+    ] {
+        let level = |t| cfg(model, t)["thinkingLevel"].clone();
+        assert_eq!(level(e(ReasoningEffort::High)), "HIGH", "{model}");
+        assert_eq!(level(e(ReasoningEffort::XHigh)), top, "{model}");
+        assert_eq!(level(e(ReasoningEffort::Max)), top, "{model}");
+        assert_eq!(level(ThinkingConfig::default()), off, "{model}");
+    }
+}
+
+#[test]
+fn newer_claude_models_get_an_effort_level_instead_of_a_budget() {
+    let build = |model: &str, thinking| {
+        let mut r = req(Some(thinking));
+        r.top_p = Some(0.99);
+        let c = AnthropicClient::new("k", model);
+        body(c.build_request_body(&r, false).unwrap())
+    };
+    let level = ThinkingConfig::with_effort;
+    let b = build("claude-opus-5-6", level(ReasoningEffort::XHigh));
     assert_eq!(
-        cfg("gemini-3-pro", ThinkingConfig::default())["thinkingLevel"],
-        "LOW"
+        b["thinking"],
+        json!({ "type": "adaptive", "display": "summarized" })
     );
+    assert_eq!(b["output_config"], json!({ "effort": "xhigh" }));
+    assert!(b["max_tokens"].as_u64().unwrap() > 32_768);
+    for gone in ["temperature", "top_p", "top_k"] {
+        assert!(b.get(gone).is_none(), "{b}");
+    }
+    let b = build("claude-opus-4-6", level(ReasoningEffort::Max));
+    assert_eq!(b["output_config"], json!({ "effort": "max" }));
+    let b = build("claude-opus-4-6", level(ReasoningEffort::XHigh));
+    assert_eq!(b["output_config"], json!({ "effort": "high" }));
+
+    // Off: the least there is for those that always think.
+    let b = build("claude-opus-5-6", ThinkingConfig::default());
+    assert_eq!(b["thinking"]["type"], "adaptive");
+    assert_eq!(b["output_config"], json!({ "effort": "low" }));
+    let b = build("claude-haiku-5-5", ThinkingConfig::default());
+    assert_eq!(b["thinking"], json!({ "type": "disabled" }));
+    assert!(b.get("output_config").is_none());
+}
+
+#[test]
+fn openai_models_get_the_nearest_level_they_have() {
+    let effort = |model: &str, thinking: ThinkingConfig| {
+        let c = OpenAIResponsesClient::new("k", model);
+        let b = body(c.build_request_body(&req(Some(thinking)), false).unwrap());
+        let level = b["reasoning"]["effort"].clone();
+        // Sampling parameters are only taken by a model that does not think.
+        assert_eq!(
+            b.get("temperature").is_some(),
+            level.is_null() || level == "none",
+            "{b}"
+        );
+        level
+    };
+    let level = ThinkingConfig::with_effort;
+    assert_eq!(effort("gpt-6.2-sol", level(ReasoningEffort::Max)), "max");
+    assert_eq!(effort("gpt-5.4", level(ReasoningEffort::Max)), "xhigh");
+    assert_eq!(effort("gpt-5.5-pro", level(ReasoningEffort::Low)), "medium");
+    assert_eq!(effort("gpt-5.4", ThinkingConfig::disabled()), "none");
+    // Always think: the least they have.
+    assert_eq!(effort("gpt-6.2-sol", ThinkingConfig::disabled()), "low");
+    assert_eq!(effort("gpt-5.5-pro", ThinkingConfig::disabled()), "medium");
+    // Does not think, whatever was asked for.
+    assert!(effort("gpt-4o", level(ReasoningEffort::High)).is_null());
 }

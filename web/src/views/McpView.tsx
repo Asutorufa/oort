@@ -9,6 +9,7 @@ import { SegmentedControl, Select, Switch } from "../components/ui";
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useI18n, useT } from "../i18n";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import "../styles/mcp.css";
@@ -383,15 +384,15 @@ export function McpView({ selected }: { selected: string | null }) {
   const [confirm, setConfirm] = useState(false);
   const { t, fmt } = useI18n();
 
-  useEffect(() => {
+  useResetOn([current?.id, current?.updated_at, isNew], () => {
     setForm(current ? toForm(current) : blank);
     setError(null);
-  }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
+  });
+  useResetOn([current?.id, isNew], () => {
     setTest(null);
     setTool(null);
     setCapTab("all");
-  }, [current?.id, isNew]);
+  });
 
   useAutoSelect("mcp", list.data, selected, (m) => m.is_enabled);
 
@@ -496,6 +497,7 @@ export function McpView({ selected }: { selected: string | null }) {
                     <input className="mono" value={form.url} placeholder="https://example.com/mcp" onChange={(e) => set("url", e.target.value)} />
                   </Field>
                   <KeyValueEditor
+                    key={current?.id}
                     title={t("mcp.headers")}
                     hint={t("mcp.headersHint")}
                     addLabel={t("mcp.addHeader")}
@@ -553,9 +555,10 @@ export function McpView({ selected }: { selected: string | null }) {
                     <input className="mono" value={form.command} placeholder="npx" onChange={(e) => set("command", e.target.value)} />
                   </Field>
                   <Field label={t("mcp.argsLines")} hint={t("mcp.argsLinesHint")}>
-                    <LinesEditor value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@modelcontextprotocol/server-filesystem\n."} />
+                    <LinesEditor key={current?.id} value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@modelcontextprotocol/server-filesystem\n."} />
                   </Field>
                   <KeyValueEditor
+                    key={current?.id}
                     title={t("mcp.env")}
                     hint={t("mcp.envHint")}
                     addLabel={t("mcp.addVar")}

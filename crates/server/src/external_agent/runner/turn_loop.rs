@@ -5,7 +5,6 @@ use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, InterruptPoint, LoopInput, Phase, PhaseKind,
     WaitingInfo, WaitingKind,
 };
-use oort_llm::Role;
 use tokio::sync::mpsc;
 
 use super::*;
@@ -23,21 +22,30 @@ impl Runner {
         pending_elicit: &mut Option<PendingElicitation>,
         start: Start,
     ) -> Result<(), RunError> {
+        let prompted = matches!(start, Start::Prompt);
         let (conn, blocks) = match start {
             Start::Prompt => {
-                let messages = state.messages();
-                let start = messages
-                    .iter()
-                    .rposition(|m| m.role != Role::User)
-                    .map_or(0, |i| i + 1);
-                let earlier = messages[..start].to_vec();
-                let prompt_msgs = messages[start..].to_vec();
                 let binding = self
                     .registry
                     .acp_agents
                     .acp_binding(&self.session_id)
                     .await
                     .map_err(|e| e.to_string())?;
+                let messages = state.messages();
+                let start = unsent_from(messages, binding.acp_consumed_seq);
+                if start == messages.len() {
+                    // A retry after a completed turn without an answer: nothing is left to send.
+                    state.phase = Phase::Idle;
+                    self.commit(journal, state).await?;
+                    self.emit(AgentEvent::PhaseChanged {
+                        phase: PhaseKind::Idle,
+                    })
+                    .await;
+                    self.emit(AgentEvent::Completed).await;
+                    return Ok(());
+                }
+                let earlier = messages[..start].to_vec();
+                let prompt_msgs = messages[start..].to_vec();
                 state.turn += 1;
                 self.emit(AgentEvent::TurnStarted { turn: state.turn })
                     .await;
@@ -821,6 +829,15 @@ impl Runner {
                     .await;
                     tb.text.push_str(&note);
                     tb.flush(self, state, journal, vec![]).await?;
+                }
+                // Before the phase is stored: a restart in between must not send them again.
+                let failed = matches!(resp.stop_reason, ExternalStopReason::Failed(_));
+                if prompted && !stopped && !failed {
+                    self.registry
+                        .acp_agents
+                        .set_acp_consumed_seq(&self.session_id, state.messages().len() as i64 - 1)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 }
                 if stopped {
                     self.emit(AgentEvent::Interrupted {

@@ -11,6 +11,7 @@ use crate::models::ModelInfo;
 use crate::openai::OpenAIClient;
 use crate::openai_responses::OpenAIResponsesClient;
 use crate::router::RoutedClient;
+use crate::thinking::ThinkingOptions;
 use crate::types::{ChatRequest, ChatResponse, StreamCollector, StreamEvent};
 
 /// Boxed, `Send` stream of incremental [`StreamEvent`]s returned by [`LlmClient::chat_stream`].
@@ -32,6 +33,11 @@ pub trait LlmClient: Send + Sync {
 
     /// Lists available model identifiers from the provider API.
     fn list_models(&self) -> impl Future<Output = Result<Vec<String>, Error>> + Send;
+
+    /// What can be chosen about the thinking of this client's model.
+    fn thinking_options(&self) -> ThinkingOptions {
+        ThinkingOptions::default()
+    }
 
     /// Lists models with whatever metadata the provider reports. The default knows only ids.
     fn list_model_info(&self) -> impl Future<Output = Result<Vec<ModelInfo>, Error>> + Send {
@@ -163,6 +169,16 @@ impl LlmClient for Provider {
             Self::Anthropic(c) => c.list_model_info().await,
             Self::Gemini(c) => c.list_model_info().await,
             Self::Routed(c) => c.list_model_info().await,
+        }
+    }
+
+    fn thinking_options(&self) -> ThinkingOptions {
+        match self {
+            Self::OpenAI(c) => c.thinking_options(),
+            Self::OpenAIResponses(c) => c.thinking_options(),
+            Self::Anthropic(c) => c.thinking_options(),
+            Self::Gemini(c) => c.thinking_options(),
+            Self::Routed(c) => c.thinking_options(),
         }
     }
 }

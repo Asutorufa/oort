@@ -1,12 +1,22 @@
 /** Merging the windowed history: a latest window from snapshots, older pages in front of it. */
-import type { MessagePage, RawMessage, SessionDetail, ToolResult } from "../api/types";
+import type { MessagePage, RawMessage, SessionDetail, SessionNotice, ToolResult } from "../api/types";
 
 /** Messages asked for on opening a session, and per older page. */
 export const PAGE_SIZE = 50;
 
+/** Adds the notices `list` does not have yet; they are never changed or removed. */
+export function mergeNotices(list: SessionNotice[], more: readonly SessionNotice[]): SessionNotice[] {
+  const known = new Set(list.map((n) => n.id));
+  const added = more.filter((n) => !known.has(n.id));
+  if (added.length === 0) return list;
+  return [...list, ...added].sort((a, b) => a.after_seq - b.after_seq || a.created_at - b.created_at);
+}
+
 /** A new snapshot, keeping the older messages already loaded. */
-export function mergeSnapshot(prev: SessionDetail | null, next: SessionDetail): SessionDetail {
-  if (!prev || prev.id !== next.id) return next;
+export function mergeSnapshot(prev: SessionDetail | null, latest: SessionDetail): SessionDetail {
+  if (!prev || prev.id !== latest.id) return latest;
+  // The snapshot may have been taken just before a notice that has arrived since.
+  const next = { ...latest, notices: mergeNotices(latest.notices, prev.notices) };
   const from = next.history.oldest_seq;
   const older = prev.raw.filter((m) => m.seq < from);
   // A gap cannot be shown; the older part is loaded again by scrolling.

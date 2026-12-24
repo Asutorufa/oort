@@ -185,59 +185,64 @@ pub(super) struct GeminiListModel {
 // --- Encoding & Decoding helpers ---
 
 /// Gemini 2.x models take a token budget (`thinkingBudget`), Gemini 3 and later a level
-/// (`thinkingLevel`). Pro models cannot turn thinking off: "off" becomes their lowest setting.
+/// (`thinkingLevel`). Those cannot turn thinking off: "off" is their lowest level.
+/// Those before Gemini 3 take a token budget instead of a level.
+pub(crate) fn takes_budget(model: &str) -> bool {
+    let model = model.rsplit('/').next().unwrap_or(model);
+    model.starts_with("gemini-2") || model.starts_with("gemini-1")
+}
+
 pub(super) fn gemini_thinking(
     model: &str,
+    choice: Choice,
     t: &crate::ThinkingConfig,
 ) -> Option<GeminiThinkingConfig> {
     let m = model.trim_start_matches("models/").to_ascii_lowercase();
-    let budget_based = m.starts_with("gemini-2") || m.starts_with("gemini-1");
-    let pro = m.contains("-pro");
-    if !t.enabled {
-        return match (budget_based, pro) {
-            (true, false) => Some(GeminiThinkingConfig {
-                include_thoughts: Some(false),
-                thinking_budget: Some(0),
-                thinking_level: None,
-            }),
-            (true, true) => Some(GeminiThinkingConfig {
-                include_thoughts: Some(false),
-                thinking_budget: Some(128),
-                thinking_level: None,
-            }),
-            (false, _) => Some(GeminiThinkingConfig {
-                include_thoughts: Some(false),
-                thinking_budget: None,
-                thinking_level: Some(if pro { "LOW" } else { "MINIMAL" }),
-            }),
+    let (budget, level) = if takes_budget(&m) {
+        let budget = if t.enabled {
+            let level = match choice {
+                Choice::Level(level) => Some(level),
+                _ => None,
+            };
+            t.budget_tokens.or(level.map(gemini_budget))
+        } else if m.contains("-pro") {
+            // Cannot turn it off either.
+            Some(128)
+        } else {
+            Some(0)
         };
-    }
-    let (budget, level) = match (t.budget_tokens, t.effort) {
-        (Some(b), _) => (Some(b), None),
-        (None, Some(e)) if budget_based => (Some(gemini_budget(e)), None),
-        (None, Some(e)) => (None, Some(map_gemini_thinking_level(e))),
-        (None, None) => (None, None),
+        (budget, None)
+    } else {
+        match (choice, t.budget_tokens.filter(|_| t.enabled)) {
+            (Choice::Omit, _) => return None,
+            (_, Some(budget)) => (Some(budget), None),
+            (Choice::Level(level), None) => (None, Some(gemini_level(level))),
+            _ => (None, None),
+        }
     };
     Some(GeminiThinkingConfig {
-        include_thoughts: Some(true),
+        include_thoughts: Some(t.enabled),
         thinking_budget: budget,
         thinking_level: level,
     })
 }
 
-pub(super) fn gemini_budget(effort: ReasoningEffort) -> u32 {
-    match effort {
-        ReasoningEffort::Low => 1_024,
-        ReasoningEffort::Medium => 8_192,
-        ReasoningEffort::High | ReasoningEffort::XHigh | ReasoningEffort::Max => 24_576,
+fn gemini_budget(level: Level) -> u32 {
+    match level {
+        Level::Minimal | Level::Low => 1_024,
+        Level::Medium => 8_192,
+        Level::High | Level::XHigh | Level::Max => 24_576,
     }
 }
 
-pub(super) fn map_gemini_thinking_level(effort: ReasoningEffort) -> &'static str {
-    match effort {
-        ReasoningEffort::Low => "LOW",
-        ReasoningEffort::Medium => "MEDIUM",
-        ReasoningEffort::High | ReasoningEffort::XHigh | ReasoningEffort::Max => "HIGH",
+fn gemini_level(level: Level) -> &'static str {
+    match level {
+        Level::Minimal => "MINIMAL",
+        Level::Low => "LOW",
+        Level::Medium => "MEDIUM",
+        Level::High => "HIGH",
+        Level::XHigh => "XHIGH",
+        Level::Max => "MAX",
     }
 }
 

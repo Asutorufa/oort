@@ -15,6 +15,7 @@ fn provider(id: &str, name: &str, key: &str) -> ProviderRecord {
         name: name.into(),
         kind: ProviderKind::OpenaiCompatible,
         vendor: Default::default(),
+        catalog_id: None,
         base_url: None,
         api_key: Some(key.into()),
         default_model: "m".into(),

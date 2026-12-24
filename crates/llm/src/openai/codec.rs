@@ -155,6 +155,7 @@ pub(super) struct ChatThinking {
 pub(super) fn chat_thinking(
     vendor: Vendor,
     model: &str,
+    choice: Choice,
     config: Option<&ThinkingConfig>,
 ) -> ChatThinking {
     let mut out = ChatThinking::default();
@@ -163,40 +164,34 @@ pub(super) fn chat_thinking(
         let split = config.and_then(|t| t.split_reasoning).unwrap_or(true);
         out.reasoning_split = Some(split || is_minimax_flash(model));
     }
-    let Some(t) = config else {
-        return out;
+    let keep_history = config.and_then(|t| t.preserve_history);
+    let mut switch = match choice {
+        Choice::Omit => return out,
+        Choice::On | Choice::Level(_) => json!({ "type": "enabled" }),
+        Choice::Off | Choice::None => json!({ "type": "disabled" }),
     };
-    let forced = forces_thinking(vendor, model);
-    let enabled = t.enabled || forced;
-    // A forced model asked not to think gets the least thinking it allows.
-    let effort = if t.enabled {
-        t.effort
-    } else {
-        forced.then_some(ReasoningEffort::Low)
-    };
-    let wire = effort.map(|e| effort_str(vendor, e));
-    let kind = if enabled { "enabled" } else { "disabled" };
+    let level = choice.effort().filter(|_| choice.thinks());
     match vendor {
-        Vendor::Deepseek => out.thinking = Some(json!({ "type": kind })),
+        Vendor::Deepseek => {
+            out.thinking = Some(switch);
+            out.reasoning_effort = level;
+        }
         Vendor::Zai => {
-            let mut thinking = json!({ "type": kind });
-            if let Some(preserve) = t.preserve_history {
-                thinking["clear_thinking"] = Value::Bool(!preserve);
+            if let Some(preserve) = keep_history {
+                switch["clear_thinking"] = Value::Bool(!preserve);
             }
-            out.thinking = Some(thinking);
-            out.reasoning_effort = wire.filter(|_| enabled);
+            out.thinking = Some(switch);
+            out.reasoning_effort = level;
         }
         Vendor::Kimi => {
-            let mut thinking = json!({ "type": kind });
-            if enabled && t.preserve_history == Some(true) {
-                thinking["keep"] = Value::String("all".into());
+            if choice.thinks() && keep_history == Some(true) {
+                switch["keep"] = Value::String("all".into());
             }
-            out.thinking = Some(thinking);
+            out.thinking = Some(switch);
+            out.reasoning_effort = level;
         }
-        Vendor::Minimax => {
-            out.reasoning_effort = if enabled { wire } else { Some("none") };
-        }
-        _ => out.reasoning_effort = wire.filter(|_| t.enabled),
+        Vendor::Minimax if choice == Choice::Off => out.reasoning_effort = Some("none"),
+        _ => out.reasoning_effort = choice.effort(),
     }
     out
 }

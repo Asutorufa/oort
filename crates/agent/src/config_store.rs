@@ -54,6 +54,10 @@ pub struct ProviderRecord {
     /// Vendor preset identity, orthogonal to wire protocol (`kind`).
     #[serde(default)]
     pub vendor: oort_llm::Vendor,
+    /// The models.dev provider, when it is not one of the [`oort_llm::Vendor`]s (`vendor` is then
+    /// `Custom`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<String>,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     pub default_model: String,
@@ -74,6 +78,23 @@ pub struct ProviderRecord {
     /// Unix milliseconds.
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl ProviderRecord {
+    /// What the vendor is called in storage, the API and the usage ledger.
+    pub fn vendor_id(&self) -> &str {
+        self.catalog_id
+            .as_deref()
+            .unwrap_or_else(|| self.vendor.as_str())
+    }
+
+    /// Reads a [`Self::vendor_id`] back: `(vendor, catalog_id)`.
+    pub fn parse_vendor(id: &str) -> (oort_llm::Vendor, Option<String>) {
+        match oort_llm::Vendor::parse(id) {
+            Some(vendor) => (vendor, None),
+            None => (oort_llm::Vendor::Custom, Some(id.to_string())),
+        }
+    }
 }
 
 /// How readily a session answers with `render_widget` cards.
@@ -201,9 +222,13 @@ pub enum ReasoningEffort {
     #[default]
     Default,
     Off,
+    Minimal,
     Low,
     Medium,
     High,
+    /// Of a level the model does not have, the closest one it has is sent.
+    XHigh,
+    Max,
 }
 
 impl ReasoningEffort {
@@ -211,9 +236,12 @@ impl ReasoningEffort {
         match self {
             Self::Default => "default",
             Self::Off => "off",
+            Self::Minimal => "minimal",
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
         }
     }
 
@@ -237,9 +265,26 @@ impl ReasoningEffort {
         match self {
             Self::Default => None,
             Self::Off => Some(ThinkingConfig::default()),
+            Self::Minimal => Some(ThinkingConfig::with_effort(E::Minimal)),
             Self::Low => Some(ThinkingConfig::with_effort(E::Low)),
             Self::Medium => Some(ThinkingConfig::with_effort(E::Medium)),
             Self::High => Some(ThinkingConfig::with_effort(E::High)),
+            Self::XHigh => Some(ThinkingConfig::with_effort(E::XHigh)),
+            Self::Max => Some(ThinkingConfig::with_effort(E::Max)),
+        }
+    }
+}
+
+impl From<oort_llm::ReasoningEffort> for ReasoningEffort {
+    fn from(effort: oort_llm::ReasoningEffort) -> Self {
+        use oort_llm::ReasoningEffort as E;
+        match effort {
+            E::Minimal => Self::Minimal,
+            E::Low => Self::Low,
+            E::Medium => Self::Medium,
+            E::High => Self::High,
+            E::XHigh => Self::XHigh,
+            E::Max => Self::Max,
         }
     }
 }

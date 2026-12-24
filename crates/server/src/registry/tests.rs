@@ -3,11 +3,11 @@ use crate::config_api::ProviderInput;
 
 #[test]
 fn a_missing_base_url_never_sends_a_vendor_key_to_another_host() {
-    let record = |vendor, kind| {
+    let record = |vendor: Vendor, kind| {
         ProviderInput {
             name: Some("p".into()),
             kind: Some(kind),
-            vendor: Some(vendor),
+            vendor: Some(vendor.as_str().into()),
             api_key: Some("k".into()),
             ..Default::default()
         }

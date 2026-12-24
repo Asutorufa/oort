@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use base64::Engine;
 use oort_agent::{
-    AgentEvent, AgentState, NoticeLevel, Phase, PlanStatus, PlanStep, TitleSource, WaitingInfo,
-    WaitingKind,
+    AgentEvent, AgentState, NoticeLevel, Phase, PlanStatus, PlanStep, SessionNotice, TitleSource,
+    WaitingInfo, WaitingKind,
 };
 use oort_llm::{ContentPart, ImageSource, Message, Role};
 use serde_json::{Value, json};
@@ -535,7 +535,7 @@ impl Runner {
             // The agent's own context compaction shows like Oort's (#183); Oort's history is
             // not summarized, so the event points at its end.
             ExternalUpdate::CompactionStarted => self.emit(AgentEvent::CompactionStarted).await,
-            ExternalUpdate::Notice(n) => self.notice(n, tb).await,
+            ExternalUpdate::Notice(n) => self.notice(n, state, tb).await,
             ExternalUpdate::Compacted => {
                 tb.flush(self, state, journal, Vec::new()).await?;
                 self.emit(AgentEvent::Compacted {
@@ -550,8 +550,8 @@ impl Runner {
     }
 
     /// Shows a notice: a retry or a starting MCP server as the thread's waiting status, anything
-    /// else briefly.
-    async fn notice(&self, notice: ExternalNotice, tb: &mut TurnState) {
+    /// else as a record between the messages.
+    async fn notice(&self, notice: ExternalNotice, state: &AgentState, tb: &mut TurnState) {
         let (kind, target) = match notice {
             ExternalNotice::Retrying(why) => (WaitingKind::Retrying, why),
             ExternalNotice::McpStartup { name, done: false } => (WaitingKind::StartingMcp, name),
@@ -560,18 +560,11 @@ impl Runner {
                 tb.waiting = false;
                 return self.emit(AgentEvent::Waiting { info: None }).await;
             }
-            ExternalNotice::Info(message) | ExternalNotice::Warning(message)
-                if message.trim().is_empty() =>
-            {
-                return;
-            }
             ExternalNotice::Info(message) => {
-                let level = NoticeLevel::Info;
-                return self.emit(AgentEvent::Notice { level, message }).await;
+                return self.record(NoticeLevel::Info, message, state, tb).await;
             }
             ExternalNotice::Warning(message) => {
-                let level = NoticeLevel::Warning;
-                return self.emit(AgentEvent::Notice { level, message }).await;
+                return self.record(NoticeLevel::Warning, message, state, tb).await;
             }
         };
         tb.waiting = true;
@@ -580,6 +573,32 @@ impl Runner {
             target: (!target.is_empty()).then_some(target),
         };
         self.emit(AgentEvent::Waiting { info: Some(info) }).await;
+    }
+
+    /// Stores a notice for the chat to show where it came up, then sends it to whoever watches.
+    async fn record(
+        &self,
+        level: NoticeLevel,
+        message: String,
+        state: &AgentState,
+        tb: &TurnState,
+    ) {
+        if message.trim().is_empty() {
+            return;
+        }
+        // While the agent is writing, its message is the next one to be stored.
+        let next = state.messages().len() as i64;
+        let notice = SessionNotice {
+            id: crate::new_id(),
+            after_seq: if tb.is_writing() { next } else { next - 1 },
+            kind: SessionNotice::NOTICE.into(),
+            level,
+            message: clip(message),
+            meta: None,
+            created_at: crate::now_ms(),
+        };
+        let event = crate::notices::record(&*self.store, &self.session_id, notice).await;
+        self.emit(event).await;
     }
 
     /// Keeps an image the agent sent in the attachment store (history holds references only).

@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { errorText, skills } from "../api";
 import type { Skill, SkillInput, SkillsReload } from "../api/types";
 import { Markdown } from "../components/chat/LazyMarkdown";
@@ -9,6 +9,7 @@ import { SegmentedControl } from "../components/ui";
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useT } from "../i18n";
 import { MemoryIcon, RefreshIcon, SparkIcon, ToolIcon } from "../brand/Icons";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
@@ -70,16 +71,14 @@ export function SkillsView({ selected }: { selected: string | null }) {
   const [copyFrom, setCopyFrom] = useState<Form | null>(null);
   const current = all.data?.find((k) => k.id === selected) ?? null;
   const isNew = selected === "new";
-  // Restoring a version reloads the skill: its history stays open.
-  const shownId = useRef<string | undefined>(undefined);
 
-  useEffect(() => {
+  useResetOn([current?.id, current?.updated_at, isNew], (last) => {
     setForm(current ? toForm(current) : (copyFrom ?? { ...blank, body: t("skills.bodyTemplate").replace(/\\n/g, "\n") }));
     setCopyFrom(null);
-    setTab((tab) => (isNew ? "edit" : tab === "history" && current?.id === shownId.current ? tab : "preview"));
-    shownId.current = current?.id;
+    // Restoring a version reloads the skill: its history stays open.
+    setTab((tab) => (isNew ? "edit" : tab === "history" && current?.id === last?.[0] ? tab : "preview"));
     setError(null);
-  }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   useAutoSelect("skills", all.data, selected);
 

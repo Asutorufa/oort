@@ -369,11 +369,23 @@ impl ExternalSession for CodexAppServerSession {
                 .await
             }
             SlashCommand::Compact => {
-                self.run_turn(async {
-                    self.client.thread_compact_start(&self.thread_id).await?;
-                    Ok(None)
-                })
-                .await
+                let compacted = self
+                    .run_turn(async {
+                        self.client.thread_compact_start(&self.thread_id).await?;
+                        Ok(None)
+                    })
+                    .await?;
+                // Messages sent along with it (after one that failed, say) are still to be
+                // answered.
+                let more = blocks
+                    .iter()
+                    .any(|b| !matches!(b, ExternalInputBlock::Text(t) if t.trim().is_empty()));
+                if !more || compacted.stop_reason != ExternalStopReason::EndTurn {
+                    return Ok(compacted);
+                }
+                let mut outcome = self.prompt(blocks).await?;
+                outcome.add_usage(compacted.usage);
+                Ok(outcome)
             }
             SlashCommand::Plan => {
                 let options = {

@@ -382,6 +382,24 @@ pub struct ExternalTurnOutcome {
 }
 
 impl ExternalTurnOutcome {
+    /// Adds what an earlier turn of the same prompt used.
+    pub fn add_usage(&mut self, earlier: Option<ExternalTurnUsage>) {
+        let Some(earlier) = earlier else { return };
+        let Some(usage) = &mut self.usage else {
+            self.usage = Some(earlier);
+            return;
+        };
+        let (sum, more) = (&mut usage.tokens, earlier.tokens);
+        sum.input += more.input;
+        sum.cached_input += more.cached_input;
+        sum.cache_write += more.cache_write;
+        sum.output += more.output;
+        sum.thinking += more.thinking;
+        if let Some(cost) = earlier.reported_cost_usd {
+            *usage.reported_cost_usd.get_or_insert(0.0) += cost;
+        }
+    }
+
     pub fn new(stop_reason: ExternalStopReason) -> Self {
         Self {
             stop_reason,

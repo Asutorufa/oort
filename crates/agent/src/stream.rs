@@ -40,6 +40,7 @@ impl TurnAccumulator {
                 self.id = id.clone().or(self.id.take());
                 self.model = model.clone().or(self.model.take());
             }
+            StreamEvent::ThinkingAdjusted { .. } => {}
             StreamEvent::TextDelta(t) => self.text.push_str(t),
             StreamEvent::ThinkingDelta(t) => {
                 self.thinking.get_or_insert_with(String::new).push_str(t)

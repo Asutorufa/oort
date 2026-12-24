@@ -1,4 +1,5 @@
-import type { ProviderKind, Vendor } from "./types";
+import type { CatalogVendor } from "./modelCatalog";
+import type { BuiltinVendor, ProviderKind, Vendor } from "./types";
 
 export type ServerToolCapability = "web_search" | "url_context" | "code_execution" | "file_search";
 
@@ -38,7 +39,7 @@ export interface VendorPreset {
   protocols: ProtocolOption[];
 }
 
-export const VENDOR_PRESETS: VendorPreset[] = [
+export const VENDOR_PRESETS: (VendorPreset & { id: BuiltinVendor })[] = [
   {
     id: "openai",
     name: "OpenAI",
@@ -555,6 +556,22 @@ export const VENDOR_PRESETS: VendorPreset[] = [
 
 export function getVendorPreset(vendor: Vendor): VendorPreset {
   return VENDOR_PRESETS.find((v) => v.id === vendor) ?? VENDOR_PRESETS[VENDOR_PRESETS.length - 1];
+}
+
+/** A vendor of the models.dev catalog, in the form of the built-in ones. */
+export function catalogPreset(v: CatalogVendor): VendorPreset {
+  const known = getVendorPreset("custom").protocols;
+  return {
+    id: v.id,
+    name: v.name,
+    sub: "",
+    defaultModel: v.default_model ?? "",
+    env: v.env ?? "API_KEY",
+    protocols: v.kinds.flatMap((kind, i) => {
+      const p = known.find((k) => k.kind === kind);
+      return p ? [{ ...p, recommended: i === 0, defaultBaseUrl: v.base_url }] : [];
+    }),
+  };
 }
 
 export function getProtocolOption(vendor: Vendor, kind: ProviderKind | string): ProtocolOption | null {

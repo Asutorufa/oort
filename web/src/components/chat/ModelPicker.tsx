@@ -1,10 +1,11 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { capabilityBadges, transportLabel, type AcpAgent } from "../../api/acp";
-import { REASONING_LEVELS, type Provider, type ReasoningEffort } from "../../api/types";
+import { type Provider, type ReasoningEffort } from "../../api/types";
 import { BotIcon, SettingsIcon } from "../../brand/Icons";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { navigate } from "../../hooks/useHashRoute";
+import { useModelInfo, useReasoning } from "../../hooks/useModelInfo";
 import { useT } from "../../i18n";
 import { modelList } from "../../lib/modelList";
 import { unfold } from "../../lib/motion";
@@ -71,6 +72,10 @@ export function ModelPicker({ provider, providers = [], onProvider, model, onMod
       live = false;
     };
   }, [open, providerId]);
+
+  const info = useModelInfo(providerId, model);
+  const level = useReasoning(info, reasoning);
+  const effective = useReasoning(info, effectiveReasoning ?? "default");
 
   const models = fetched && fetched.id === providerId ? fetched.models : undefined;
   const agentList = agents?.list ?? [];
@@ -142,15 +147,13 @@ export function ModelPicker({ provider, providers = [], onProvider, model, onMod
 
   const base = provider?.default_model ?? "";
   const names = provider ? [...new Set([base, model, ...(Array.isArray(models) ? models : [])].filter(Boolean))] : [];
-  const level = REASONING_LEVELS.find((l) => l.value === reasoning);
-  const effective = REASONING_LEVELS.find((l) => l.value === effectiveReasoning);
   const levels: ModelLevels = {
     label: t("reasoning.label"),
-    value: reasoning,
-    options: REASONING_LEVELS.map((l) => ({ value: l.value, label: t(l.label), title: t(l.description) })),
+    value: level.value,
+    options: level.options,
     onChange: (v) => onReasoning(v as ReasoningEffort),
-    badge: level && reasoning !== "default" ? t(level.label) : undefined,
-    note: effective && reasoning === "default" && effective.value !== "default" ? t("reasoning.pillDefault", { level: t(effective.label) }) : undefined,
+    badge: level.value !== "default" ? level.label : undefined,
+    note: level.note ?? (reasoning === "default" && effective.value !== "default" ? t("reasoning.pillDefault", { level: effective.label }) : undefined),
   };
   return (
     <ModelMenu
@@ -168,7 +171,7 @@ export function ModelPicker({ provider, providers = [], onProvider, model, onMod
       onPick={onModel}
       custom={!!provider}
       note={models === "failed" ? t("composer.modelListFailed") : undefined}
-      levels={provider && levels}
+      levels={provider && !level.fixed ? levels : undefined}
     />
   );
 }

@@ -74,6 +74,10 @@ export const toInput = (f: Form): ProviderInput => {
 };
 
 export const OUTPUT_PRESETS = [4096, 8192, 16384, 32768, 65536];
-export const CONTEXT_PRESETS = [32_000, 128_000, 200_000, 1_000_000];
+const CONTEXT_PRESETS = [32_000, 128_000, 200_000, 1_000_000];
+/** What new sessions get unless the model takes less: a longer context costs more. */
+export const DEFAULT_CONTEXT = 200_000;
+/** Those a model with a window of `max` takes, and all of it. */
+export const contextPresets = (max: number | null) => (max ? [...CONTEXT_PRESETS.filter((n) => n < max), max] : CONTEXT_PRESETS);
 export const fmtTokens = (n: number) =>
   n >= 1_000_000 && n % 1_000_000 === 0 ? `${n / 1_000_000}M` : n % 1024 === 0 ? `${n / 1024}k` : n % 1000 === 0 ? `${n / 1000}k` : String(n);

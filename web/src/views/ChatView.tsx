@@ -30,6 +30,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { useOnReturn } from "../hooks/useOnReturn";
 import { useResource } from "../hooks/useResource";
 import { useSessionStream } from "../hooks/useSessionStream";
+import { forgetModelInfo } from "../hooks/useModelInfo";
 import { clearModelLists, modelList } from "../lib/modelList";
 import { deleteDraft, updateDraft, useDraft } from "../lib/drafts";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
@@ -136,7 +137,6 @@ function Session({
       navigate("chat");
     },
     (outcome) => toast(t(outcome === "done" ? "ctx.compactDone" : "ctx.compactSkipped")),
-    (level, message) => toast(message, level === "warning" ? "warn" : "ok"),
   );
   const commandList = useResource(commandsApi.list);
   const childList = useResource(() => sessions.children(id));
@@ -191,6 +191,7 @@ function Session({
     reloadProviders();
     refresh();
     clearModelLists();
+    forgetModelInfo();
     if (providerId) modelList(providerId).then(setModels, () => setModels("failed"));
   });
   const { isPhone, isTablet, isCoarse } = useViewport();

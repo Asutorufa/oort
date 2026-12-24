@@ -69,7 +69,7 @@ pub enum ExternalUpdate {
     },
 }
 
-/// A transient notice from an external agent.
+/// A notice from an external agent: a waiting status, or (`Info`, `Warning`) kept in the chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExternalNotice {
     /// A failed request is being retried (rate limit, network): the turn is not stuck.

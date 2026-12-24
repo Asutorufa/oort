@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
-import { APPROVAL_POLICIES, REASONING_LEVELS, VISUALS, type ApprovalPolicy, type BotField, type Preset, type PresetInput, type ReasoningEffort, type SessionMode, type Visuals } from "../api/types";
+import { APPROVAL_POLICIES, VISUALS, type ApprovalPolicy, type BotField, type Preset, type PresetInput, type ReasoningEffort, type SessionMode, type Visuals } from "../api/types";
 import { LayersIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
@@ -9,7 +9,9 @@ import { Badge, ConfirmModal, ErrorBar } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
+import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useT } from "../i18n";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { useStickerCatalog } from "../components/stickers/store";
@@ -70,16 +72,19 @@ export function PresetsView({ selected }: { selected: string | null }) {
   const [starting, setStarting] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
 
-  useEffect(() => {
-    setForm(current ? toForm(current) : { ...blank, provider_id: providerList.data?.[0]?.id ?? "" });
+  // What a new preset starts with; not a reason to reset one that is being edited.
+  const firstProvider = current ? "" : (providerList.data?.[0]?.id ?? "");
+  useResetOn([current?.id, current?.updated_at, isNew, firstProvider], () => {
+    setForm(current ? toForm(current) : { ...blank, provider_id: firstProvider });
     setError(null);
-  }, [current?.id, current?.updated_at, isNew, providerList.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   useAutoSelect("presets", list.data, selected);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const providerName = (id: string) => providerList.data?.find((p) => p.id === id)?.name ?? id;
   const provider = providerList.data?.find((p) => p.id === form.provider_id);
+  const reasoning = useReasoning(useModelInfo(form.provider_id, form.model.trim() || provider?.default_model || ""), form.reasoning_effort);
 
   const save = async () => {
     try {
@@ -260,14 +265,14 @@ export function PresetsView({ selected }: { selected: string | null }) {
                   ]}
                 />
               </Field>
-              <Field label={t("reasoning.label")} hint={t(REASONING_LEVELS.find((l) => l.value === form.reasoning_effort)?.description ?? "reasoning.default.desc")}>
+              <Field label={t("reasoning.label")} hint={reasoning.note ?? reasoning.description}>
                 <SegmentedControl<ReasoningEffort>
                   full
                   size="sm"
                   ariaLabel={t("reasoning.label")}
-                  value={form.reasoning_effort}
+                  value={reasoning.value}
                   onChange={(v) => set("reasoning_effort", v)}
-                  options={REASONING_LEVELS.map((l) => ({ value: l.value, label: t(l.label), title: t(l.description) }))}
+                  options={reasoning.options}
                 />
               </Field>
             </div>

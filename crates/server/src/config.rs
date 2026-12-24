@@ -57,6 +57,10 @@ pub struct ServerConfig {
     pub plugin_dir: PathBuf,
     /// `--reviewer-model-dir` (default `~/.oort/models/approval-guard-v1`).
     pub reviewer_model_dir: Option<PathBuf>,
+    /// `--catalog-dir` (default `~/.oort/catalog`).
+    pub catalog_dir: PathBuf,
+    /// `--catalog-url`; empty: never fetched.
+    pub catalog_url: String,
 }
 
 /// `oort-server [serve] [OPTIONS]`.
@@ -174,6 +178,12 @@ pub struct ServerArgs {
     /// `tokenizer.json`, `manifest.json`) [default: ~/.oort/models/approval-guard-v1].
     #[arg(long, value_name = "PATH")]
     pub reviewer_model_dir: Option<PathBuf>,
+    /// Directory the vendor, model and price catalog is saved in [default: ~/.oort/catalog].
+    #[arg(long, value_name = "PATH")]
+    pub catalog_dir: Option<PathBuf>,
+    /// Where newer catalogs are fetched from, once a day. Empty: use the saved or built-in one.
+    #[arg(long, value_name = "URL", default_value = crate::catalog::DEFAULT_URL)]
+    pub catalog_url: String,
     /// Hard cap on one tool result, in bytes.
     #[arg(long, value_name = "BYTES", default_value_t = OutputLimits::default().per_call_bytes)]
     pub tool_output_max_bytes: usize,
@@ -265,6 +275,8 @@ impl ServerArgs {
                 .plugin_dir
                 .unwrap_or_else(crate::plugins::default_plugin_dir),
             reviewer_model_dir: self.reviewer_model_dir,
+            catalog_dir: self.catalog_dir.unwrap_or_else(crate::catalog::default_dir),
+            catalog_url: self.catalog_url,
         }
     }
 }
@@ -524,6 +536,8 @@ mod tests {
             oort_workbench::DEFAULT_UPLOAD_MAX_BYTES
         );
         assert!(cfg.plugin_dir.ends_with(".oort/plugins"));
+        assert!(cfg.catalog_dir.ends_with(".oort/catalog"));
+        assert_eq!(cfg.catalog_url, "https://models.dev/api.json");
     }
 
     #[test]

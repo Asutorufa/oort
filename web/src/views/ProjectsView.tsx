@@ -14,6 +14,7 @@ import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useResetOn } from "../hooks/useResetOn";
 import { useViewport } from "../hooks/useViewport";
 import { useT } from "../i18n";
 
@@ -96,7 +97,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
 
   useAutoSelect("projects", list.data, selected);
 
-  useEffect(() => {
+  useResetOn([current?.id, current?.updated_at, isNew], () => {
     setForm(current ? toForm(current) : blankForm);
     setDraftRoots([]);
     setAddingRoot(false);
@@ -106,9 +107,9 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     setNewRemote(false);
     setNewHost(null);
     setError(null);
-  }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
-  useEffect(() => setTab("roots"), [current?.id]);
+  useResetOn([current?.id], () => setTab("roots"));
 
   const presetName = (id?: string | null) =>
     id ? (presetList.data?.find((p) => p.id === id)?.name ?? null) : null;
@@ -367,7 +368,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           onChange={setTab}
           options={[
             { value: "roots", label: t("projects.tabRoots", { count: shownRoots.length }) },
-            { value: "knowledge", label: t("projects.tabKnowledge", { count: docCount ?? 0 }) },
+            { value: "knowledge", label: docCount == null ? t("knowledge.title") : t("projects.tabKnowledge", { count: docCount }) },
             { value: "instructions", label: t("projects.tabInstructions") },
           ]}
         />

@@ -19,6 +19,10 @@ pub enum StreamEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// The provider refused the thinking setting; the answer is to a request with another one.
+    /// Each is `default`, `off`, `on` or a level. Comes first, and only once per model: later
+    /// requests are sent with what it takes.
+    ThinkingAdjusted { asked: String, sent: String },
     /// Incremental assistant text output.
     TextDelta(String),
     /// Incremental reasoning / chain-of-thought text.
@@ -114,6 +118,7 @@ impl StreamCollector {
                     self.model = model.clone();
                 }
             }
+            StreamEvent::ThinkingAdjusted { .. } => {}
             StreamEvent::TextDelta(text) => {
                 self.content.push_str(text);
             }

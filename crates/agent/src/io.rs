@@ -82,12 +82,38 @@ pub enum WaitingKind {
     Retrying,
 }
 
-/// How much a [`AgentEvent::Notice`] matters.
+/// How much a [`SessionNotice`] matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeLevel {
     Info,
     Warning,
+}
+
+/// Something the user should know that changes nothing in the history (an external agent's
+/// warning, a model reroute, a failed MCP server or hook). It is kept beside the messages and
+/// shown between them; the model never sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionNotice {
+    pub id: String,
+    /// The `seq` of the message it is shown after; `-1` before the first.
+    pub after_seq: i64,
+    /// What sort of record it is, which says what `meta` holds.
+    pub kind: String,
+    pub level: NoticeLevel,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<serde_json::Value>,
+    /// Unix milliseconds.
+    pub created_at: i64,
+}
+
+impl SessionNotice {
+    /// The words of an external agent.
+    pub const NOTICE: &str = "notice";
+    /// The provider refused a thinking level; `meta` is `{asked, sent}`, each `default`, `off`,
+    /// `on` or a level.
+    pub const THINKING_ADJUSTED: &str = "thinking_adjusted";
 }
 
 /// Transient startup, connection, or review activity shown in the message thread.
@@ -123,6 +149,14 @@ pub enum AgentEvent {
     ThinkingEnd {
         block_id: String,
         duration_ms: u64,
+    },
+    /// The provider refused the chosen thinking level, and another one was used. Each is
+    /// `default`, `off`, `on` or a level. The host records it as a [`SessionNotice`].
+    ThinkingAdjusted {
+        asked: String,
+        sent: String,
+        /// The `seq` of the message the refused request ended with; `-1` without one.
+        after_seq: i64,
     },
     /// A provider-hosted server tool invocation observed during streaming.
     ServerToolUse {
@@ -271,12 +305,8 @@ pub enum AgentEvent {
     PhaseChanged {
         phase: PhaseKind,
     },
-    /// Something the user should know that changes nothing in the history (an external agent's
-    /// warning, a model reroute, a failed MCP server or hook), shown briefly.
-    Notice {
-        level: NoticeLevel,
-        message: String,
-    },
+    /// A [`SessionNotice`] was recorded.
+    Notice(SessionNotice),
     /// A running tool call asks the user something (an MCP server's `elicitation/create`).
     /// Answered through the host's elicitation endpoint with `request_id`; nothing of it
     /// enters the history.

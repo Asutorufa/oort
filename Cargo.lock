@@ -3070,6 +3070,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oort-catalog"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "oort-channels"
 version = "0.1.0"
 dependencies = [
@@ -3106,6 +3117,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "mockito",
+ "oort-catalog",
  "reqwest",
  "serde",
  "serde_json",
@@ -3239,6 +3251,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "clap",
+ "flate2",
  "futures-util",
  "hmac",
  "hyper",
@@ -3248,6 +3261,7 @@ dependencies = [
  "oort-acp",
  "oort-agent",
  "oort-approval-rules",
+ "oort-catalog",
  "oort-channels",
  "oort-codex-app-server",
  "oort-llm",
@@ -3330,6 +3344,7 @@ dependencies = [
  "imagesize",
  "log",
  "oort-agent",
+ "oort-catalog",
  "oort-llm",
  "serde",
  "serde_json",

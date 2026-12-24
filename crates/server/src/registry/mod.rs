@@ -92,7 +92,7 @@ pub(super) fn vendor_base_url(rec: &ProviderRecord) -> Result<Option<&'static st
             | Vendor::Azure
             | Vendor::CloudflareWorkersAi
     );
-    if url.is_none() && needs_own_host {
+    if url.is_none() && (needs_own_host || rec.catalog_id.is_some()) {
         return Err(ApiError::BadRequest(format!(
             "provider `{}` needs a base_url",
             rec.name
@@ -146,6 +146,8 @@ pub struct Registry {
     pub approval_rules: Arc<dyn ApprovalRuleStore>,
     /// Optional CLI `--reviewer-model-dir` override for `OnnxLocalReviewer`.
     pub reviewer_model_dir: Option<std::path::PathBuf>,
+    /// Updates of the vendor and model catalog.
+    pub catalog: Arc<crate::catalog::CatalogSync>,
     /// Cached `OnnxLocalReviewer` instance keyed by resolved model directory.
     pub local_reviewer_cache: std::sync::Mutex<
         Option<(
@@ -445,6 +447,7 @@ impl Registry {
             storage_settings: store.clone(),
             approval_rules: store.clone(),
             reviewer_model_dir: None,
+            catalog: Arc::default(),
             local_reviewer_cache: std::sync::Mutex::new(None),
             workspaces: store.clone(),
             projects: store.clone(),
@@ -537,6 +540,11 @@ impl Registry {
 
     pub fn with_mcp_fold_threshold(mut self, tools: usize) -> Self {
         self.mcp_fold_threshold = tools;
+        self
+    }
+
+    pub fn with_catalog(mut self, sync: crate::catalog::CatalogSync) -> Self {
+        self.catalog = Arc::new(sync);
         self
     }
 
