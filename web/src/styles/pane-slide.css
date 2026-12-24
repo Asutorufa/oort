@@ -23,7 +23,7 @@ html[data-pane-slide]::view-transition-old(over-drawer) { animation: pane-over-l
 
 /* `--pane-x/y` point to where the new content comes from; `--pane-spring` is `glide` of
    lib/motion.ts as a curve, so panes move like pages do. */
-html[data-pane-slide="moving"]::view-transition-old(pane) { display: block; animation: pane-out 480ms both var(--pane-spring); }
-html[data-pane-slide="moving"]::view-transition-new(pane) { animation: pane-in 480ms both var(--pane-spring); }
-@keyframes pane-out { to { transform: translate(calc(-1 * var(--pane-x)), calc(-1 * var(--pane-y))); } }
+html[data-pane-slide="moving"]::view-transition-old(pane) { display: block; clip-path: var(--pane-old-clip); animation: pane-out 480ms both var(--pane-spring); }
+html[data-pane-slide="moving"]::view-transition-new(pane) { clip-path: var(--pane-clip); animation: pane-in 480ms both var(--pane-spring); }
+@keyframes pane-out { from { transform: translate(var(--pane-old-x), var(--pane-old-y)); } to { transform: translate(calc(var(--pane-old-x) - var(--pane-x)), calc(var(--pane-old-y) - var(--pane-y))); } }
 @keyframes pane-in { from { transform: translate(var(--pane-x), var(--pane-y)); } }

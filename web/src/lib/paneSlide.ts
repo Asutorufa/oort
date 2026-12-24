@@ -22,6 +22,8 @@ const SPRING =
 /** What may lie over a pane and closes with the pick (styles/pane-slide.css). */
 const OVERLAYS = ".sb-mobile-backdrop, .cmdk-backdrop";
 const NAME = "pane";
+/** Between the old and the new content, so they do not touch on the way. */
+const GAP = 24;
 let current: object | null = null;
 let named: HTMLElement | null = null;
 
@@ -50,14 +52,31 @@ function frameOf(el: HTMLElement) {
   return { r, frame };
 }
 
-/** Tells the style sheet how far to go and where to cut off. */
-function aim(root: HTMLElement, el: HTMLElement, side: Side) {
-  const { r, frame } = frameOf(el);
-  const sign = side === "below" || side === "right" ? 1 : -1;
-  const across = side === "left" || side === "right";
-  root.style.setProperty("--pane-x", across ? `${sign * (frame.right - frame.left)}px` : "0px");
-  root.style.setProperty("--pane-y", across ? "0px" : `${sign * (frame.bottom - frame.top)}px`);
-  root.style.setProperty("--pane-clip", `inset(${frame.top - r.top}px 0px ${r.bottom - frame.bottom}px 0px)`);
+type Seen = ReturnType<typeof frameOf>;
+
+/** Cuts a picture of the pane down to what is seen of it; it moves as that sheet. */
+const cut = ({ r, frame }: Seen) => `inset(${frame.top - r.top}px 0px ${r.bottom - frame.bottom}px 0px)`;
+
+const VARS = ["--pane-x", "--pane-y", "--pane-clip", "--pane-old-x", "--pane-old-y", "--pane-old-clip", "--pane-spring"];
+
+/**
+ * Tells the style sheet how far to go and where to cut off. A pane can be longer than what is seen
+ * of it: uncut, the rest of the old one would lie under the new one. The two may also be scrolled
+ * differently, so the sheets need not start at the same height.
+ */
+function aim(root: HTMLElement, was: Seen, now: Seen, side: Side) {
+  // Only where the new pane is seen: what stands above it is live, and has moved there already.
+  const { top, bottom } = now.frame;
+  const width = now.frame.right - now.frame.left + GAP;
+  const [x, y] = side === "left" || side === "right" ? towards(side, width) : towards(side, Math.max(bottom - top, side === "below" ? was.frame.bottom - top : bottom - was.frame.top) + GAP);
+  const px = (name: string, n: number) => root.style.setProperty(name, `${n}px`);
+  px("--pane-x", x);
+  px("--pane-y", y);
+  // Both pictures are drawn where the new pane is.
+  px("--pane-old-x", was.r.left - now.r.left);
+  px("--pane-old-y", was.r.top - now.r.top);
+  root.style.setProperty("--pane-old-clip", cut(was));
+  root.style.setProperty("--pane-clip", cut(now));
 }
 
 export function slidePane({ pane, side, change }: PaneSlide) {
@@ -76,6 +95,7 @@ export function slidePane({ pane, side, change }: PaneSlide) {
     return;
   }
   current = token;
+  const was = frameOf(el);
   setName(el);
   // A pane inside the drawer or the palette: that one is not closing, and needs no picture.
   root.dataset.paneSlide = el.closest(OVERLAYS) ? "still" : "before";
@@ -89,7 +109,7 @@ export function slidePane({ pane, side, change }: PaneSlide) {
     const from = now && side();
     setName(now);
     if (!now || !from) return;
-    aim(root, now, from);
+    aim(root, was, frameOf(now), from);
     root.dataset.paneSlide = "moving";
   });
   // Rejected when it was skipped, which is fine: the content is swapped either way.
@@ -101,7 +121,7 @@ export function slidePane({ pane, side, change }: PaneSlide) {
       current = null;
       setName(null);
       delete root.dataset.paneSlide;
-      for (const v of ["--pane-x", "--pane-y", "--pane-clip", "--pane-spring"]) root.style.removeProperty(v);
+      for (const v of VARS) root.style.removeProperty(v);
     });
 }
 
