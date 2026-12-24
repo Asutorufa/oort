@@ -14,6 +14,8 @@ import { AutomationFacts, AutomationPill } from "../components/chat/automation/c
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
 import { BotIcon, BranchIcon, ChevronRightIcon, ClockIcon, EyeIcon, EyeOffIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, RefreshIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
+import { openShare } from "../components/share/events";
+import { ShareMenuItem } from "../components/share/ShareButtons";
 import { Popover } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
@@ -138,6 +140,7 @@ export function ChatHeader({
   const canFork = !!acpView && acpCan(acpView, "fork") && !!acpView.acp_session_id;
   const canDisconnect = !!acpView && acpView.connected;
   // A chat with something said can become a routine (#258); subagents run for a parent.
+  const canShare = detail.message_count > 0;
   const canRoutine = detail.message_count > 0 && !detail.lineage.parent_session_id && !detail.ephemeral;
   const routine = useTurnIntoRoutine(detail.id);
   const forkAcp = async () => {
@@ -469,7 +472,7 @@ export function ChatHeader({
                   {!isTablet && <span>{t("chat.inspector")}</span>}
                 </button>
               ))}
-              {(canFork || canDisconnect || canRoutine || onRefreshPrefix) && (
+              {(canFork || canDisconnect || canRoutine || onRefreshPrefix || canShare) && (
                 <>
                   <button
                     ref={headerMoreRef}
@@ -485,6 +488,7 @@ export function ChatHeader({
                   </button>
                   <Popover anchor={headerMoreRef} open={headerMoreOpen} onClose={() => setHeaderMoreOpen(false)} placement="bottom" align="end" className="menu-pop" role="menu">
                     <div className="menu-list">
+                      {canShare && <ShareMenuItem icon sessionId={detail.id} title={shownTitle} onPick={() => setHeaderMoreOpen(false)} />}
                       {canRoutine && (
                         <button
                           type="button"
@@ -659,6 +663,12 @@ export function ChatHeader({
               <button type="button" className={`sheet-tile ${inspector ? "on" : ""}`} onClick={() => sheetAction(() => openInspector(!inspector))}>
                 <EyeIcon size={16} />
                 <span>{t("chat.inspector")}</span>
+              </button>
+            )}
+            {canShare && (
+              <button type="button" className="sheet-tile" onClick={() => sheetAction(() => openShare({ type: "conversation", sessionId: detail.id, title: shownTitle }))}>
+                <ShareIcon size={16} />
+                <span>{t("share.action")}</span>
               </button>
             )}
             {canRoutine && (

@@ -104,7 +104,11 @@ pub fn freeze(
         title: clean.text(title),
         kind: kind.to_string(),
         version,
-        content: clean.source(content),
+        content: if kind == "markdown" {
+            clean.text(content)
+        } else {
+            clean.source(content)
+        },
         theme,
         image: None,
     }
@@ -501,7 +505,7 @@ mod tests {
             Theme::Light,
             &clean,
         );
-        assert_eq!(snap.content, "<p>now</p><!-- <workspace>/site -->");
+        assert_eq!(snap.content, "<p>now</p><!-- workspace/site -->");
         let page = standalone(&snap);
         assert!(!page.contains("secret-dir") && !page.contains("/work/acme"));
         assert!(page.contains("now"));

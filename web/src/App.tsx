@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { ExportDialogHost } from "./components/chat/ExportDialog";
+import { ShareHost } from "./components/share/ShareHost";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
 import { isChatView, isMainView, navigate, useHashRoute, type ChatRoute, type MainView, type SettingsView } from "./hooks/useHashRoute";
 import { useSidebarSessions } from "./hooks/useSidebarSessions";
@@ -260,7 +261,7 @@ export function App() {
       }
       if (settingsOpen && !e.defaultPrevented) {
         // An open dropdown or dialog takes Esc first.
-        if (!document.querySelector(".pop, .settings .modal-backdrop")) {
+        if (!document.querySelector(".pop, .settings .modal-backdrop, .share-host .modal-backdrop")) {
           closeSettings();
           return;
         }
@@ -330,6 +331,7 @@ export function App() {
       <NotificationCenter />
       <AnimatePresence>{shortcutsOpen && <ShortcutsDialog key="shortcuts" onClose={() => setShortcutsOpen(false)} />}</AnimatePresence>
       <ExportDialogHost />
+      <ShareHost />
     </>
   );
 }

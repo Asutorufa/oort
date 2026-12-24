@@ -56,6 +56,7 @@ import "./styles/everyday.css";
 import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
 import "./styles/backup.css";
+import "./styles/share.css";
 import "./styles/skill-history.css";
 import "./styles/pane-slide.css";
 import "./styles/reduced-motion.css";

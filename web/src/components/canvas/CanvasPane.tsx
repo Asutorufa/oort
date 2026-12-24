@@ -41,6 +41,7 @@ import {
 import { buildCanvasSrcdoc, type CanvasThemeTokens, type CodeHighlighter } from "./srcdoc";
 import { loadCanvasState, saveCanvasState } from "./canvasState";
 import { LiveFileNote } from "./LiveFileNote";
+import { CanvasShare } from "../share/CanvasShare";
 import { useLiveCanvasFile } from "./useLiveCanvasFile";
 import { CanvasDiffView, CanvasSourceView } from "./CanvasSourceView";
 import type { HastNode } from "../attachments/codeLines";
@@ -541,6 +542,7 @@ export function CanvasPane({
         </div>
 
         <div className="canvas-head-right">
+          <CanvasShare sessionId={sessionId} canvasId={canvasId} version={versionNum} inline={adhoc !== null} kind={kind} title={title} content={content} disabled={streaming || !content.trim()} />
           {isPhone ? (
             <>
               <button

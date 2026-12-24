@@ -2,7 +2,7 @@
 
 [← Developer guide](../DEVELOPMENT.md)
 
-Features that change what the chat shows: Intelligent UI widgets and canvases, stickers, the
+Features that change what the chat shows: Intelligent UI widgets and canvases, sharing, stickers, the
 languages of the UI, the usage and budget pages, Mission Control, and code navigation in the workspace editor.
 
 ## Where the code lives
@@ -12,6 +12,7 @@ languages of the UI, the usage and budget pages, Mission Control, and code navig
 | `crates/widgets`, `crates/server/src/canvas.rs` | The `render_widget` and `render_canvas` contracts |
 | `crates/server/src/canvas_file.rs`, `web/src/components/canvas/useLiveCanvasFile.ts` | Live canvases: `render_canvas(path, root?)` renders a workspace file instead of `content` / `patches` (kind inferred from `.html`/`.htm`, `.svg`, `.mmd`/`.mermaid`, `.md`/`.markdown`; mixing modes is refused). The tool checks the file at once (inside the workspace, not a secret file, UTF-8, at most 2 MiB); the pane reads it from `GET /api/sessions/:id/canvas/file?path=&root=&etag=` every 1.5 s while visible, and an unchanged file (same `etag`) comes back without `content` |
 | `web/src/widgets/` | The cards widgets are drawn with |
+| `crates/share`, `crates/server/src/share/`, `web/src/components/share/`, `web/src/lib/share/` | Sharing: sanitizing and files, the API and links, the dialogs, drawing pictures |
 | `crates/stickers`, `crates/server/src/stickers/` | Sticker catalog, packs, markers, tagging and Telegram import; the REST API and what a session may use |
 | `crates/server/src/metering.rs, analytics_api.rs` | Usage ledger, budget and prices |
 | `crates/server/src/mission_control/` | Mission Control board and batch approvals |
@@ -34,6 +35,17 @@ New sessions get a read-only `render_widget` tool. Its arguments *are* the widge
 - **Streaming.** The agent relays the argument text of tools named in `AgentBuilder::stream_tool_arguments` as `tool_args_delta` events; the hub keeps them in `LiveTurn.tool_drafts` for reconnects. The web UI reads the unfinished JSON with `partialJson.ts` and keeps the same card when the call is committed. History and the provider prefix are unaffected. Every other call gets only `tool_call_draft {call_id, name, target?, args_bytes}` (a few dozen bytes): when it starts, once its target is known (`target` is `[key, value]` for `path`, `file_path`, `command`, `query`, `url`, …, read from the first 512 bytes), and at most every 500 ms as its size grows; its argument text is never relayed. The hub keeps those calls in `LiveTurn.drafting` until the commit. The tool row appears at once with a spinner, its target and the bytes written so far, and keeps the same `call.id` through the commit, `tool_started` and `tool_finished`.
 - **Visual preference.** `visuals` (`auto` / `minimal` / `off`) on a preset or a new session. `auto` and `minimal` add a short fixed section to the system prompt when the catalog has `render_widget`; `off` removes the tool, also under `core_ux`. Both are frozen at creation, so existing sessions do not change.
 - The schema, validation and prompt section are in `crates/widgets`. The offline mock renders samples for `widget:<widget_type>`.
+
+## Sharing (#305)
+
+Everything is made locally: the server reads and cleans, the browser draws. Nothing is sent to an outside service.
+
+- **Entry points.** Conversation: "Share…" in the menu of a chat (sidebar and header). Canvas: the share button of the pane. Widget card: the button in its corner (Copy as PNG, Download standalone HTML). Bot, preset and prompt template: "Share…" on the bot card, in Settings → Presets and Settings → Skills (skills made in the app). "Import" is on the same three pages, which also take a dropped `.oort-share.json` or card. Any component opens a dialog with `openShare` (`components/share/events.ts`); `ShareHost` in `App.tsx` loads it.
+- **Cleaning.** `oort_share::Sanitizer` takes out the API keys and tokens the server knows, text shaped like a credential, workspace roots and personal paths. The system prompt, memories and the blocks the host adds to user messages (referenced files, attached context) are never in a snapshot; thinking and tool calls are off by default. Paths can be kept, credentials cannot. In HTML, SVG and Mermaid sources only known folders, files in a home folder and unmistakable credentials are replaced, by words without `<>`, so the markup stays intact. Nothing is resolved from `env:NAME`. No filter knows every secret: the preview shows exactly what leaves.
+- **One page for all.** `POST /api/share/html` makes one HTML file without scripts of its own; the preview, the PNG and `/s/<token>` are all this page. HTML canvases run in `<iframe sandbox="allow-scripts">` inside it, code is highlighted and math is MathML. Mermaid diagrams and widgets are drawn in the browser first (`lib/share/diagram.ts`, `WidgetStage.tsx`) and sent along as pictures; without them the source or the title stands in.
+- **PNG.** `capturePage` (`lib/share/capture.ts`) loads a page into a hidden sandboxed frame with `captureScript.ts`, which answers with the page as one SVG (`foreignObject`, canvases as pictures, animations stopped); the app only draws that as an image, at 2x. Very tall pages get a lower scale, since a browser canvas has a maximum size. Cards of the app (widgets, share cards) are drawn with `modern-screenshot`, loaded on first use. Pictures and fonts a page loads from other sites may be missing.
+- **Share files.** `.oort-share.json` is `{schema_version: 1, kind, meta, payload, dependencies}` (`crates/share/src/schema.rs`). Skills and MCP servers are named, never included. Importing always shows a dry run first: what is missing, which tools reach beyond the chat, the provider and model here, and what happens to an existing name. Only what is ticked is granted; the approval policy starts at Auto read-only, whatever the file asks for.
+- **Links.** A link is a frozen snapshot in `shared_snapshots`, opened by a random 256-bit token; later messages and edits do not reach it. Settings → General → Shared links copies, extends, revokes and deletes them. `/s/<token>` is read-only and has an opaque origin, so its scripts cannot reach the app or its API. Anyone who can reach the server and has the link can open it; Oort does not make the server public. The service worker leaves `/s/` alone, so a revoked page is not served from a cache.
 
 ## Stickers (#45)
 

@@ -87,6 +87,15 @@ static FILE_PATH: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// Something in the home folder of a person. Unlike [`PERSONAL_PATH`], `/home/about.html` is none:
+/// in source it is more likely the address of a page.
+static HOME_FILE: LazyLock<Regex> = LazyLock::new(|| {
+    let name = r#"[^\s"'`<>|:;,(){}\[\]*?/\\\x00-\x1f]+"#;
+    re(&format!(
+        r#"(^|[^A-Za-z0-9_./~-])((?:file://)?(?:/(?:home|Users)/{name}/{REST}|/root/{REST}|[A-Za-z]:(?:\\+|/)Users(?:\\+|/){REST}))"#
+    ))
+});
+
 #[derive(Debug, Clone, Default)]
 pub struct Sanitizer {
     /// Longest first, so that one that contains another goes as a whole.
@@ -152,10 +161,33 @@ impl Sanitizer {
         hide_paths(&FILE_PATH, &out)
     }
 
-    /// Source that has to keep working (a canvas): only what is certain, the known folders and
-    /// unmistakable credentials.
+    /// Source that has to keep working (a canvas): only what is certain, the known folders, files
+    /// in somebody's home folder and unmistakable credentials. What stands in for them has no
+    /// angle brackets: `<path>` would be an element in HTML and SVG.
     pub fn source(&self, s: &str) -> String {
-        self.known_folders(&self.credentials(s, false))
+        let marks: Vec<&str> = [REDACTED, REDACTED_PATH]
+            .into_iter()
+            .chain(self.folders.iter().map(|(_, shown)| shown.as_str()))
+            .collect();
+        // What already reads like one of them (`<path>` in an SVG) is put aside meanwhile.
+        let mut aside: Vec<(String, &str)> = Vec::new();
+        let mut out = s.to_string();
+        for (i, mark) in marks.iter().enumerate() {
+            let slot = format!("\u{e000}{i}\u{e001}");
+            out = out.replace(mark, &slot);
+            aside.push((slot, mark));
+        }
+        out = self.known_folders(&self.credentials(&out, false));
+        if !self.keep_paths {
+            out = hide_paths(&HOME_FILE, &out);
+        }
+        for mark in &marks {
+            out = out.replace(mark, mark.trim_matches(['<', '>']));
+        }
+        for (slot, mark) in aside {
+            out = out.replace(&slot, mark);
+        }
+        out
     }
 
     /// Every string of a JSON value, as [`Self::strict`]; values under a name like `api_key` go
@@ -422,11 +454,19 @@ mod tests {
 
     #[test]
     fn source_only_loses_what_is_certain() {
-        let html =
-            "<a href=\"/home/x/y/z.html\">/srv/projects/acme/a</a> password: abcdefgh12345678";
+        let clean = |t: &str| s().source(t);
         assert_eq!(
-            s().source(html),
-            "<a href=\"/home/x/y/z.html\"><workspace>/a</a> password: abcdefgh12345678"
+            clean("<a href=\"/home/z.html\">/srv/projects/acme/a</a> password: abcdefgh12345678"),
+            "<a href=\"/home/z.html\">workspace/a</a> password: abcdefgh12345678"
+        );
+        // Markup stays markup: nothing that is put in could open an element.
+        assert_eq!(
+            clean("<svg><path d=\"M0 0\"/><path>x</path><text>/home/ann/acme/plan.md</text></svg>"),
+            "<svg><path d=\"M0 0\"/><path>x</path><text>path/plan.md</text></svg>"
+        );
+        assert_eq!(
+            clean("fetch('C:\\\\Users\\\\ann\\\\x.csv') // /Users/ann/x"),
+            "fetch('path/x.csv') // path"
         );
     }
 }

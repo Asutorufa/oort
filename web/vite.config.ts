@@ -180,6 +180,8 @@ export default defineConfig({
   plugins: [react(), pwaIconsPlugin()],
   server: {
     proxy: {
+      // Read-only shared pages (#305).
+      "/s/": { target: backend, changeOrigin: true },
       "/api": {
         target: backend,
         changeOrigin: true,

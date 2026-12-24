@@ -5,6 +5,7 @@ import type { BranchPoint, Checkpoint, Provider, SessionBot, SessionDetail, Sess
 import type { MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
+import { WidgetShareContext } from "../../widgets/WidgetShare";
 import { agentName, SubagentTimeline } from "./SubagentTimeline";
 import { LoopErrorCard } from "./LoopErrorCard";
 import { imagesOf } from "./MessageImages";
@@ -587,6 +588,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
 
   return (
     <LightboxGalleryProvider images={galleryImages}>
+    <WidgetShareContext.Provider value={detail.id}>
       <div
         className="thread"
         ref={box}
@@ -674,6 +676,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
         })()}
       </div>
     </div>
+    </WidgetShareContext.Provider>
     </LightboxGalleryProvider>
   );
 }

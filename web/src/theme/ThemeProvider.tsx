@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 
 export type ThemeName = "forest" | "observatory" | "terracotta" | "lunar";
 export type Mode = "light" | "dark";
@@ -119,7 +119,27 @@ export function useTheme(): ThemeCtx {
   return v;
 }
 
-/** Reads a token's current value (for charts that need concrete colors). */
-export function token(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+/** Draws its children in `mode`, whatever the app is in: pictures for sharing (#305). */
+export function ThemeScope({ mode, className, children }: { mode: Mode; className?: string; children: ReactNode }) {
+  const outer = useTheme();
+  const value = useMemo(() => ({ ...outer, mode }), [outer, mode]);
+  return (
+    <Ctx.Provider value={value}>
+      <div className={`theme-scope ${className ?? ""}`} data-theme={outer.theme} data-mode={mode} data-surface={outer.surface}>
+        {children}
+      </div>
+    </Ctx.Provider>
+  );
+}
+
+/** Reads a token's value (for charts that need concrete colors), of the app's mode or of `mode`. */
+export function token(name: string, mode?: Mode): string {
+  const root = document.documentElement;
+  if (!mode || mode === root.dataset.mode) return getComputedStyle(root).getPropertyValue(name).trim();
+  const probe = document.createElement("div");
+  Object.assign(probe.dataset, { theme: root.dataset.theme, surface: root.dataset.surface, mode });
+  root.appendChild(probe);
+  const value = getComputedStyle(probe).getPropertyValue(name).trim();
+  probe.remove();
+  return value;
 }

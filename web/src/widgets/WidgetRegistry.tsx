@@ -15,6 +15,7 @@ import type { WidgetProps } from "./protocol";
 import { Quiz } from "./Quiz";
 import { Stepper } from "./Stepper";
 import { WidgetCard } from "./WidgetCard";
+import { WidgetSpecContext } from "./WidgetShare";
 
 /** widget_type → component. Add new widgets here. */
 export const WIDGETS: Record<string, ComponentType<WidgetProps>> = {
@@ -82,7 +83,9 @@ export function Widget(props: WidgetProps) {
     // Cards already in the history appear at once: the thread's `AnimatePresence initial={false}` covers them.
     <motion.div variants={enter} initial="hidden" animate="shown" className={`widget-host ${props.streaming ? "streaming" : ""}`} aria-busy={props.streaming || undefined}>
       <Boundary spec={props.spec} fallback={<Fallback {...props} />}>
-        <C {...props} />
+        <WidgetSpecContext.Provider value={props.streaming ? null : props.spec}>
+          <C {...props} />
+        </WidgetSpecContext.Provider>
       </Boundary>
     </motion.div>
   );

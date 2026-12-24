@@ -5,6 +5,8 @@ import { channels as channelsApi, type Channel } from "../../api/notifications";
 import type { McpServer, Preset, Provider } from "../../api/types";
 import { MenuIcon, PlusIcon, SparkIcon, Spinner } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
+import { onImported } from "../../components/share/events";
+import { ImportShareButton } from "../../components/share/ShareButtons";
 import { href, navigate } from "../../hooks/useHashRoute";
 import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useT, type Key } from "../../i18n";
@@ -41,6 +43,7 @@ export function BotRosterView({ id: picked, onOpenMenu }: { id: string | null; o
   useEffect(() => {
     reload().catch((e) => setError(errorText(e)));
   }, [reload]);
+  useEffect(() => onImported(() => reload().catch((e) => setError(errorText(e)))), [reload]);
 
   const bots = useMemo(() => sortBots(data?.all ?? []), [data]);
   const reduced = useReducedMotion() ?? false;
@@ -165,10 +168,13 @@ export function BotRosterView({ id: picked, onOpenMenu }: { id: string | null; o
                 <h1>{t("bots.title")}</h1>
                 <p>{t("bots.subtitle")}</p>
               </div>
-              <motion.button type="button" className="btn primary" whileTap={tap} onClick={() => navigate("bots", "new")}>
-                <PlusIcon size={14} />
-                {t("bots.new")}
-              </motion.button>
+              <div className="bots-head-actions">
+                <ImportShareButton className="btn" />
+                <motion.button type="button" className="btn primary" whileTap={tap} onClick={() => navigate("bots", "new")}>
+                  <PlusIcon size={14} />
+                  {t("bots.new")}
+                </motion.button>
+              </div>
             </div>
             <ErrorBar error={error} onDismiss={() => setError(null)} />
 

@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import type { Preset } from "../../api/types";
 import { ArrowDownIcon, ArrowUpIcon, StarIcon } from "../../brand/Icons";
 import { BotAvatar } from "../../components/everyday/BotAvatar";
+import { ShareBundleButton } from "../../components/share/ShareButtons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
 import { botFolders, botName } from "../../lib/bots";
@@ -78,6 +79,7 @@ export function BotCard({
         <motion.button type="button" className="btn" whileTap={tap} onClick={() => navigate("bots", bot.id)}>
           {t(bot.pending_review ? "bots.review.open" : "bots.edit")}
         </motion.button>
+        <ShareBundleButton kind="bot" id={bot.id} name={name} className="btn icon" iconOnly />
       </div>
       {count > 1 && (
         <div className="bot-order" role="group" aria-label={name}>

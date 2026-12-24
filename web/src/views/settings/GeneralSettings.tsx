@@ -19,6 +19,7 @@ import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/tt
 import { useToast } from "../../components/common/Toast";
 import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 import { BackupSettings } from "./BackupSettings";
+import { SharedLinks } from "./SharedLinks";
 import { Row } from "./Row";
 import { WebSearchSettingsSection } from "./WebSearchSettings";
 
@@ -566,6 +567,7 @@ export function GeneralSettings() {
       <TtsSettingsRows />
       <WebSearchSettingsSection />
       <StorageSearchSection />
+      <SharedLinks />
       <BackupSettings />
     </div>
   );

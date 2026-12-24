@@ -154,6 +154,8 @@ export const sessions = {
     if (opts.format === "md") {
       if (opts.includeThinking) q.set("include_thinking", "true");
       if (opts.includeTools) q.set("include_tools", "true");
+      if (opts.turns) q.set("turns", opts.turns.join(","));
+      if (opts.redact) q.set("redact", "true");
     }
     return `/api/sessions/${id}/export?${q}`;
   },

@@ -30,6 +30,7 @@ import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { useToast } from "../components/common/Toast";
 import { copyConversationMarkdown, exportFileStem } from "../components/chat/ExportDialog";
+import { ShareMenuItem } from "../components/share/ShareButtons";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
 import { AutomationIcon } from "../components/chat/automation/cards";
 import { setUnread, useUnread } from "../lib/unread";
@@ -748,6 +749,7 @@ export function Sidebar({
                 {t("sidebar.regenerateTitle")}
               </button>
             )}
+            {menuItem.message_count > 0 && <ShareMenuItem sessionId={menuItem.id} title={menuItem.title} onPick={() => setMenu(null)} />}
             <a role="menuitem" className="menu-item" href={sessions.exportUrl(menuItem.id, { format: "md" })} download={`${exportFileStem(menuItem.title)}.md`} onClick={() => setMenu(null)}>
               {t("sidebar.exportMd")}
             </a>

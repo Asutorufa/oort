@@ -368,6 +368,10 @@ export interface ExportOptions {
   format?: "md" | "json";
   includeThinking?: boolean;
   includeTools?: boolean;
+  /** Only these turns, by the `seq` they start with; absent or `null`: all of them. */
+  turns?: number[] | null;
+  /** Replaces file paths and what looks like a key. */
+  redact?: boolean;
 }
 
 export type ConflictStrategy = "skip" | "overwrite" | "rename";

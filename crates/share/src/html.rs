@@ -30,7 +30,7 @@ summary code,.tool code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,m
 figure{margin:0;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface)}\
 figcaption{padding:8px 14px;font-size:.84rem;color:var(--text-secondary);border-bottom:1px solid var(--border);overflow-wrap:anywhere}\
 figure iframe{display:block;width:100%;border:0;background:var(--bg)}\
-figure>img{display:block;max-width:100%;height:auto;margin:0 auto}figure>.md{padding:16px 20px}figure>pre{margin:0;padding:12px 16px;overflow-x:auto;font-size:12.5px}\
+figure>img{display:block;max-width:100%;max-height:640px;height:auto;margin:0 auto}figure>.md{padding:16px 20px}figure>pre{margin:0;padding:12px 16px;overflow-x:auto;font-size:12.5px}\
 .photo{max-width:100%;max-height:520px;border-radius:12px;display:block}\
 .note{border:1px dashed var(--border);border-radius:10px;padding:10px 14px;color:var(--text-muted);font-size:.88rem}\
 footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);color:var(--text-muted);font-size:.82rem}\

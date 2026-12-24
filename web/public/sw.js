@@ -33,6 +33,8 @@ self.addEventListener("fetch", (event) => {
 
   // Explicitly bypass all API routes, attachments, and SSE streams (NetworkOnly).
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
+  // Shared pages (#305) can be revoked: never cached, never answered with the app's shell.
+  if (url.pathname.startsWith("/s/")) return;
   const accept = req.headers.get("accept") || "";
   if (accept.includes("text/event-stream")) return;
 

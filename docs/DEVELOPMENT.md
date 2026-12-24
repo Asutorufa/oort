@@ -32,7 +32,7 @@ for the other ways to run it and every server flag.
 | [Running the app](development/app.md) | The UI at a glance, development and release builds, server flags, HTTP and HTTPS on one port, secrets as `env:NAME` |
 | [Sessions and the agent loop](development/sessions.md) | Titles, frozen tools, thinking levels, loop errors and retries, subagents, `/` commands, Plan and Act, the approval pipeline |
 | [Tools, MCP and skills](development/tools.md) | Built-in tools, MCP OAuth, on-demand and live-discovered MCP servers, skills, tool output limits, file delivery |
-| [Chat UI features](development/ui.md) | Intelligent UI widgets, stickers, UI languages, usage and budget, Mission Control |
+| [Chat UI features](development/ui.md) | Intelligent UI widgets, sharing, stickers, UI languages, usage and budget, Mission Control |
 | [External agents and handoff](development/external-agents.md) | ACP agents, Codex app-server, forwarded MCP servers, the stdio MCP relay, handoff between agents |
 | [Plugins](development/plugins.md) | `oort-plugin.toml`, trust and digests, hooks, what plugins can bring |
 | [Schedules and triggers](development/automation.md) | Cron schedules, webhooks and pollers, unattended runs |

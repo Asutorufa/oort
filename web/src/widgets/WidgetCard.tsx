@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { WidgetShare } from "./WidgetShare";
 
 /** Set inside panels and steps: widgets there are blocks of their card, not cards of their own. */
 export const NestedContext = createContext(false);
@@ -26,8 +27,10 @@ export function WidgetCard({ title, kind, status, pending, children }: { title?:
           {title && <h4>{title}</h4>}
           <span className="spacer" />
           {status}
+          <WidgetShare />
         </header>
       )}
+      {!(title || status) && <WidgetShare />}
       <div className="widget-body">{children}</div>
     </section>
   );

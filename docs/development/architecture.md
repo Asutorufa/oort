@@ -25,6 +25,7 @@ oort-approval-rules → oort-storage
 oort-widgets        → oort-agent
 oort-terminal       → oort-agent, oort-tools
 oort-workbench      → oort-lsp, oort-tools
+oort-share          → oort-agent, oort-llm
 oort-stickers       → oort-agent, oort-llm, oort-plugins, oort-storage
 oort-proactive      → oort-channels, oort-storage
 oort-project-docs   → oort-agent, oort-llm, oort-storage, oort-tools
@@ -73,6 +74,7 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
 - [`crates/widgets`](../../crates/widgets) (`oort-widgets`): The `render_widget` contracts: schemas, validation and the prompt section
 - [`crates/terminal`](../../crates/terminal) (`oort-terminal`): PTY terminals, local and over SSH, with scrollback and attach
 - [`crates/workbench`](../../crates/workbench) (`oort-workbench`): What the workspace pane does: file edits, search, git and language servers over a session's folders
+- [`crates/share`](../../crates/share) (`oort-share`): What can leave Oort and how (#305): sanitizing (credentials, paths), snapshots of conversations and canvases, standalone HTML and Markdown, the versioned `.oort-share.json` schema and the PNG cards that carry it. Pure: the server reads the data, the browser draws the pictures
 - [`crates/stickers`](../../crates/stickers) (`oort-stickers`): Sticker catalog, packs (the built-in one included), markers, tagging, Telegram import and the sticker tools
 - [`crates/proactive`](../../crates/proactive) (`oort-proactive`): When a bot may write to a chat first (#293): limits, quiet hours and backing off
 - [`crates/project-docs`](../../crates/project-docs) (`oort-project-docs`): Project knowledge base: text extraction (PDF included), chunking, ingestion and its tools
@@ -134,6 +136,7 @@ for; this table is a map, not a substitute for those comments.
 | `project_docs_api.rs` | REST API of the project knowledge base (#109); the rest is in `oort-project-docs` |
 | `bots.rs`, `bots/` | Named Bots (#256): tool/app caps, persona prompt, memory scope, `list_bots` / `get_bot` / `save_bot` |
 | `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, a session's stickers and their REST API, Mission Control |
+| `share/` | Sharing (#305): snapshots and files (`mod.rs`), bots, presets and templates (`bundles.rs`), the import preview (`import.rs`), `/api/shares` and the public `/s/{token}` pages (`links.rs`) |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
 | `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal_api.rs` | HTTP/HTTPS listener, certificates, the web UI, the tray and the endpoints of PTY terminals |
 | `projects_api.rs`, `worktree_api.rs`, `workspace_wb.rs`, `workspace_obs.rs`, `fs_api.rs`, `ssh_api.rs`, `sandbox_api.rs` | Projects, worktrees, workspace views, folder browsing, SSH hosts and the sandbox settings |
@@ -207,6 +210,7 @@ Markdown export does not.
 | `0061_skill_versions` | `skill_versions` (filled by a trigger on `skills`), `skill_settings` (#265) |
 | `0051_named_bots` | Bot columns on `presets` (#256) |
 | `0073_session_notices` | `session_notices` |
+| `0076_shared_snapshots` | `shared_snapshots` (#305); triggers keep the content and token of a link fixed and a revoked one revoked |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).
