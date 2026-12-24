@@ -19,6 +19,8 @@ export interface PaneSlide {
 const SPRING =
   "linear(0, 0.0399, 0.1326, 0.2489, 0.3701, 0.4852, 0.5885, 0.6776, 0.7519, 0.8125, 0.8608, 0.8985, 0.9274, 0.9493, 0.9654, 0.9772, 0.9856, 0.9914, 0.9954, 0.998, 1)";
 
+/** What may lie over a pane and closes with the pick (styles/pane-slide.css). */
+const OVERLAYS = ".sb-mobile-backdrop, .cmdk-backdrop";
 const NAME = "pane";
 let current: object | null = null;
 let named: HTMLElement | null = null;
@@ -75,7 +77,8 @@ export function slidePane({ pane, side, change }: PaneSlide) {
   }
   current = token;
   setName(el);
-  root.dataset.paneSlide = "before";
+  // A pane inside the drawer or the palette: that one is not closing, and needs no picture.
+  root.dataset.paneSlide = el.closest(OVERLAYS) ? "still" : "before";
   root.style.setProperty("--pane-spring", SPRING);
   const transition = document.startViewTransition(() => {
     // A change right after this one skipped it, but both still have to happen.

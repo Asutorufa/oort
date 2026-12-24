@@ -24,7 +24,8 @@ import { Popover } from "../components/ui";
 import { useT } from "../i18n";
 import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
-import { backdrop, collapse, fade, glide, instantCollapse, snappy, spring, unfold } from "../lib/motion";
+import { selectedIn, sideOfNext, slidePane } from "../lib/paneSlide";
+import { backdrop, collapse, fade, glide, instantCollapse, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { useToast } from "../components/common/Toast";
@@ -117,6 +118,13 @@ export function Sidebar({
   const savedEveryday = useUiMode().mode === "everyday";
   const everydayActive = activeView ?? "chat";
   const reduced = useReducedMotion();
+  const listRef = useRef<HTMLElement>(null);
+  const modesRef = useRef<HTMLDivElement>(null);
+  /** By project or recent: the lists slide past each other, like the pill between their tabs. */
+  const showMode = (next: typeof groupMode) => {
+    if (next === groupMode) return;
+    slidePane({ pane: () => listRef.current, side: sideOfNext(() => selectedIn([modesRef.current])), change: () => list.setGroupMode(next) });
+  };
   const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("oort.sidebar") === "collapsed");
@@ -308,7 +316,7 @@ export function Sidebar({
         }}
         title={s.title || t("common.untitled")}
       >
-        {isSelected && <motion.span layoutId="sidebar-conv-active" className="nav-highlight" transition={glide} />}
+        {isSelected && <motion.span layoutId={`sidebar-conv-active-${groupMode}`} className="nav-highlight" transition={glide} />}
         {s.failed ? (
           <span className="dot error" title={t("sidebar.failed")} />
         ) : s.status === "running" ? (
@@ -572,7 +580,7 @@ export function Sidebar({
         )}
 
         {!inArchive && !needle && !everyday && (
-          <div className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
+          <div ref={modesRef} className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
             {(["project", "recent"] as const).map((m) => (
               <button
                 key={m}
@@ -580,13 +588,13 @@ export function Sidebar({
                 role="tab"
                 aria-selected={groupMode === m}
                 className={groupMode === m ? "active" : ""}
-                onClick={() => list.setGroupMode(m)}
+                onClick={() => showMode(m)}
               >
                 {groupMode === m && (
                   <motion.span
                     layoutId="sidebar-group-pill"
                     className="sb-group-pill"
-                    transition={reduced ? { duration: 0 } : snappy}
+                    transition={reduced ? { duration: 0 } : glide}
                   />
                 )}
                 <span className="sb-group-tab-label">
@@ -598,7 +606,7 @@ export function Sidebar({
         )}
       </div>
 
-      <nav className="conversations" aria-label={t("sidebar.conversations")}>
+      <nav ref={listRef} className="conversations" aria-label={t("sidebar.conversations")}>
         {inArchive && (
           <div className="sb-archive-head">
             <span>{t("sidebar.archivedTitle")}</span>
@@ -612,19 +620,12 @@ export function Sidebar({
 
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={needle ? "search" : inArchive ? "archive" : groupMode}
+            // Not the group mode: its two lists have a slide of their own (showMode).
+            key={needle ? "search" : inArchive ? "archive" : "chats"}
             className="conv-view"
-            initial={
-              reduced
-                ? false
-                : { opacity: 0, x: !needle && !inArchive ? (groupMode === "recent" ? 6 : -6) : 0 }
-            }
-            animate={{ opacity: 1, x: 0 }}
-            exit={
-              reduced
-                ? undefined
-                : { opacity: 0, x: !needle && !inArchive ? (groupMode === "recent" ? -6 : 6) : 0 }
-            }
+            initial={reduced ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={reduced ? undefined : { opacity: 0 }}
             transition={reduced ? { duration: 0 } : { duration: 0.14, ease: [0.2, 0, 0, 1] }}
           >
             {needle ? (
