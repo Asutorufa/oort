@@ -47,7 +47,7 @@ Providers carry generation defaults: `defaults: {reasoning_effort, temperature, 
 - **`off`** is the vendor's own switch or the level `none`; a model with neither gets its lowest level.
 - **Models without levels**: those with a token budget (Claude before 4.6, Gemini 1 and 2) offer `low`, `medium` and `high`, which stand for fixed budgets. Those that can only turn thinking on or off offer one choice, "On"; any level turns it on.
 - **Spelling**: OpenAI `reasoning_effort` (sampling parameters are dropped with it), Anthropic adaptive `thinking` with `output_config.effort` or `budget_tokens` (temperature and top_k dropped, `max_tokens` kept above the budget), Gemini `thinkingLevel` or `thinkingBudget`.
-- **Refusals**: when the provider answers 400 or 422 and names the setting, the next candidate is tried, at last none at all. What was refused is remembered per endpoint URL, protocol and model until the server restarts. If another setting got through, the stream starts with `thinking_adjusted` (`{asked, sent}`) and the chat shows a notice; one that nobody was connected for is handed out once in `hello.live`.
+- **Refusals**: when the provider answers 400 or 422 and names the setting, the next candidate is tried, at last none at all. What was refused is remembered per endpoint URL, protocol and model until the server restarts. If another setting got through, the chat keeps a notice of kind `thinking_adjusted` with `meta` `{asked, sent}` (see [Storage](architecture.md#storage)).
 
 The UI offers only the levels a model takes: `GET /api/providers/:id/model-info` answers `thinking: {options, switch, sent}`, where `sent` maps each saved setting to what goes out. A saved level is kept when the model changes, and the picker shows the one that is sent.
 

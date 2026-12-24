@@ -655,6 +655,8 @@ pub struct SessionDetail {
     pub history: HistoryWindow,
     pub plan: Option<serde_json::Value>,
     pub checkpoints: Vec<CheckpointView>,
+    /// What is shown between the messages and never sent to the model.
+    pub notices: Vec<oort_agent::SessionNotice>,
     pub active_view: ActiveView,
     pub usage: UsageView,
     pub context: ContextView,
@@ -759,6 +761,7 @@ impl SessionDetail {
                     summary: c.summary_message.clone(),
                 })
                 .collect(),
+            notices: Vec::new(),
             active_view: ActiveView {
                 from_seq: state.latest_checkpoint().map_or(0, |c| c.up_to_index),
                 // A copy of the history: windowed responses leave it out.
@@ -883,6 +886,7 @@ pub struct SessionExport {
     pub frozen_tools: Vec<ToolDefinition>,
     pub messages: Vec<RawMessage>,
     pub compactions: Vec<CheckpointView>,
+    pub notices: Vec<oort_agent::SessionNotice>,
     pub llm_calls: Vec<LlmCallStats>,
     pub phase: Phase,
     pub pending_steers: Vec<Message>,

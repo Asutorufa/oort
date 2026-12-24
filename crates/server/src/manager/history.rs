@@ -110,35 +110,37 @@ impl SessionManager {
         };
 
         let new_id = self.store.create_session(new_meta, &forked_state).await?;
-        if let Some((agent_id, acp_sid)) = &acp_fork {
-            let bound = async {
+        let bound = async {
+            self.store.copy_notices(id, &new_id, cut).await?;
+            let Some((agent_id, acp_sid)) = &acp_fork else {
+                return Ok(());
+            };
+            self.registry
+                .acp_agents
+                .bind_acp_session(&new_id, agent_id)
+                .await?;
+            self.registry
+                .acp_agents
+                .set_acp_session_id(&new_id, Some(acp_sid))
+                .await?;
+            if let Some(mode) = &binding.acp_mode {
                 self.registry
                     .acp_agents
-                    .bind_acp_session(&new_id, agent_id)
+                    .set_acp_mode(&new_id, Some(mode))
                     .await?;
+            }
+            for (k, v) in &binding.acp_config {
                 self.registry
                     .acp_agents
-                    .set_acp_session_id(&new_id, Some(acp_sid))
+                    .set_acp_config(&new_id, k, Some(v))
                     .await?;
-                if let Some(mode) = &binding.acp_mode {
-                    self.registry
-                        .acp_agents
-                        .set_acp_mode(&new_id, Some(mode))
-                        .await?;
-                }
-                for (k, v) in &binding.acp_config {
-                    self.registry
-                        .acp_agents
-                        .set_acp_config(&new_id, k, Some(v))
-                        .await?;
-                }
-                Ok::<_, oort_agent::StoreError>(())
             }
-            .await;
-            if let Err(e) = bound {
-                self.store.delete_session(&new_id).await?;
-                return Err(e.into());
-            }
+            Ok::<_, oort_agent::StoreError>(())
+        }
+        .await;
+        if let Err(e) = bound {
+            self.store.delete_session(&new_id).await?;
+            return Err(e.into());
         }
 
         let has_msg = req.message.as_deref().is_some_and(|m| !m.trim().is_empty());
@@ -310,6 +312,7 @@ impl SessionManager {
         };
 
         let new_id = self.store.create_session(new_meta, &forked_state).await?;
+        self.store.copy_notices(id, &new_id, seq).await?;
         self.store.switch_active_branch(&root_id, &new_id).await?;
 
         // Kept attachments from the original session belong to `id`; clone their metadata row
@@ -453,6 +456,8 @@ impl SessionManager {
         };
 
         let new_id = self.store.create_session(new_meta, &forked_state).await?;
+        // Not those of the answer that is written again.
+        self.store.copy_notices(id, &new_id, user_seq).await?;
         self.store.switch_active_branch(&root_id, &new_id).await?;
         self.ensure_active(&new_id).await?;
         Ok(new_id)

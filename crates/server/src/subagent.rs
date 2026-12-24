@@ -485,8 +485,10 @@ pub async fn run_subagent(
     let relay_profile = profile.name.clone();
     let relay_call = parent_call_id.to_string();
     let relay_sub = sub_id.clone();
+    let relay_store = parent.store.clone();
     let relay = tokio::spawn(async move {
         while let Some(ev) = ev_rx.recv().await {
+            let ev = crate::notices::keep(&*relay_store, &relay_sub, ev).await;
             emit(AgentEvent::Subagent {
                 tool_call_id: relay_call.clone(),
                 sub_session_id: relay_sub.clone(),

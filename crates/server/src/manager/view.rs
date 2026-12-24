@@ -248,6 +248,7 @@ impl SessionManager {
             window_from,
         );
         detail.context_breakdown = breakdown;
+        detail.notices = self.store.list_notices(id).await?;
         detail.bot = bot;
         detail.last_error = last_error;
         detail.effective_reasoning_effort = effective;

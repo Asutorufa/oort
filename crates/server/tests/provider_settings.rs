@@ -528,3 +528,100 @@ async fn a_model_says_which_thinking_levels_it_takes() {
         .await;
     assert_eq!(info["thinking"]["sent"]["max"], "max");
 }
+
+/// A provider that refuses the thinking level `max` and answers everything else.
+async fn fake_without_max() -> String {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+    use axum::routing::post;
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        post(|axum::Json(body): axum::Json<Value>| async move {
+            if body["reasoning_effort"] == "max" {
+                let error = json!({ "error": { "param": "reasoning_effort",
+                    "message": "Invalid value for 'reasoning_effort': 'max'" } });
+                return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response();
+            }
+            let chunk = json!({ "choices": [{ "index": 0, "delta": { "content": "Fine." },
+                                              "finish_reason": "stop" }] });
+            let sse = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+            ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+/// A refused thinking level is a stored notice, wherever the chat goes on.
+#[tokio::test]
+async fn a_refused_thinking_level_stays_in_the_chat() {
+    let s = server("prov-refused-level").await;
+    let body = json!({ "name": "Picky", "kind": "openai_compatible",
+                       "base_url": fake_without_max().await, "api_key": "k",
+                       "default_model": "picky-1",
+                       "defaults": { "reasoning_effort": "max", "temperature": null,
+                                     "max_output_tokens": null, "context_window": null,
+                                     "timeout_secs": 60 } });
+    let pid = s.ok("POST", "/providers", Some(body)).await["id"].clone();
+    let id = s
+        .create(json!({ "provider_id": pid, "model": "picky-1", "title": "Levels" }))
+        .await;
+    let sse = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    let answered = |n: usize| move |d: &Value| status(d) == "idle" && raw_len(d) == n;
+    s.steer(&id, "one").await;
+    s.wait_for(&id, answered(2)).await;
+    // What was refused is remembered: the second turn has nothing to say.
+    s.steer(&id, "two").await;
+    let d = s.wait_for(&id, answered(4)).await;
+
+    let notices = d["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 1, "{d}");
+    let n = &notices[0];
+    assert_eq!(n["kind"], "thinking_adjusted");
+    assert_eq!(
+        (&n["level"], &n["after_seq"]),
+        (&json!("warning"), &json!(0))
+    );
+    assert_eq!(n["meta"]["asked"], "max");
+    assert_ne!(n["meta"]["sent"], "max");
+    assert!(n["message"].as_str().unwrap().contains("`max`"), "{n}");
+
+    let events = read_sse(sse, |evs| {
+        evs.iter().any(|e| e["event"]["event"] == "completed")
+    })
+    .await;
+    let told: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["event"]["event"] == "notice")
+        .map(|e| &e["event"])
+        .collect();
+    assert_eq!(told.len(), 1, "{events:?}");
+    for key in ["id", "after_seq", "kind", "meta"] {
+        assert_eq!(told[0][key], n[key]);
+    }
+
+    // Branches keep what belongs to the messages they share.
+    let kept = async |path: &str, body: Value| {
+        let d = s
+            .ok("POST", &format!("/sessions/{id}/{path}"), Some(body))
+            .await;
+        d["notices"].as_array().unwrap().len()
+    };
+    assert_eq!(kept("fork", json!({ "up_to_seq": 2 })).await, 1);
+    assert_eq!(kept("messages/2/edit", json!({ "content": "2" })).await, 1);
+    assert_eq!(kept("messages/3/regenerate", json!({})).await, 1);
+    assert_eq!(kept("messages/1/regenerate", json!({})).await, 0);
+
+    // So does a private chat, in its own database.
+    let private = s
+        .create(json!({ "provider_id": pid, "model": "picky-2", "ephemeral": true }))
+        .await;
+    s.steer(&private, "one").await;
+    let d = s.wait_for(&private, answered(2)).await;
+    assert_eq!(d["notices"].as_array().unwrap().len(), 1, "{d}");
+    s.stop().await;
+}

@@ -63,6 +63,22 @@ export interface Checkpoint {
   summary: Message;
 }
 
+interface NoticeRecord {
+  id: string;
+  /** Shown after this message; -1: before the first one. */
+  after_seq: number;
+  level: "info" | "warning";
+  message: string;
+  created_at: number;
+}
+
+/** Something shown between the messages. It is stored, but the model never sees it. */
+export type SessionNotice =
+  /** The words of an external agent. */
+  | (NoticeRecord & { kind: "notice"; meta?: undefined })
+  /** The provider refused the chosen thinking level, and another was used. */
+  | (NoticeRecord & { kind: "thinking_adjusted"; meta?: { asked: ReasoningName; sent: ReasoningName } });
+
 export interface HistoryWindow {
   /** Seq of the first message held. */
   oldest_seq: number;
@@ -118,6 +134,8 @@ export interface SessionDetail extends SessionMeta {
   /** Latest `update_plan` steps, which a windowed `raw` may not include. */
   plan: PlanStep[] | null;
   checkpoints: Checkpoint[];
+  /** Those of the whole history, in the order they are shown. */
+  notices: SessionNotice[];
   /** `messages` is empty in a windowed response. */
   active_view: { from_seq: number; messages: Message[] };
   usage: {
@@ -231,9 +249,7 @@ export type AgentEvent =
   | { event: "acp_state_updated"; state: Record<string, unknown> }
   | { event: "waiting"; info?: WaitingInfo | null }
   | { event: "phase_changed"; phase: string }
-  /** The provider refused the chosen thinking level, and another was used: `default`, `off`, `on` or a level. */
-  | { event: "thinking_adjusted"; asked: ReasoningName; sent: ReasoningName }
-  | { event: "notice"; level: "info" | "warning"; message: string }
+  | ({ event: "notice" } & SessionNotice)
   /** A running tool (an MCP server) asks the user something; answered via `sessions.answerElicitation`. */
   | { event: "elicitation_requested"; call_id: string; request_id: string; request: ElicitationRequest }
   | { event: "elicitation_resolved"; request_id: string }
@@ -275,8 +291,6 @@ export interface LiveTurnWire {
   compacting?: boolean;
   waiting?: WaitingInfo | null;
   elicitations?: LiveElicitation[];
-  /** A `thinking_adjusted` nobody was connected for. */
-  thinking_adjusted?: { asked: ReasoningName; sent: ReasoningName };
 }
 
 export type Envelope =

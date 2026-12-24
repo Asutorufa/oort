@@ -40,6 +40,7 @@ pub mod mentions;
 pub mod metering;
 pub mod mission_control;
 pub mod mock_model;
+pub mod notices;
 pub mod oauth;
 pub mod openrouter_api;
 pub mod plan_mode;

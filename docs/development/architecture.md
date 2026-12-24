@@ -168,6 +168,16 @@ prefix of a session (`system_prompt`, `frozen_tools`, `config_json`, builtin gro
 except for an explicit refresh, which writes all of them in one UPDATE that bumps
 `prefix_version` by one (`0057_refreshable_session_prefix`, `SessionStore::update_session_prefix`).
 
+**Notices** (`session_notices`, `0073_session_notices`) are what a chat shows between its messages
+and the model never sees, so they are kept apart from `messages` and `compactions`. Each has
+the `seq` of the message it follows (`after_seq`, -1 before the first), a `level` (`info` or
+`warning`), a `message`, and a `kind` that says what `meta` holds: `notice` for the words of an
+external agent, `thinking_adjusted` for a thinking level the provider refused (`{asked, sent}`,
+which the web UI puts in its own language). `crates/server/src/notices.rs` stores one first and then
+sends it as a `notice` event with the same fields. Forks, edits and regenerated answers copy the
+notices of the messages they share; deleting a session deletes its own. The JSON export has them, the
+Markdown export does not.
+
 | Migration | Tables it adds |
 |---|---|
 | `0001_init` | `sessions`, `messages`, `compactions` |
@@ -196,6 +206,7 @@ except for an explicit refresh, which writes all of them in one UPDATE that bump
 | `0065_channel_chat_settings` | `channel_chat_settings` (#282) |
 | `0061_skill_versions` | `skill_versions` (filled by a trigger on `skills`), `skill_settings` (#265) |
 | `0051_named_bots` | Bot columns on `presets` (#256) |
+| `0073_session_notices` | `session_notices` |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

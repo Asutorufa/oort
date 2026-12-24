@@ -5,7 +5,7 @@
  * turned into the message it will become (`toMessages`), so a reload cannot reorder, merge or
  * re-group anything.
  */
-import type { Citation, ContentPart, ImageAttachment, RawMessage, ToolCall } from "../../api/types";
+import type { Citation, ContentPart, ImageAttachment, RawMessage, SessionNotice, ToolCall } from "../../api/types";
 import type { LiveStep } from "../../hooks/useSessionStream";
 import { lightArguments } from "./draftArguments";
 import { parsePartialJson } from "../../widgets/partialJson";
@@ -71,7 +71,14 @@ export interface CompactionBlock {
   seq: number;
 }
 
-export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock | ImagesBlock | CompactionBlock;
+/** A notice of the session, after the message it came up with. */
+export interface NoticeBlock {
+  type: "notice";
+  id: string;
+  notice: SessionNotice;
+}
+
+export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock | ImagesBlock | CompactionBlock | NoticeBlock;
 export type WorkBlock = ThinkingBlock | ToolGroupBlock;
 
 export interface SourceMessage {
@@ -131,11 +138,20 @@ export function buildBlocks(
   msgs: SourceMessage[],
   shown: (callId: string) => boolean = () => true,
   compactions?: readonly number[],
+  notices: readonly SessionNotice[] = [],
 ): TurnBlock[] {
   const out: TurnBlock[] = [];
   const serverIndex = new Map<string, number>();
   let cutIdx = 0;
+  let noticeIdx = 0;
+  const noticesBefore = (seq: number) => {
+    for (; noticeIdx < notices.length && notices[noticeIdx].after_seq < seq; noticeIdx++) {
+      const notice = notices[noticeIdx];
+      out.push({ type: "notice", id: `notice:${notice.id}`, notice });
+    }
+  };
   for (const m of msgs) {
+    noticesBefore(m.seq);
     if (m.role !== "assistant") continue;
     while (compactions && cutIdx < compactions.length && compactions[cutIdx] <= m.seq) {
       const seq = compactions[cutIdx++];
@@ -222,6 +238,7 @@ export function buildBlocks(
     const seq = compactions[cutIdx++];
     out.push({ type: "compaction", id: `compacted:${seq}`, seq });
   }
+  noticesBefore(Infinity);
   return out;
 }
 

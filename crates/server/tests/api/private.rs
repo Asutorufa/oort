@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::*;
 
 /// Every table that could hold a conversation.
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 13] = [
     "sessions",
     "messages",
     "compactions",
@@ -16,6 +16,7 @@ const TABLES: [&str; 12] = [
     "approval_feedback",
     "plugin_hook_runs",
     "notifications",
+    "session_notices",
     "attachments",
     "recent_workspaces",
     "memories",

@@ -138,6 +138,11 @@ impl TurnState {
         .await;
     }
 
+    /// Whether part of the next assistant message is here and not stored yet.
+    pub(super) fn is_writing(&self) -> bool {
+        !(self.thinking.is_empty() && self.text.is_empty() && self.images.is_empty())
+    }
+
     /// Commits the buffered thinking and text, with `calls`, as one assistant message.
     pub(super) async fn flush(
         &mut self,
@@ -146,11 +151,7 @@ impl TurnState {
         journal: &mut SessionJournal,
         calls: Vec<ToolCall>,
     ) -> Result<(), RunError> {
-        if self.thinking.is_empty()
-            && self.text.is_empty()
-            && self.images.is_empty()
-            && calls.is_empty()
-        {
+        if !self.is_writing() && calls.is_empty() {
             return Ok(());
         }
         self.end_thinking(r).await;

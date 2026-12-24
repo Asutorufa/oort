@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions, terminals } from "../api";
-import { mergeSnapshot, PAGE_SIZE, prependPage, pruneFinishedTools } from "../lib/history";
+import { mergeNotices, mergeSnapshot, PAGE_SIZE, prependPage, pruneFinishedTools } from "../lib/history";
 import type { AcpSessionView } from "../api/acp";
 import type { AgentEvent, Citation, ContentPart, Envelope, LiveElicitation, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, ToolResult, WaitingInfo } from "../api/types";
 import { ApiError } from "../api/client";
 import { isPrivateSession } from "../lib/privateChat";
 import { computePlanDeltaIds } from "../lib/sessionGoal";
-import { useT } from "../i18n";
-import type { ReasoningName } from "../lib/reasoning";
 import { forgetModelInfo } from "./useModelInfo";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
@@ -180,8 +178,6 @@ function describe(ev: AgentEvent): string {
       return ev.info ? `${ev.info.kind}${ev.info.target ? ` (${ev.info.target})` : ""}` : "cleared";
     case "phase_changed":
       return `→ ${ev.phase}`;
-    case "thinking_adjusted":
-      return `${ev.asked} → ${ev.sent}`;
     case "notice":
       return `${ev.level}: ${ev.message}`;
     case "steer_applied":
@@ -216,7 +212,6 @@ export function useSessionStream(
   id: string | null,
   onDeleted?: () => void,
   onCompaction?: (outcome: "done" | "skipped") => void,
-  onNotice?: (level: "info" | "warning", message: string) => void,
 ) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [live, setLive] = useState<Live>(EMPTY_LIVE);
@@ -238,17 +233,6 @@ export function useSessionStream(
   onDeletedRef.current = onDeleted;
   const onCompactionRef = useRef(onCompaction);
   onCompactionRef.current = onCompaction;
-  const onNoticeRef = useRef(onNotice);
-  onNoticeRef.current = onNotice;
-  const t = useT();
-  const tRef = useRef(t);
-  tRef.current = t;
-  const onAdjusted = useRef((change: { asked: ReasoningName; sent: ReasoningName }) => {
-    // The picker shows what is sent from now on.
-    forgetModelInfo();
-    const name = (n: ReasoningName) => tRef.current(`reasoning.${n}`);
-    onNoticeRef.current?.("warning", tRef.current("reasoning.adjusted", { asked: name(change.asked), sent: name(change.sent) }));
-  });
 
   const detailRef = useRef(detail);
   detailRef.current = detail;
@@ -503,12 +487,13 @@ export function useSessionStream(
         case "compaction_skipped":
           onCompactionRef.current?.("skipped");
           return;
-        case "thinking_adjusted":
-          onAdjusted.current(ev);
+        case "notice": {
+          const { event: _, ...notice } = ev;
+          setDetail((d) => d && { ...d, notices: mergeNotices(d.notices, [notice]) });
+          // Without a snapshot yet, the one on its way may be too old to have it.
+          scheduleRefresh();
           return;
-        case "notice":
-          onNoticeRef.current?.(ev.level, ev.message);
-          return;
+        }
         case "compacted":
           setLive((l) => ({
             ...l,
@@ -619,7 +604,6 @@ export function useSessionStream(
             push(env.seq, env.resumed ? "reconnected" : "connected", env.resumed ? "missed events replayed" : "");
             if (!env.resumed) {
               setLive(fromWire(env.live));
-              if (env.live.thinking_adjusted) onAdjusted.current(env.live.thinking_adjusted);
               seedQueued.current = true;
               refresh();
             } else {
@@ -686,6 +670,13 @@ export function useSessionStream(
       window.clearTimeout(timer.current);
     };
   }, [id, refresh, scheduleRefresh]);
+
+  // The picker shows what is sent from now on. From the snapshot too: the first request of a new
+  // chat is often answered before its page is connected.
+  const adjusted = detail?.notices.filter((n) => n.kind === "thinking_adjusted").at(-1)?.id;
+  useEffect(() => {
+    if (adjusted) forgetModelInfo();
+  }, [adjusted]);
 
   // An ACP session's queue is stored as it changes; a native one's is known from its events.
   const queued = detail?.acp ? (detail.queued ?? []) : announced;

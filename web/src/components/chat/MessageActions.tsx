@@ -6,7 +6,7 @@ import { useToast } from "../common/Toast";
 
 const COPIED_MS = 1500;
 
-function CopyButton({ text, iconOnly }: { text: string; iconOnly?: boolean }) {
+export function CopyButton({ text, iconOnly }: { text: string; iconOnly?: boolean }) {
   const t = useT();
   const toast = useToast();
   const [copied, setCopied] = useState(false);

@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 use crate::config_store::{ApprovalPolicyKind, SessionMode};
 use crate::error::AgentError;
 use crate::hook::LoopHook;
+use crate::io::SessionNotice;
 use crate::metrics::LlmCallStats;
 use crate::session_list::{SessionGroups, SessionGroupsQuery, SessionListQuery, SessionPage};
 use crate::state::{
@@ -646,6 +647,15 @@ pub trait SessionStore: Send + Sync {
     async fn get_last_error(&self, _id: &str) -> Result<Option<String>, StoreError> {
         Ok(None)
     }
+
+    /// Records something shown between the messages of a session; no part of its history.
+    async fn add_notice(&self, id: &str, notice: &SessionNotice) -> Result<(), StoreError>;
+
+    /// The notices of a session in the order they are shown.
+    async fn list_notices(&self, id: &str) -> Result<Vec<SessionNotice>, StoreError>;
+
+    /// Copies the notices of the first `messages` messages of `from` to its fork `to`.
+    async fn copy_notices(&self, from: &str, to: &str, messages: usize) -> Result<(), StoreError>;
 
     /// Appends the measurements of one LLM call (its assistant message must be stored).
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError>;

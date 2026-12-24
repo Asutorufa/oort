@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MessagePage, RawMessage, SessionDetail, ToolResult } from "../api/types";
-import { mergeSnapshot, prependPage, pruneFinishedTools } from "./history.ts";
+import type { MessagePage, RawMessage, SessionDetail, SessionNotice, ToolResult } from "../api/types";
+import { mergeNotices, mergeSnapshot, prependPage, pruneFinishedTools } from "./history.ts";
 
 const messages = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ seq: from + i }));
 const window = (from: number, total: number) => ({ oldest_seq: from, total_count: total, has_more: from > 0 });
@@ -11,6 +11,7 @@ const snapshot = (from: number, to: number) =>
   ({
     id: "s",
     raw: messages(from, to),
+    notices: [],
     history: window(from, to),
     usage: { per_turn: calls(from, to), total: { calls: calls(0, to).length } },
   }) as unknown as SessionDetail;
@@ -29,6 +30,24 @@ test("a newer snapshot keeps the older messages already loaded", () => {
 
 test("a snapshot that would leave a gap replaces the history", () => {
   assert.deepEqual(seqs(mergeSnapshot(snapshot(2, 5), snapshot(8, 12))), range(8, 12));
+});
+
+const notice = (id: string, after_seq: number, created_at: number) => ({ id, after_seq, created_at }) as SessionNotice;
+
+test("notices are added once, in the order of the messages", () => {
+  const list = [notice("a", 1, 10), notice("b", 3, 20)];
+  assert.equal(mergeNotices(list, [notice("a", 1, 10)]), list);
+  const merged = mergeNotices(list, [notice("d", 3, 25), notice("c", 1, 15), notice("b", 3, 20)]);
+  assert.deepEqual(merged.map((n) => n.id), ["a", "c", "b", "d"]);
+});
+
+test("a snapshot taken before a notice does not take it away", () => {
+  const prev = { ...snapshot(2, 10), notices: [notice("a", 3, 10), notice("late", 9, 30)] };
+  const next = { ...snapshot(6, 12), notices: [notice("a", 3, 10)] };
+  assert.deepEqual(mergeSnapshot(prev, next).notices.map((n) => n.id), ["a", "late"]);
+  // Also when the older messages are not kept, but not from another session.
+  assert.equal(mergeSnapshot({ ...prev, raw: [] }, next).notices.length, 2);
+  assert.equal(mergeSnapshot({ ...prev, id: "other" }, next).notices.length, 1);
 });
 
 test("older pages are prepended once", () => {

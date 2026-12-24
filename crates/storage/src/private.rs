@@ -16,9 +16,9 @@ use oort_agent::{
     AgentState, ApprovalPolicyKind, CompactionCheckpoint, HandoffStatus, HistoryMessage,
     HistorySearchHit, HistorySearchQuery, HistorySearchScope, LlmCallStats, NewSession,
     PrefixUpdate, ReasoningEffort, ServerToolConfig, SessionGroups, SessionGroupsQuery, SessionId,
-    SessionListQuery, SessionMeta, SessionMode, SessionPage, SessionSearchHit, SessionSnapshot,
-    SessionStore, StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob,
-    ToolOutputBlobStore, is_private_session,
+    SessionListQuery, SessionMeta, SessionMode, SessionNotice, SessionPage, SessionSearchHit,
+    SessionSnapshot, SessionStore, StepDelta, StoreError, StoredSession, TitleSource,
+    ToolOutputBlob, ToolOutputBlobStore, is_private_session,
 };
 use oort_llm::{Message, Usage};
 use sqlx::ConnectOptions;
@@ -268,6 +268,18 @@ impl SessionStore for Routed<dyn SessionStore> {
 
     async fn get_last_error(&self, id: &str) -> Result<Option<String>, StoreError> {
         self.of(id)?.get_last_error(id).await
+    }
+
+    async fn add_notice(&self, id: &str, notice: &SessionNotice) -> Result<(), StoreError> {
+        self.of(id)?.add_notice(id, notice).await
+    }
+
+    async fn list_notices(&self, id: &str) -> Result<Vec<SessionNotice>, StoreError> {
+        self.of(id)?.list_notices(id).await
+    }
+
+    async fn copy_notices(&self, from: &str, to: &str, messages: usize) -> Result<(), StoreError> {
+        self.of(from)?.copy_notices(from, to, messages).await
     }
 
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError> {
