@@ -135,10 +135,23 @@ pub fn markdown_sections(text: &str) -> Vec<Section> {
 }
 
 fn extract_pdf(bytes: &[u8]) -> Result<Vec<Section>, String> {
-    // The parser can panic on malformed files: treat that as an unreadable PDF.
-    let pages = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(bytes))
-        .map_err(|_| "could not parse this PDF".to_string())?
-        .map_err(|e| format!("could not read this PDF: {e}"))?;
+    // Guard against unexpected panics on malformed PDFs.
+    let pages = std::panic::catch_unwind(|| -> Result<Vec<String>, String> {
+        let doc = pdf_oxide::PdfDocument::from_bytes(bytes.to_vec())
+            .map_err(|e| format!("could not read this PDF: {e}"))?;
+        let count = doc
+            .page_count()
+            .map_err(|e| format!("could not read this PDF: {e}"))?;
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            let text = doc
+                .extract_text(i)
+                .map_err(|e| format!("could not read page {} of this PDF: {e}", i + 1))?;
+            out.push(text);
+        }
+        Ok(out)
+    })
+    .map_err(|_| "could not parse this PDF".to_string())??;
     let sections: Vec<Section> = pages
         .into_iter()
         .enumerate()
