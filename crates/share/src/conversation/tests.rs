@@ -244,6 +244,7 @@ fn canvases_and_widgets_are_always_shown() {
             ("x".to_string(), "javascript:1".to_string()),
         ]
         .into(),
+        Default::default(),
     );
     let b = &s.turns[1].blocks;
     assert_eq!(b.len(), 4);

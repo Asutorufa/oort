@@ -1,4 +1,5 @@
 /** Pictures of pages, elements and diagrams (#305). Everything is drawn in this browser. */
+import type { ShareTable } from "../../api/share";
 import type { CanvasThemeTokens } from "../../components/canvas/srcdoc";
 import { token, type Mode } from "../../theme/ThemeProvider";
 import { CAPTURE_REQUEST, CAPTURE_RESULT, withCaptureScript } from "./captureScript";
@@ -174,6 +175,8 @@ export const SETTLE_MS = 900;
 /** A shared page as one picture. The canvases in it are drawn one by one first. */
 export async function captureSharedPage(html: string, width: number): Promise<Picture> {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  // Wide cards scroll in the page; here they are made to fit.
+  for (const el of doc.querySelectorAll(".widget-picture")) el.removeAttribute("style");
   for (const el of doc.querySelectorAll("iframe[srcdoc]")) {
     const img = doc.createElement("img");
     // One that fits its content is as tall as that, however little it is.
@@ -222,20 +225,78 @@ const LOAD_MS = 15_000;
 const fetchFn = async (url: string) => (/^https?:/i.test(url) && !url.startsWith(window.location.origin) && (await portablePicture(url))) || false;
 const skipHidden = (el: Node) => !(el instanceof Element && el.hasAttribute("data-share-skip"));
 
-/** An element of the app as a PNG. */
-export async function captureElement(el: HTMLElement, background?: string): Promise<Picture> {
-  const { domToBlob } = await import("modern-screenshot");
-  const { width, height } = el.getBoundingClientRect();
-  const scale = fitScale(width, height);
-  const blob = await domToBlob(el, { scale, type: "image/png", backgroundColor: background ?? null, filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS, fetchFn });
-  return { blob, width, height, scale };
+/** Widest a card gets to show what scrolls sideways in it. */
+const MAX_UNROLLED = 3000;
+
+/** What scrolls in `el` and is not all in sight. */
+function scrollers(el: HTMLElement): { box: HTMLElement; more: number }[] {
+  const out = [];
+  for (const box of el.querySelectorAll<HTMLElement>("*")) {
+    const more = box.scrollWidth - box.clientWidth;
+    if (more <= 1 && box.scrollHeight - box.clientHeight <= 1) continue;
+    const { overflowX, overflowY } = getComputedStyle(box);
+    if (/auto|scroll/.test(`${overflowX} ${overflowY}`)) out.push({ box, more });
+  }
+  return out;
 }
 
-/** An element of the app as one SVG that needs nothing else. */
-export async function elementToSvg(el: HTMLElement): Promise<string> {
-  const { domToForeignObjectSvg } = await import("modern-screenshot");
-  const svg = await domToForeignObjectSvg(el, { filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS, fetchFn });
-  return new XMLSerializer().serializeToString(svg);
+/**
+ * Hands `make` an element without anything out of sight: a picture cannot be scrolled. If something
+ * scrolls in `el`, that is a copy next to it, as wide and tall as its content.
+ */
+async function unrolled<T>(el: HTMLElement, make: (el: HTMLElement) => Promise<T>): Promise<T> {
+  if (!scrollers(el).length || !el.parentElement) return make(el);
+  const copy = el.cloneNode(true) as HTMLElement;
+  copy.inert = true;
+  let width = el.getBoundingClientRect().width;
+  Object.assign(copy.style, { position: "fixed", left: "-10000px", top: "0", margin: "0", maxWidth: "none", width: `${width}px` });
+  el.parentElement.append(copy);
+  try {
+    // What is inside of something wide may need more room again.
+    for (let i = 0; i < 3; i++) {
+      const found = scrollers(copy);
+      if (!found.length) break;
+      width = Math.min(MAX_UNROLLED, width + Math.max(0, ...found.map((f) => f.more)));
+      copy.style.width = `${width}px`;
+      for (const { box } of found) Object.assign(box.style, { maxHeight: "none", overflow: "hidden" });
+    }
+    return await make(copy);
+  } finally {
+    copy.remove();
+  }
+}
+
+/** An element of the app as a PNG. */
+export const captureElement = (el: HTMLElement, background?: string): Promise<Picture> =>
+  unrolled(el, async (el) => {
+    const { domToBlob } = await import("modern-screenshot");
+    const { width, height } = el.getBoundingClientRect();
+    const scale = fitScale(width, height);
+    const blob = await domToBlob(el, { scale, type: "image/png", backgroundColor: background ?? null, filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS, fetchFn });
+    return { blob, width, height, scale };
+  });
+
+/** An element of the app as one SVG that needs nothing else, and how wide it is. */
+export const elementToSvg = (el: HTMLElement): Promise<{ svg: string; width: number }> =>
+  unrolled(el, async (el) => {
+    const { domToForeignObjectSvg } = await import("modern-screenshot");
+    const svg = await domToForeignObjectSvg(el, { filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS, fetchFn });
+    return { svg: new XMLSerializer().serializeToString(svg), width: el.getBoundingClientRect().width };
+  });
+
+/** What a table widget in `el` shows; `null` for other widgets and tables with controls of their own. */
+export function shownTable(el: HTMLElement): ShareTable | null {
+  const card = el.querySelector(".widget-card.widget-table");
+  const table = card?.querySelector("table");
+  if (!table || card?.querySelector(".wcontrols")) return null;
+  const cells = (row: Element, tag: string) => [...row.querySelectorAll(`:scope > ${tag}:not(.col-check, .col-expand, .col-actions, .row-actions)`)].map((c) => c.textContent ?? "");
+  const rows: ShareTable["rows"] = [];
+  for (const tr of table.querySelectorAll("tbody > tr")) {
+    const last = rows.at(-1);
+    if (!tr.classList.contains("table-detail-row")) rows.push({ cells: cells(tr, "td") });
+    else if (last) last.detail = tr.textContent ?? "";
+  }
+  return { columns: cells(table.tHead?.rows[0] ?? table, "th"), rows };
 }
 
 /** What canvases and shared pages are colored with. */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
-import { share, type ConversationSnapshot, type ShareOptions, type ShareSource, type ShareTools, type ShareTurn } from "../../api/share";
+import { share, type ConversationSnapshot, type ShareOptions, type ShareSource, type ShareTable, type ShareTools, type ShareTurn } from "../../api/share";
 import { CopyIcon, DownloadIcon, Spinner } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { isPrivateSession } from "../../lib/privateChat";
@@ -13,7 +13,7 @@ import { Modal } from "../common";
 import { Checkbox, SegmentedControl } from "../ui";
 import { LinkMaker } from "./LinkMaker";
 import { useShareActions } from "./useShareActions";
-import { WidgetStage, type Stage } from "./WidgetStage";
+import { WidgetStage, type DrawnWidget, type Stage } from "./WidgetStage";
 
 /** Width of the page in a picture: the column of the chat. */
 const PNG_WIDTH = 760;
@@ -63,7 +63,8 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
 
   // Drawings are kept: most changes to the options leave them as they are.
   const drawn = useRef(new Map<string, string>());
-  const drawWidgets = useCallback((widgets: WidgetBlock[], mode: Mode) => new Promise<Record<string, string>>((done) => setStage({ widgets, mode, done })), []);
+  const drawnWidgets = useRef(new Map<string, DrawnWidget | null>());
+  const drawWidgets = useCallback((widgets: WidgetBlock[], mode: Mode) => new Promise<Record<string, DrawnWidget>>((done) => setStage({ widgets, mode, done })), []);
   const pictures = useCallback(
     async (s: ConversationSnapshot) => {
       const known = drawn.current;
@@ -77,14 +78,23 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
         if (known.get(key)) diagrams[source] = known.get(key) ?? "";
       }
       const all = widgetsIn(s.turns);
-      const missing = all.filter((w) => !known.has(`w:${s.look.mode}:${w.call_id}`));
+      const seen = drawnWidgets.current;
+      // What a card says depends on the options too: paths may be hidden in it.
+      const key = (w: WidgetBlock) => JSON.stringify([s.look.mode, w.call_id, w.title, w.spec]);
+      const missing = all.filter((w) => !seen.has(key(w)));
       if (missing.length) {
         const made = await drawWidgets(missing, s.look.mode);
         setStage(null);
-        for (const w of missing) known.set(`w:${s.look.mode}:${w.call_id}`, made[w.call_id] ?? "");
+        for (const w of missing) seen.set(key(w), made[w.call_id] ?? null);
       }
-      const widgets = Object.fromEntries(all.map((w) => [w.call_id, known.get(`w:${s.look.mode}:${w.call_id}`) ?? ""]).filter(([, url]) => url));
-      return { diagrams, widgets };
+      const widgets: Record<string, string> = {};
+      const tables: Record<string, ShareTable> = {};
+      for (const w of all) {
+        const d = seen.get(key(w));
+        if (d) widgets[w.call_id] = d.picture;
+        if (d?.table) tables[w.call_id] = d.table;
+      }
+      return { diagrams, widgets, tables };
     },
     [drawWidgets],
   );
@@ -123,12 +133,17 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
 
   // Copying asks for the picture right after downloading it more often than not.
   const last = useRef<{ page: Page; picture: Promise<Picture> } | null>(null);
+  const picture = async ({ source, html }: Page) => {
+    // Nobody can scroll a picture, so it has the tables drawn in full.
+    const still = Object.keys(source.tables ?? {}).length ? await share.html({ ...source, tables: {} }) : html;
+    return captureSharedPage(still, PNG_WIDTH);
+  };
   const draw = () => {
     if (!page) return Promise.reject(new Error(t("share.previewing")));
-    if (last.current?.page !== page) last.current = { page, picture: captureSharedPage(page.html, PNG_WIDTH) };
-    const { picture } = last.current;
-    picture.catch(() => (last.current = null));
-    return picture;
+    if (last.current?.page !== page) last.current = { page, picture: picture(page) };
+    const made = last.current.picture;
+    made.catch(() => (last.current = null));
+    return made;
   };
   const ready = page !== null && busy === null && !none;
 

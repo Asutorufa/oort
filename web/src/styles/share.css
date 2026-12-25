@@ -57,6 +57,7 @@
 .share-stage { position: fixed; left: -10000px; top: 0; width: 674px; pointer-events: none; }
 /* A picture shows every panel, step and question, one below the other. */
 .share-stage .wstack { grid-template-columns: minmax(0, 1fr); }
+.share-stage .diff { grid-template-columns: minmax(0, 1fr); max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 .theme-scope { color: var(--text-primary); }
 .share-stage-item { padding: 1px; background: var(--bg-canvas); }
 

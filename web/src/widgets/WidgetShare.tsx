@@ -50,9 +50,12 @@ export function WidgetShare() {
   };
   const saveHtml = () =>
     run("html", async () => {
-      // Other cards are drawn by the app: their file is what they look like now.
-      const source = page ? inline(page.kind, page.content) : inline("svg", await elementToSvg(card()));
-      saveText(await share.html(source), `${stem}.html`, "text/html");
+      if (page) return saveText(await share.html(inline(page.kind, page.content)), `${stem}.html`, "text/html");
+      // Other cards are drawn by the app: their file is what they look like now. An SVG page makes
+      // its picture fit the window, an HTML page scrolls when it is wider.
+      const { svg, width } = await elementToSvg(card());
+      const wide = width > card().getBoundingClientRect().width + 1;
+      saveText(await share.html(inline(wide ? "html" : "svg", svg)), `${stem}.html`, "text/html");
     });
   const pick = (action: () => unknown) => () => {
     setOpen(false);

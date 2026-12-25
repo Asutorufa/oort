@@ -158,11 +158,31 @@ pub enum Block {
         /// A picture of it (data URL), drawn by the client.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        /// What a `data_table` shows, as text. A page prefers it to the picture: it can scroll.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table: Option<Table>,
     },
     /// An answer given in a widget.
     Answer {
         lines: Vec<String>,
     },
+}
+
+/// The cells of a table widget: the client knows its formulas and number formats.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    pub columns: Vec<String>,
+    pub rows: Vec<TableRow>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableRow {
+    pub cells: Vec<String>,
+    /// Shown below the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// About the conversation as a whole.
@@ -522,6 +542,7 @@ impl<'a> Builder<'a> {
             widget_type: widget_type.to_string(),
             spec: self.clean.prose_json(args),
             image: None,
+            table: None,
         });
     }
 
@@ -650,9 +671,14 @@ pub fn snapshot(
 }
 
 impl ConversationSnapshot {
-    /// Adds what only a browser can draw: Mermaid diagrams by source and widgets by call id.
-    /// Anything that is not a picture is left out.
-    pub fn add_pictures(&mut self, diagrams: Diagrams, widgets: &HashMap<String, String>) {
+    /// Adds what only a browser can draw: Mermaid diagrams by source, widgets and their tables by
+    /// call id. Anything that is not a picture is left out.
+    pub fn add_pictures(
+        &mut self,
+        diagrams: Diagrams,
+        widgets: &HashMap<String, String>,
+        mut tables: HashMap<String, Table>,
+    ) {
         self.diagrams = diagrams
             .into_iter()
             .filter(|(_, url)| crate::is_image_data_url(url))
@@ -660,7 +686,16 @@ impl ConversationSnapshot {
             .collect();
         for block in self.turns.iter_mut().flat_map(|t| &mut t.blocks) {
             match block {
-                Block::Widget { call_id, image, .. } => {
+                Block::Widget {
+                    call_id,
+                    widget_type,
+                    image,
+                    table,
+                    ..
+                } => {
+                    *table = tables
+                        .remove(call_id)
+                        .filter(|t| widget_type == "data_table" && !t.columns.is_empty());
                     *image = widgets
                         .get(call_id)
                         .filter(|u| crate::is_image_data_url(u))

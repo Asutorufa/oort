@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use crate::canvas::{self, CanvasSnapshot, Fit};
-use crate::conversation::{Block, Bot, ConversationSnapshot, Source, Speaker, Turn};
+use crate::conversation::{Block, Bot, ConversationSnapshot, Source, Speaker, Table, Turn};
 use crate::richtext::{self, Diagrams};
 use crate::schema::{AgentPayload, Payload, ShareBundle, ShareKind};
 use crate::{Look, escape_html as esc, highlight, is_image_data_url, style};
@@ -25,6 +25,13 @@ figcaption{display:flex;align-items:center;gap:8px;padding:9px 14px;font-size:13
 figure iframe{display:block;width:100%;border:0;background:var(--bg-canvas)}\
 figure>img{display:block;max-width:100%;max-height:640px;height:auto;margin:0 auto}figure>.markdown{padding:14px 18px;background:var(--bg-canvas)}figure>pre{margin:0;padding:12px 16px}\
 .widget-picture{display:block;max-width:100%;height:auto}\
+.widget-scroll{overflow-x:auto}\
+.table-scroll{overflow:auto;max-height:440px;background:var(--bg-canvas)}.table-scroll table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;font-variant-numeric:tabular-nums}\
+.table-scroll th{position:sticky;top:0;text-align:left;font-size:11.5px;font-weight:500;letter-spacing:.02em;color:var(--text-muted);background:var(--bg-surface);padding:8px 12px;white-space:nowrap;border-bottom:1px solid var(--border-subtle)}\
+.table-scroll td{padding:10px 12px;line-height:1.5;min-width:4.5em;color:var(--text-secondary);overflow-wrap:break-word}.table-scroll tr+tr td{border-top:1px solid var(--border-subtle)}\
+.table-scroll td.short{white-space:nowrap}.table-scroll td.long{min-width:12em}.table-scroll td:first-child{font-weight:500;color:var(--text-primary)}\
+.table-scroll th:first-child,.table-scroll td:first-child{padding-left:16px}.table-scroll th:last-child,.table-scroll td:last-child{padding-right:16px}\
+.table-scroll .detail td{font-weight:400;font-size:12.5px;color:var(--text-secondary);background:var(--bg-surface)}.detail div{position:sticky;left:16px;width:fit-content;max-width:min(640px,80vw);white-space:pre-wrap;overflow-wrap:anywhere}\
 .photo{max-width:min(320px,100%);max-height:280px;border-radius:12px;display:block}.assistant-body>.photo{max-width:100%;max-height:520px}\
 .note{border:1px dashed var(--border-default);border-radius:var(--radius);padding:8px 12px;color:var(--text-muted);font-size:12.5px}\
 footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}\
@@ -32,8 +39,8 @@ footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--te
 dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0;font-size:13px}dt{color:var(--text-muted)}dd{margin:0;overflow-wrap:anywhere}\
 section.part{display:flex;flex-direction:column;gap:8px}\
 .prompt{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);padding:12px 14px;margin:0;font:inherit;overflow-wrap:anywhere}\
-@media (max-width:767px){main{padding:20px 14px 32px;gap:18px}.row-assistant{gap:10px}.widget-scroll{overflow-x:auto}.widget-picture{min-width:520px}.bubble.user{max-width:88%}}\
-@media print{main{max-width:none;padding:0}details{break-inside:avoid}}";
+@media (max-width:767px){main{padding:20px 14px 32px;gap:18px}.row-assistant{gap:10px}.widget-picture{min-width:520px}.bubble.user{max-width:88%}}\
+@media print{main{max-width:none;padding:0}.table-scroll{max-height:none}details{break-inside:avoid}}";
 
 fn page(title: &str, look: Look, css: &str, body: &str) -> String {
     let timeline = if body.contains("class=\"tl") {
@@ -331,15 +338,20 @@ fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
             title,
             widget_type,
             image,
+            table,
             ..
         } => {
+            if let Some(t) = table {
+                return data_table(out, title, t);
+            }
             let title = if title.is_empty() { widget_type } else { title };
             match image.as_ref().filter(|u| is_image_data_url(u)) {
                 Some(url) => {
                     let _ = write!(
                         out,
-                        "<div class=\"widget-scroll\"><img class=\"widget-picture\" src=\"{url}\" alt=\"{}\"></div>",
-                        esc(title)
+                        "<div class=\"widget-scroll\"><img class=\"widget-picture\" src=\"{url}\" alt=\"{}\"{}></div>",
+                        esc(title),
+                        own_width(url)
                     );
                 }
                 None => {
@@ -393,6 +405,70 @@ fn push_sources(out: &mut String, sources: &[Source]) {
         };
     }
     out.push_str("</ol>");
+}
+
+/// Column of answers in a page, in pixels.
+const COLUMN: u32 = 674;
+
+/// A card that is wider than the column (it holds something that scrolls in the chat) keeps its
+/// size and scrolls. Cards are drawn at 2x.
+fn own_width(png: &str) -> String {
+    use base64::Engine as _;
+    let head = png
+        .strip_prefix("data:image/png;base64,")
+        .and_then(|data| data.get(..32))
+        .and_then(|h| base64::engine::general_purpose::STANDARD.decode(h).ok());
+    let width = head.map_or(0, |h| u32::from_be_bytes([h[16], h[17], h[18], h[19]]) / 2);
+    if width <= COLUMN + 4 {
+        return String::new();
+    }
+    format!(" style=\"width:{width}px;max-width:none\"")
+}
+
+/// A table widget as a table: like in the chat, it scrolls in its frame.
+fn data_table(out: &mut String, title: &str, t: &Table) {
+    // The classes of `cellClass` in the web client: short values stay on one line.
+    let class = |text: &str| {
+        let width: usize = text
+            .chars()
+            .map(|c| if c as u32 > 0x2e7f { 2 } else { 1 })
+            .sum();
+        match width {
+            0..=16 => " class=\"short\"",
+            17..=36 => "",
+            _ => " class=\"long\"",
+        }
+    };
+    out.push_str("<figure class=\"table\">");
+    if !title.is_empty() {
+        let _ = write!(out, "<figcaption>{}</figcaption>", esc(title));
+    }
+    // Focusable, so that the arrow keys scroll it.
+    let _ = write!(
+        out,
+        "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"{}\"><table><thead><tr>",
+        esc(title)
+    );
+    for c in &t.columns {
+        let _ = write!(out, "<th scope=\"col\">{}</th>", esc(c));
+    }
+    out.push_str("</tr></thead><tbody>");
+    for r in &t.rows {
+        out.push_str("<tr>");
+        for c in &r.cells {
+            let _ = write!(out, "<td{}>{}</td>", class(c), esc(c));
+        }
+        out.push_str("</tr>");
+        if let Some(d) = &r.detail {
+            let _ = write!(
+                out,
+                "<tr class=\"detail\"><td colspan=\"{}\"><div>{}</div></td></tr>",
+                t.columns.len(),
+                esc(d)
+            );
+        }
+    }
+    out.push_str("</tbody></table></div></figure>");
 }
 
 /// A canvas inside of a conversation: pictures as pictures, HTML in a sandboxed frame.
@@ -605,6 +681,7 @@ mod tests {
         s.add_pictures(
             Default::default(),
             &[("w".to_string(), "data:image/png;base64,eA==".to_string())].into(),
+            Default::default(),
         );
         s.show_header = false;
         s.show_footer = false;
@@ -613,6 +690,52 @@ mod tests {
             "<img class=\"widget-picture\" src=\"data:image/png;base64,eA==\" alt=\"Plans\">"
         ));
         assert!(!html.contains("<header>") && !html.contains("<footer>"));
+    }
+
+    #[test]
+    fn a_table_is_a_table_and_wide_pictures_scroll() {
+        let widget = |id: &str, kind: &str| {
+            let args = json!({"widget_type": kind, "title": "Plans", "data": {}});
+            ContentPart::ToolCall(ToolCall::new(id, "render_widget", args))
+        };
+        let messages = [Message::assistant_parts(vec![
+            widget("t", "data_table"),
+            widget("p", "tabs"),
+        ])];
+        let about = About {
+            title: "T",
+            model: "",
+            created_at: 0,
+            now: 0,
+            bot: None,
+        };
+        let mut s = snapshot(
+            &about,
+            &messages,
+            &Options::default(),
+            &Sanitizer::new(),
+            &Assets::default(),
+        );
+        // The start of a PNG that is 2108 pixels wide.
+        let wide = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACDwAAAGKCAYAAAA=";
+        let table: Table = serde_json::from_value(json!({
+            "columns": ["Name", "<b>"],
+            "rows": [{"cells": ["Tree", "1,200"], "detail": "<i>more</i>"}]
+        }))
+        .unwrap();
+        let tables = [("t".to_string(), table.clone()), ("p".to_string(), table)];
+        let pictures = ["t", "p"].map(|id| (id.to_string(), wide.to_string()));
+        s.add_pictures(Default::default(), &pictures.into(), tables.into());
+        let html = conversation(&s);
+        assert_eq!(html.matches("<table>").count(), 1);
+        assert!(html.contains("<th scope=\"col\">&lt;b&gt;</th>"));
+        assert!(html.contains("<td class=\"short\">1,200</td>"));
+        assert!(html.contains("&lt;i&gt;more&lt;/i&gt;"));
+        assert_eq!(
+            html.matches("style=\"width:1054px;max-width:none\"")
+                .count(),
+            1
+        );
     }
 
     #[test]

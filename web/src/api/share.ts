@@ -25,9 +25,15 @@ export interface ShareOptions {
 
 export type CanvasShareKind = "html" | "svg" | "mermaid" | "markdown";
 
-/** What to share. The server reads and cleans it itself; only drawn pictures are sent along. */
+/** The cells of a table widget as they are shown. */
+export interface ShareTable {
+  columns: string[];
+  rows: { cells: string[]; detail?: string }[];
+}
+
+/** What to share. The server reads and cleans it itself; only what the browser draws is sent along. */
 export type ShareSource =
-  | { type: "conversation"; session_id: string; options: ShareOptions; diagrams?: Record<string, string>; widgets?: Record<string, string> }
+  | { type: "conversation"; session_id: string; options: ShareOptions; diagrams?: Record<string, string>; widgets?: Record<string, string>; tables?: Record<string, ShareTable> }
   | { type: "canvas"; session_id: string; canvas_id: string; version?: number; look?: ShareLook; image?: string }
   | { type: "inline"; session_id?: string; title?: string; kind: CanvasShareKind; content: string; look?: ShareLook; image?: string }
   | { type: "bundle"; bundle: ShareBundle; look?: ShareLook };

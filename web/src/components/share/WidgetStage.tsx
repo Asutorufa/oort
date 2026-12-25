@@ -1,7 +1,8 @@
 import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { blobToDataUrl, captureElement } from "../../lib/share/capture";
+import type { ShareTable } from "../../api/share";
+import { blobToDataUrl, captureElement, shownTable } from "../../lib/share/capture";
 import type { WidgetBlock } from "../../lib/share/sources";
 import { ThemeScope, token, type Mode } from "../../theme/ThemeProvider";
 import { asWidget, type WidgetActions } from "../../widgets/protocol";
@@ -12,11 +13,18 @@ import { WidgetShareContext } from "../../widgets/WidgetShare";
 const nothing = async () => undefined;
 const INERT: WidgetActions = { respond: nothing, prompt: nothing, compact: nothing, approve: nothing, deny: nothing };
 
+export interface DrawnWidget {
+  /** Data URL. */
+  picture: string;
+  /** What a table shows. */
+  table: ShareTable | null;
+}
+
 export interface Stage {
   widgets: WidgetBlock[];
   mode: Mode;
-  /** Data URLs by call id. A widget that cannot be drawn is missing. */
-  done: (pictures: Record<string, string>) => void;
+  /** By call id. A widget that cannot be drawn is missing. */
+  done: (drawn: Record<string, DrawnWidget>) => void;
 }
 
 const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
@@ -27,7 +35,7 @@ export function WidgetStage({ widgets, mode, done }: Stage) {
   useEffect(() => {
     let gone = false;
     void (async () => {
-      const out: Record<string, string> = {};
+      const out: Record<string, DrawnWidget> = {};
       await wait(400);
       // Charts are loaded when they are first needed, and draw their lines from left to right.
       for (let i = 0; i < 20 && box.current?.querySelector("[role=status]"); i++) await wait(150);
@@ -39,7 +47,7 @@ export function WidgetStage({ widgets, mode, done }: Stage) {
         if (gone) return;
         try {
           const { blob } = await captureElement(el, token("--bg-canvas", mode));
-          out[el.dataset.call ?? ""] = await blobToDataUrl(blob);
+          out[el.dataset.call ?? ""] = { picture: await blobToDataUrl(blob), table: shownTable(el) };
         } catch {
           // Its title stands in for it.
         }

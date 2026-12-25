@@ -88,6 +88,9 @@ pub(crate) enum Source {
         /// Drawn widgets: tool call id → data URL.
         #[serde(default)]
         widgets: HashMap<String, String>,
+        /// The cells of table widgets by call id.
+        #[serde(default)]
+        tables: HashMap<String, conversation::Table>,
     },
     Canvas {
         session_id: String,
@@ -140,6 +143,7 @@ impl Source {
                 options,
                 diagrams,
                 widgets,
+                tables,
             } => {
                 let mut c = conversation(m, &session_id, &options).await?;
                 if c.turns.is_empty() {
@@ -147,7 +151,7 @@ impl Source {
                         "nothing to share: no message is selected".into(),
                     ));
                 }
-                c.add_pictures(diagrams, &widgets);
+                c.add_pictures(diagrams, &widgets, tables);
                 Ok(Snapshot::Conversation(c))
             }
             Self::Canvas {
