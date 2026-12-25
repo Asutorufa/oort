@@ -255,11 +255,49 @@ window.oort={{
     )
 }
 
-fn head_snippet(look: Look) -> String {
+/// How a canvas inside of another page gets its height: it says how tall it is, and the page
+/// around it ([`FRAME_SCRIPT`]) follows up to a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fit {
+    /// As tall as its content, like the inline cards of the chat.
+    Content,
+    /// At least as tall as it starts: a page may be made for the height of its window.
+    Grow,
+}
+
+impl Fit {
+    fn snippet(self) -> &'static str {
+        match self {
+            Self::Content => {
+                "<style>html,body{height:auto!important;min-height:0!important}</style><script>(function(){\
+var last=0;function send(){var b=document.body;if(!b)return;var h=document.documentElement.getBoundingClientRect().height,c=b.children;\
+for(var i=0;i<c.length;i++)h=Math.max(h,c[i].getBoundingClientRect().bottom+scrollY);h=Math.ceil(h);\
+if(h>0&&h!==last){last=h;parent.postMessage({type:\"oort:share:height\",height:h},\"*\");}}\
+document.addEventListener(\"DOMContentLoaded\",function(){send();if(window.ResizeObserver)new ResizeObserver(send).observe(document.body);});\
+addEventListener(\"load\",send);setTimeout(send,300);setTimeout(send,1200);})();</script>"
+            }
+            // Only a few times: a page a bit taller than its window would grow forever.
+            Self::Grow => {
+                "<script>(function(){function send(){var h=document.documentElement.scrollHeight;\
+if(h>innerHeight+1)parent.postMessage({type:\"oort:share:height\",height:h},\"*\");}\
+addEventListener(\"load\",send);setTimeout(send,700);setTimeout(send,2500);})();</script>"
+            }
+        }
+    }
+}
+
+/// For a page with [`embedded`] canvases in frames that have a `data-max` height.
+pub(crate) const FRAME_SCRIPT: &str = "<script>addEventListener(\"message\",function(e){\
+var h=e.data&&e.data.type===\"oort:share:height\"&&Math.ceil(e.data.height);if(!(h>0))return;\
+document.querySelectorAll(\"iframe[data-max]\").forEach(function(f){\
+if(f.contentWindow===e.source)f.style.height=Math.min(Math.max(h,40),+f.dataset.max)+\"px\";});});</script>";
+
+fn head_snippet(look: Look, fit: Option<Fit>) -> String {
     format!(
-        "<style data-oort-canvas-theme>:root{{{}}}</style>{}",
+        "<style data-oort-canvas-theme>:root{{{}}}</style>{}{}",
         look.canvas_variables(),
-        stub()
+        stub(),
+        fit.map(Fit::snippet).unwrap_or_default()
     )
 }
 
@@ -269,13 +307,23 @@ font-family:system-ui,-apple-system,\"Segoe UI\",sans-serif;line-height:1.6}";
 /// The document a canvas runs in: its source with the theme and the `window.oort` stub. It is
 /// meant for an `<iframe sandbox="allow-scripts">` or a response with the same policy.
 pub fn document(canvas: &CanvasSnapshot) -> String {
-    let snippet = head_snippet(canvas.look);
+    build(canvas, None)
+}
+
+/// The same for a frame that adapts to it.
+pub(crate) fn embedded(canvas: &CanvasSnapshot, fit: Fit) -> String {
+    build(canvas, Some(fit))
+}
+
+fn build(canvas: &CanvasSnapshot, fit: Option<Fit>) -> String {
+    let snippet = head_snippet(canvas.look, fit);
     if canvas.kind == "html"
         && let Some(doc) = inject_into_document(&canvas.content, &snippet, canvas.look)
     {
         return doc;
     }
     let (css, body) = match canvas.kind.as_str() {
+        "html" if fit == Some(Fit::Content) => ("body{padding:12px}", canvas.content.clone()),
         "html" => (
             "html,body{height:100%}body{padding:20px}",
             canvas.content.clone(),

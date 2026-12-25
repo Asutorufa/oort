@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { CheckIcon } from "../brand/Icons";
 import { useT } from "../i18n";
 import { enter, fadeSlow, tap } from "../lib/motion";
@@ -7,13 +7,44 @@ import { Inline } from "./Inline";
 import type { WidgetProps } from "./protocol";
 import { grade, isCorrect, questionsOf, type QuizResult } from "./quizModel";
 import { isObj } from "./spec";
-import { Done, WidgetCard } from "./WidgetCard";
+import { Done, StaticContext, WidgetCard } from "./WidgetCard";
 
 const asResult = (v: unknown): QuizResult | null =>
   isObj(v) && typeof v.score === "number" && typeof v.total === "number" && Array.isArray(v.answers) ? (v as unknown as QuizResult) : null;
 
+/** Every question of a picture of the card, without giving the answers away. */
+function AllQuestions({ spec }: WidgetProps) {
+  const t = useT();
+  return (
+    <WidgetCard title={spec.title} kind="quiz">
+      <div className="wcolumns wstack">
+        {questionsOf(spec.data.questions).map((q, i) => (
+          <fieldset key={i} className="quiz-question">
+            <legend>
+              {i + 1}. <Inline text={q.prompt} />
+            </legend>
+            {q.multiple && <p className="muted quiz-hint">{t("widget.quizMultiple")}</p>}
+            {q.options.map((o, n) => (
+              <div key={n} className="quiz-option">
+                <span className={`quiz-box ${q.multiple ? "square" : ""}`} />
+                <span>
+                  <Inline text={o.text} />
+                </span>
+              </div>
+            ))}
+          </fieldset>
+        ))}
+      </div>
+    </WidgetCard>
+  );
+}
+
+export function Quiz(props: WidgetProps) {
+  return useContext(StaticContext) ? <AllQuestions {...props} /> : <LiveQuiz {...props} />;
+}
+
 /** Answers are checked here; the agent hears about the whole round once, when it is finished. */
-export function Quiz({ id, spec, response, actions, disabled, streaming }: WidgetProps) {
+function LiveQuiz({ id, spec, response, actions, disabled, streaming }: WidgetProps) {
   const questions = questionsOf(spec.data.questions);
   const [at, setAt] = useState(0);
   const [chosen, setChosen] = useState<number[][]>([]);

@@ -3,11 +3,11 @@
 
 use std::fmt::Write as _;
 
-use crate::canvas::{self, CanvasSnapshot};
+use crate::canvas::{self, CanvasSnapshot, Fit};
 use crate::conversation::{Block, Bot, ConversationSnapshot, Source, Speaker, Turn};
 use crate::richtext::{self, Diagrams};
 use crate::schema::{AgentPayload, Payload, ShareBundle, ShareKind};
-use crate::{Look, escape_html as esc, highlight, image_data_url, is_image_data_url, style};
+use crate::{Look, escape_html as esc, highlight, is_image_data_url, style};
 
 /// What the chat has no rule for: the page around it. The widths and gaps are those of
 /// `.thread-inner`.
@@ -32,7 +32,7 @@ footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--te
 dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0;font-size:13px}dt{color:var(--text-muted)}dd{margin:0;overflow-wrap:anywhere}\
 section.part{display:flex;flex-direction:column;gap:8px}\
 .prompt{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);padding:12px 14px;margin:0;font:inherit;overflow-wrap:anywhere}\
-@media (max-width:767px){main{padding:20px 14px 32px;gap:18px}.row-assistant{gap:10px}.bubble.user{max-width:88%}}\
+@media (max-width:767px){main{padding:20px 14px 32px;gap:18px}.row-assistant{gap:10px}.widget-scroll{overflow-x:auto}.widget-picture{min-width:520px}.bubble.user{max-width:88%}}\
 @media print{main{max-width:none;padding:0}details{break-inside:avoid}}";
 
 fn page(title: &str, look: Look, body: &str) -> String {
@@ -41,11 +41,16 @@ fn page(title: &str, look: Look, body: &str) -> String {
     } else {
         ""
     };
+    let script = if body.contains(" data-max=\"") {
+        canvas::FRAME_SCRIPT
+    } else {
+        ""
+    };
     format!(
         "<!doctype html>\n<html lang=\"{lang}\" {attributes}>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
          <meta name=\"generator\" content=\"Oort\">\n<meta name=\"referrer\" content=\"no-referrer\">\n\
-         <title>{title}</title>\n<style>:root{{{vars}}}{message}{timeline}{shared}{PAGE_CSS}</style>\n</head>\n<body>\n\
+         <title>{title}</title>\n<style>:root{{{vars}}}{message}{timeline}{shared}{PAGE_CSS}</style>\n{script}</head>\n<body>\n\
          <main>\n{body}</main>\n</body>\n</html>\n",
         lang = look.lang.as_str(),
         attributes = look.attributes(),
@@ -272,7 +277,7 @@ fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
                 Some(url) => {
                     let _ = write!(
                         out,
-                        "<img class=\"widget-picture\" src=\"{url}\" alt=\"{}\">",
+                        "<div class=\"widget-scroll\"><img class=\"widget-picture\" src=\"{url}\" alt=\"{}\"></div>",
                         esc(title)
                     );
                 }
@@ -335,21 +340,17 @@ fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &
     if !c.title.is_empty() {
         let _ = write!(
             out,
-            "<figcaption>{}<span class=\"kind\">{}</span></figcaption>",
+            "<figcaption>{}{}</figcaption>",
             esc(&c.title),
-            esc(&c.kind)
+            if c.version > 0 {
+                format!("<span class=\"kind\">{}</span>", esc(&c.kind))
+            } else {
+                String::new()
+            }
         );
     }
     let title = esc(&c.title);
     match c.kind.as_str() {
-        "svg" => {
-            let url = image_data_url("image/svg+xml", c.content.trim().as_bytes());
-            let _ = write!(
-                out,
-                "<img src=\"{}\" alt=\"{title}\">",
-                url.unwrap_or_default()
-            );
-        }
         "mermaid" => match c.image.as_ref().filter(|u| is_image_data_url(u)) {
             Some(url) => {
                 let _ = write!(out, "<img src=\"{url}\" alt=\"{title}\">");
@@ -365,13 +366,26 @@ fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &
                 richtext::to_html(&c.content, diagrams)
             );
         }
-        _ => {
+        kind => {
+            // Markup the chat shows as a card (it has no versions) is as tall as its content.
+            let card = c.version == 0;
+            let fit = if card || kind == "svg" {
+                Fit::Content
+            } else {
+                Fit::Grow
+            };
+            // Only a page of its own may be heavy enough to wait until it is looked at.
+            let (attributes, start) = match fit {
+                Fit::Content => ("data-fit", 240),
+                Fit::Grow => ("loading=\"lazy\"", 520),
+            };
             let _ = write!(
                 out,
-                "<iframe title=\"{title}\" sandbox=\"allow-scripts\" loading=\"lazy\" \
+                "<iframe title=\"{title}\" sandbox=\"allow-scripts\" {attributes} data-max=\"{}\" \
                  style=\"height:{}px\" srcdoc=\"{}\"></iframe>",
-                height.unwrap_or(520),
-                esc(&canvas::document(c))
+                if card { 900 } else { 2400 },
+                height.unwrap_or(start),
+                esc(&canvas::embedded(c, fit))
             );
         }
     }
@@ -517,7 +531,9 @@ mod tests {
             &Assets::default(),
         );
         let html = Snapshot::Conversation(s.clone()).to_html();
-        assert!(!html.contains("<script"), "{html}");
+        // The one script is ours and only sets the height of frames.
+        let rest = html.replacen(canvas::FRAME_SCRIPT, "", 1);
+        assert!(rest.len() < html.len() && !rest.contains("<script"));
         assert!(html.contains("&lt;script&gt;go()"));
         assert!(html.contains("sandbox=\"allow-scripts\"") && !html.contains("allow-same-origin"));
         assert!(html.contains("<title>T &amp; &lt;b&gt;</title>"));
@@ -535,6 +551,57 @@ mod tests {
             "<img class=\"widget-picture\" src=\"data:image/png;base64,eA==\" alt=\"Plans\">"
         ));
         assert!(!html.contains("<header>") && !html.contains("<footer>"));
+    }
+
+    #[test]
+    fn markup_runs_in_frames_that_fit_it() {
+        let call = |id: &str, name: &str, args| {
+            ContentPart::ToolCall(ToolCall::new(id.to_string(), name.to_string(), args))
+        };
+        // Without a namespace, and with the variables of the theme: no picture of its own.
+        let svg = "<svg viewBox='0 0 9 9'><rect fill='var(--accent)'/></svg>";
+        let page = |part| {
+            conversation(&snapshot(
+                &About {
+                    title: "T",
+                    model: "",
+                    created_at: 0,
+                    now: 0,
+                    bot: None,
+                },
+                &[Message::assistant_parts(vec![part])],
+                &Options::default(),
+                &Sanitizer::new(),
+                &Assets::default(),
+            ))
+        };
+        let html = page(call(
+            "a",
+            "render_canvas",
+            json!({"id": "s", "kind": "svg", "content": svg}),
+        ));
+        assert!(html.contains("data-fit data-max=\"2400\" style=\"height:240px\""));
+        assert!(
+            html.contains("&lt;rect fill=&#39;var(--accent)&#39;/&gt;"),
+            "{html}"
+        );
+        assert!(html.contains("--accent:#2F6B52;") && html.contains("class=\"kind\">svg<"));
+
+        let html = page(call(
+            "b",
+            "render_widget",
+            json!({"widget_type": "inline_html", "title": "W", "data": {"html": "<b>x</b>", "height": 300}}),
+        ));
+        assert!(html.contains("data-fit data-max=\"900\" style=\"height:300px\""));
+        assert!(html.contains("<figcaption>W</figcaption>"));
+
+        let html = page(call(
+            "c",
+            "render_canvas",
+            json!({"id": "h", "content": "<html><body>x</body></html>"}),
+        ));
+        assert!(html.contains("loading=\"lazy\" data-max=\"2400\" style=\"height:520px\""));
+        assert!(!page(ContentPart::text("no canvas")).contains("<script"));
     }
 
     #[test]

@@ -27,9 +27,9 @@ export function useShareActions() {
   };
   const copyPng = (draw: () => Promise<Picture>, name: string) =>
     run("copyPng", async () => {
-      const { picture, copied } = await copyPicture(draw(), name);
+      const { picture, copied, tooLarge } = await copyPicture(draw(), name);
       if (copied) toast(t("share.copiedPng"));
-      else toast(t("share.copyPngFailed"), "warn");
+      else toast(t(tooLarge ? "share.copyPngLarge" : "share.copyPngFailed"), "warn");
       noteSize(picture);
     });
   const savePng = (draw: () => Promise<Picture>, name: string) =>

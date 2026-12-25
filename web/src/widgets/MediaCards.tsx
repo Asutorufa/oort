@@ -1,18 +1,19 @@
 /** `media_cards`: pictures with a title and a few words (people, places, works, products). */
 import { motion, useReducedMotion, type Variants } from "motion/react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { ArrowUpRightIcon } from "../brand/Icons";
 import { Lightbox, type LightboxImage } from "../components/chat/Lightbox";
 import { useT } from "../i18n";
 import { enter, stagger } from "../lib/motion";
 import { mediaItems, mediaLayout } from "./mediaCards";
 import type { WidgetProps } from "./protocol";
-import { WidgetCard } from "./WidgetCard";
+import { StaticContext, WidgetCard } from "./WidgetCard";
 
 const still: Variants = { hidden: { opacity: 0 }, shown: { opacity: 1 } };
 
 export function MediaCards({ spec }: WidgetProps) {
   const t = useT();
+  const picture = useContext(StaticContext);
   const reduced = useReducedMotion() ?? false;
   const layout = mediaLayout(spec.data.layout);
   const items = useMemo(() => mediaItems(spec.data.items), [spec.data.items]);
@@ -43,7 +44,10 @@ export function MediaCards({ spec }: WidgetProps) {
                   <img
                     src={image}
                     alt={it.title}
-                    loading="lazy"
+                    // Out of sight, where pictures of cards are made, a lazy one never loads. One
+                    // another site does not let us copy is left out, like one that is broken.
+                    loading={picture ? "eager" : "lazy"}
+                    crossOrigin={picture ? "anonymous" : undefined}
                     decoding="async"
                     referrerPolicy="no-referrer"
                     draggable={false}

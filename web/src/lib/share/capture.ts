@@ -2,15 +2,21 @@
 import type { CanvasThemeTokens } from "../../components/canvas/srcdoc";
 import { token, type Mode } from "../../theme/ThemeProvider";
 import { CAPTURE_REQUEST, CAPTURE_RESULT, withCaptureScript } from "./captureScript";
-import { fitScale, MAX_HEIGHT, PNG_SCALE } from "./scale";
+import { encodePng } from "./png";
+import { fitScale, maxHeight, PNG_SCALE, stripScale } from "./scale";
 
 export interface Picture {
   blob: Blob;
   width: number;
   height: number;
-  /** Below [`PNG_SCALE`] when the page is too tall to be drawn at full size. */
+  /** Below [`PNG_SCALE`] when the page is too large to be drawn at full size. */
   scale: number;
 }
+
+/** Rows drawn at a time when a picture is too tall for one canvas. */
+const STRIP_ROWS = 2048;
+/** Browsers before 2023 lack this, and get one canvas at a lower scale. */
+const canStrip = () => typeof CompressionStream !== "undefined";
 
 const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
@@ -46,20 +52,35 @@ export async function rasterize(url: string, size: { width: number; height: numb
   });
   const width = Math.ceil(size?.width || img.naturalWidth || 800);
   const height = Math.ceil(size?.height || img.naturalHeight || 600);
-  const scale = fitScale(width, height);
+  const whole = fitScale(width, height);
+  const scale = canStrip() ? Math.max(whole, stripScale(width, height)) : whole;
+  const [w, h] = [Math.floor(width * scale), Math.floor(height * scale)];
+  const inStrips = scale > whole;
   const canvas = document.createElement("canvas");
-  canvas.width = Math.floor(width * scale);
-  canvas.height = Math.floor(height * scale);
-  const ctx = canvas.getContext("2d");
+  canvas.width = w;
+  canvas.height = inStrips ? Math.min(STRIP_ROWS, h) : h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: inStrips });
   if (!ctx) throw new Error("no canvas");
-  if (background) {
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
+  // Always the whole picture, moved up by `y`: strips cut out of it would show their seams.
+  const paint = (y: number) => {
+    ctx.clearRect(0, 0, w, canvas.height);
+    if (background) {
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, w, canvas.height);
+    }
+    ctx.drawImage(img, 0, -y, w, h);
+  };
   // Pictures inside of an SVG picture may still be decoding when it says it has loaded.
   await img.decode().catch(() => undefined);
   if (url.startsWith("data:image/svg")) await wait(80);
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  if (inStrips) {
+    const blob = await encodePng(w, h, STRIP_ROWS, (y, rows) => {
+      paint(y);
+      return ctx.getImageData(0, 0, w, rows).data;
+    });
+    return { blob, width, height, scale };
+  }
+  paint(0);
   const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/png"));
   if (!blob) throw new Error("the picture is too large");
   return { blob, width, height, scale };
@@ -85,12 +106,21 @@ export function svgSize(svg: string): { width: number; height: number } | null {
   return null;
 }
 
-/** An SVG on its own: with a namespace and a size, as programs outside of a browser need it. */
-export function standaloneSvg(svg: string): string {
+/**
+ * An SVG on its own: with a namespace and a size, as programs outside of a browser need it. With
+ * `theme` it also gets what the page of a canvas gives it: its variables, text color and font.
+ */
+export function standaloneSvg(svg: string, theme?: CanvasThemeTokens): string {
   const tpl = document.createElement("template");
   tpl.innerHTML = svg.trim();
   const el = tpl.content.querySelector("svg");
   if (!el) return svg;
+  if (theme) {
+    const { bg, surface, text, textSecondary, textMuted, border, accent, ok, warn, danger } = theme;
+    const vars = { bg, surface, text, "text-secondary": textSecondary, "text-muted": textMuted, border, accent, ok, warn, danger };
+    const given = Object.entries(vars).map(([name, value]) => `--${name}:${value}`);
+    el.setAttribute("style", `${given.join(";")};color:${text};font-family:system-ui,sans-serif;${el.getAttribute("style") ?? ""}`);
+  }
   const size = svgSize(svg);
   if (size) {
     if (!el.getAttribute("viewBox")) el.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
@@ -128,7 +158,7 @@ export async function capturePage(html: string, opts: { width: number; height: n
       window.addEventListener("message", onMessage);
       window.setTimeout(() => fail(new Error("the page did not answer")), 15_000);
     });
-    frame.contentWindow?.postMessage({ type: CAPTURE_REQUEST, maxHeight: MAX_HEIGHT }, "*");
+    frame.contentWindow?.postMessage({ type: CAPTURE_REQUEST, maxHeight: maxHeight(canStrip()) }, "*");
     const { svg, width, height } = await result;
     return await rasterize(svgDataUrl(svg), { width, height }, opts.background);
   } finally {
@@ -145,11 +175,13 @@ export async function captureSharedPage(html: string, width: number): Promise<Pi
   const doc = new DOMParser().parseFromString(html, "text/html");
   for (const el of doc.querySelectorAll("iframe[srcdoc]")) {
     const img = doc.createElement("img");
-    const height = parseInt((el as HTMLElement).style.height, 10) || 520;
+    // One that fits its content is as tall as that, however little it is.
+    const height = el.hasAttribute("data-fit") ? 40 : parseInt((el as HTMLElement).style.height, 10) || 520;
     try {
       const p = await capturePage(el.getAttribute("srcdoc") ?? "", { width: Math.min(width, 760) - 88, height, settle: SETTLE_MS });
       img.src = await blobToDataUrl(p.blob);
       img.style.width = "100%";
+      img.style.maxHeight = "none";
     } catch {
       img.alt = el.getAttribute("title") ?? "";
     }
@@ -164,6 +196,27 @@ export async function captureSharedPage(html: string, width: number): Promise<Pi
   return capturePage(`<!doctype html>${doc.documentElement.outerHTML}`, { width, height: 200 });
 }
 
+/** The track and thumb of a slider are parts no copy of `el` has: they are painted on the copy. */
+function paintSliders(el: HTMLElement) {
+  const style = getComputedStyle(el.querySelector("input[type=range]") ?? el);
+  const color = (name: string) => style.getPropertyValue(name);
+  return (copy: Node) => {
+    if (!(copy instanceof HTMLInputElement) || copy.type !== "range") return;
+    const [min, max] = [Number(copy.min || 0), Number(copy.max || 100)];
+    const at = Math.min(1, Math.max(0, (Number(copy.value) - min) / (max - min || 1)));
+    const x = `calc(8px + (100% - 16px) * ${at})`;
+    copy.type = "text";
+    copy.value = "";
+    copy.setAttribute("value", "");
+    copy.style.background = [
+      `radial-gradient(circle at ${x} 50%, ${color("--bg-elevated")} 6.5px, ${color("--border-strong")} 7px 8px, transparent 8.5px)`,
+      `linear-gradient(to right, ${color("--primary")} ${x}, ${color("--bg-selected")} ${x}) center / 100% 4px no-repeat`,
+    ].join(", ");
+  };
+}
+
+/** How long a card waits for a picture in it. */
+const LOAD_MS = 8000;
 const skipHidden = (el: Node) => !(el instanceof Element && el.hasAttribute("data-share-skip"));
 
 /** An element of the app as a PNG. */
@@ -171,14 +224,14 @@ export async function captureElement(el: HTMLElement, background?: string): Prom
   const { domToBlob } = await import("modern-screenshot");
   const { width, height } = el.getBoundingClientRect();
   const scale = fitScale(width, height);
-  const blob = await domToBlob(el, { scale, type: "image/png", backgroundColor: background ?? null, filter: skipHidden });
+  const blob = await domToBlob(el, { scale, type: "image/png", backgroundColor: background ?? null, filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS });
   return { blob, width, height, scale };
 }
 
 /** An element of the app as one SVG that needs nothing else. */
 export async function elementToSvg(el: HTMLElement): Promise<string> {
   const { domToForeignObjectSvg } = await import("modern-screenshot");
-  const svg = await domToForeignObjectSvg(el, { filter: skipHidden });
+  const svg = await domToForeignObjectSvg(el, { filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS });
   return new XMLSerializer().serializeToString(svg);
 }
 

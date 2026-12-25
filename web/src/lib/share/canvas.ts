@@ -9,7 +9,7 @@ export type CanvasSource = Extract<ShareSource, { type: "canvas" | "inline" }>;
 
 /** The cleaned canvas as an SVG, if that is what it is. */
 export async function canvasSvg(c: CanvasSnapshot, mode: Mode): Promise<string | null> {
-  if (c.kind === "svg") return standaloneSvg(c.content);
+  if (c.kind === "svg") return standaloneSvg(c.content, shareTokens(mode));
   if (c.kind !== "mermaid") return null;
   const svg = await drawDiagram(c.content, mode);
   if (!svg) throw new Error("Mermaid");

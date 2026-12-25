@@ -6,6 +6,7 @@ import type { WidgetBlock } from "../../lib/share/sources";
 import { ThemeScope, token, type Mode } from "../../theme/ThemeProvider";
 import { asWidget, type WidgetActions } from "../../widgets/protocol";
 import { Widget } from "../../widgets/WidgetRegistry";
+import { StaticContext } from "../../widgets/WidgetCard";
 import { WidgetShareContext } from "../../widgets/WidgetShare";
 
 const nothing = async () => undefined;
@@ -31,6 +32,8 @@ export function WidgetStage({ widgets, mode, done }: Stage) {
       // Charts are loaded when they are first needed, and draw their lines from left to right.
       for (let i = 0; i < 20 && box.current?.querySelector("[role=status]"); i++) await wait(150);
       if (box.current?.querySelector(".recharts-wrapper, .chart")) await wait(1700);
+      const loading = () => [...(box.current?.querySelectorAll("img") ?? [])].some((i) => !i.complete);
+      for (let i = 0; i < 40 && loading(); i++) await wait(150);
       for (const el of box.current?.querySelectorAll<HTMLElement>("[data-call]") ?? []) {
         if (gone) return;
         try {
@@ -51,18 +54,20 @@ export function WidgetStage({ widgets, mode, done }: Stage) {
     <div className="share-stage" ref={box} aria-hidden="true" inert>
       <MotionConfig reducedMotion="always">
         <WidgetShareContext.Provider value={false}>
-          <ThemeScope mode={mode}>
-            {widgets.map((w) => {
-              const spec = asWidget(w.spec);
-              return (
-                spec && (
-                  <div key={w.call_id} data-call={w.call_id} className="share-stage-item">
-                    <Widget id={`share-${w.call_id}`} spec={spec} laterUserTexts={[]} actions={INERT} disabled />
-                  </div>
-                )
-              );
-            })}
-          </ThemeScope>
+          <StaticContext.Provider value={true}>
+            <ThemeScope mode={mode}>
+              {widgets.map((w) => {
+                const spec = asWidget(w.spec);
+                return (
+                  spec && (
+                    <div key={w.call_id} data-call={w.call_id} className="share-stage-item">
+                      <Widget id={`share-${w.call_id}`} spec={spec} laterUserTexts={[]} actions={INERT} disabled />
+                    </div>
+                  )
+                );
+              })}
+            </ThemeScope>
+          </StaticContext.Provider>
         </WidgetShareContext.Provider>
       </MotionConfig>
     </div>,

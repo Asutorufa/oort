@@ -1,5 +1,6 @@
 /** Getting a picture, a page or a file out of the browser. */
 import type { Picture } from "./capture";
+import { fitsClipboard } from "./scale";
 
 export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -17,18 +18,19 @@ export const saveText = (text: string, name: string, type: string) => saveBlob(n
 
 /**
  * Copies a picture that is still being drawn: the clipboard is asked for at once, while the click
- * still counts. Without a clipboard for pictures (plain HTTP, some browsers) it is downloaded.
+ * still counts. Without a clipboard for pictures (plain HTTP, some browsers), or with a picture too
+ * large for it, it is downloaded.
  */
-export async function copyPicture(picture: Promise<Picture>, name: string): Promise<{ picture: Picture; copied: boolean }> {
+export async function copyPicture(picture: Promise<Picture>, name: string): Promise<{ picture: Picture; copied: boolean; tooLarge: boolean }> {
   let copied = false;
   try {
-    const item = new ClipboardItem({ "image/png": picture.then((p) => p.blob) });
+    const item = new ClipboardItem({ "image/png": picture.then((p) => (fitsClipboard(p) ? p.blob : Promise.reject(new Error("too large")))) });
     await navigator.clipboard.write([item]);
     copied = true;
   } catch {
-    // Either there is no clipboard, or the picture failed, which `await picture` reports.
+    // There is no clipboard, it is too large, or it failed, which `await picture` reports.
   }
   const done = await picture;
   if (!copied) saveBlob(done.blob, name);
-  return { picture: done, copied };
+  return { picture: done, copied, tooLarge: !fitsClipboard(done) };
 }

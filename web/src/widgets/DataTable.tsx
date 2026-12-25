@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useContext, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { CheckIcon, ChevronDown, SearchIcon, XIcon } from "../brand/Icons";
 import { Checkbox } from "../components/ui";
@@ -9,7 +9,7 @@ import { formatValue, joinCurrency, type FormatSpec } from "./format";
 import type { WidgetProps } from "./protocol";
 import { Controls, useScope } from "./reactive";
 import { list } from "./spec";
-import { Done, WidgetCard } from "./WidgetCard";
+import { Done, StaticContext, WidgetCard } from "./WidgetCard";
 
 interface Column extends FormatSpec {
   key: string;
@@ -55,7 +55,8 @@ const showDetail = (v: unknown) => {
 export function DataTable({ id, spec, response, responses, actions, disabled, onJumpToSeq }: WidgetProps) {
   const columns = useMemo(() => list<Column>(spec.data.columns, "key", "label"), [spec.data.columns]);
   const rawRows = useMemo(() => list<Row>(spec.data.rows), [spec.data.rows]);
-  const rowActions = useMemo(() => list<RowAction>(spec.data.row_actions, "id", "label"), [spec.data.row_actions]);
+  const still = useContext(StaticContext);
+  const rowActions = useMemo(() => (still ? [] : list<RowAction>(spec.data.row_actions, "id", "label")), [still, spec.data.row_actions]);
   const { scope } = useScope(spec.data);
   const computedColumns = columns.filter((c) => typeof c.expr === "string");
   // Computed cells are part of the row: filtering, sorting and actions see the same values.
@@ -223,7 +224,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
 
   const colSpan = columns.length + (hasDetails ? 1 : 0) + (showCheckboxes ? 1 : 0) + (rowActions.length > 0 ? 1 : 0);
 
-  const canFilter = rows.length > 5;
+  const canFilter = rows.length > 5 && !still;
   const showingSearch = canFilter && (searchOpen || query.length > 0);
   const countLabel = query.trim() ? `${shown.length} / ${rows.length}` : String(rows.length);
 
@@ -326,7 +327,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
             {shown.map(({ r, index }) => {
               const rowDetail = detailKey ? r[detailKey] : undefined;
               const rowHasDetail = hasDetails && rowDetail != null && String(rowDetail).trim() !== "";
-              const isExpanded = rowHasDetail && expanded.has(index);
+              const isExpanded = rowHasDetail && (still || expanded.has(index));
               const isChosen = lastChoice?.rowIndex === index;
               const seq = rowSeq.get(index);
               const isSelected = selected.has(index);
@@ -341,7 +342,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                     )}
                     {hasDetails && (
                       <td className="col-expand">
-                        {rowHasDetail && (
+                        {rowHasDetail && !still && (
                           <button
                             type="button"
                             className={`btn ghost icon table-expand-btn ${isExpanded ? "open" : ""}`}
