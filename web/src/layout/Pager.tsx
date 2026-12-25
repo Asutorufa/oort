@@ -1,6 +1,6 @@
-import { motion, useIsPresent, type AnimationDefinition, type Variants } from "motion/react";
-import { useMemo, useState, type ReactNode } from "react";
-import { glide } from "../lib/motion";
+import { PresenceContext, usePresence, usePresenceData } from "motion/react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { Glider } from "../lib/glide";
 import { nextSlide, offset, restingSlide, type Slide } from "../lib/pager";
 
 /** Follows the current page of a column. `covered`: something else fills the screen in front of it. */
@@ -11,43 +11,71 @@ export function useSlide(current: number, covered = false): Slide {
   return next;
 }
 
-/**
- * For what stays mounted while it is out of the frame (the chat, the shell): props that slide it out
- * to the top, and `gone` once it got there. `gone` ends in the very render that brings it back.
- */
-export function useAway(away: boolean, instant = false) {
-  const [arrived, setArrived] = useState(away);
-  if (arrived && !away) setArrived(false);
-  return {
-    gone: away && arrived,
-    slide: {
-      initial: false as const,
-      animate: { y: away ? "-100%" : "0%" },
-      transition: instant ? { duration: 0 } : glide,
-      // A slide that was cut short by the opposite one also reports here: only the end counts.
-      onAnimationComplete: (to: AnimationDefinition) => setArrived(away && typeof to === "object" && "y" in to && to.y === "-100%"),
+const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Slides an element to `to` (percent of its height) whenever that changes; it is mounted at `from`. */
+function useGlide(ref: RefObject<HTMLElement | null>, from: number, to: number, instant: boolean, onRest?: () => void) {
+  const glider = useRef<Glider | null>(null);
+  // Layout effect: pages that move together start in the same commit, so in the same frame.
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    glider.current ??= new Glider(ref.current, from);
+    glider.current.go(to, instant || document.hidden || reduced(), onRest);
+  }, [to, instant, onRest]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(
+    () => () => {
+      glider.current?.stop();
+      glider.current = null;
     },
-  };
+    [],
+  );
 }
 
-// Labels of their own: variants reach down to children that have none.
-const paneVariants = (at: number): Variants => ({
-  paneFrom: (s: Slide) => ({ y: offset(at, s.from) }),
-  paneHere: { y: "0%", transition: glide },
-  paneGone: (s: Slide) => ({ y: offset(at, s.current), transition: s.instant ? { duration: 0 } : glide }),
-});
+/**
+ * For what stays mounted while it is out of the frame (the chat, the shell): slides it out to the
+ * top. Returns whether it got there; that ends in the very render that brings it back.
+ */
+export function useAway(ref: RefObject<HTMLElement | null>, away: boolean, instant = false): boolean {
+  const [arrived, setArrived] = useState(away);
+  if (arrived && !away) setArrived(false);
+  const to = away ? -100 : 0;
+  const onRest = useCallback(() => setArrived(away), [away]);
+  useGlide(ref, to, to, instant, onRest);
+  return away && arrived;
+}
+
+const PagePresent = createContext(true);
+/** Whether the page this is in is the current one. False while it slides out, still mounted. */
+export const usePagePresent = () => useContext(PagePresent);
+
+/**
+ * A page directly in an `AnimatePresence`: comes in from `from` and leaves to `to` (percent of its
+ * height). What is in it does not hear of that from `motion`, which would render and measure every
+ * `layout` element of the page just when it starts to leave; who needs to know asks `usePagePresent`.
+ */
+export function SlidingPage({ from, to, instant = false, ref: given, children, ...props }: { from: number; to: number; instant?: boolean; ref?: RefObject<HTMLDivElement | null> } & Omit<ComponentProps<"div">, "ref">) {
+  const own = useRef<HTMLDivElement>(null);
+  const ref = given ?? own;
+  const outer = useContext(PresenceContext);
+  const [present, leave] = usePresence();
+  // Only whether this was there from the start: then nothing in it animates in.
+  const [inner] = useState(() => ({ id: "page", isPresent: true, initial: outer?.initial, register: () => () => undefined }));
+  useGlide(ref, outer?.initial === false ? 0 : from, present ? 0 : to, instant, leave ?? undefined);
+  return (
+    <div ref={ref} inert={!present} {...props}>
+      <PresenceContext.Provider value={inner}>
+        <PagePresent.Provider value={present}>{children}</PagePresent.Provider>
+      </PresenceContext.Provider>
+    </div>
+  );
+}
 
 /**
  * One page of a column; the old and the new page move together, as if they were one strip. Goes
  * directly into an `AnimatePresence` with the same `slide` as `custom`: a page on its way out is no
  * longer rendered and only learns there where to go.
  */
-export function PagerPane({ at, slide, className, children }: { at: number; slide: Slide; className: string; children: ReactNode }) {
-  const present = useIsPresent();
-  const variants = useMemo(() => paneVariants(at), [at]);
-  return (
-    <motion.div className={className} inert={!present} variants={variants} custom={slide} initial="paneFrom" animate="paneHere" exit="paneGone">
-      {children}
-    </motion.div>
-  );
+export function PagerPane({ at, slide: rendered, ...props }: { at: number; slide: Slide } & Pick<ComponentProps<"div">, "className" | "children">) {
+  const slide = (usePresenceData() as Slide | undefined) ?? rendered;
+  return <SlidingPage from={parseFloat(offset(at, slide.from))} to={parseFloat(offset(at, slide.current))} instant={slide.instant} {...props} />;
 }

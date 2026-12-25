@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { useT } from "../i18n";
 import { Blocks } from "./Blocks";
 import { fillTemplate } from "./format";
 import type { WidgetProps } from "./protocol";
 import { Controls, useScope } from "./reactive";
 import { isObj, list, str, type Obj } from "./spec";
-import { WidgetCard } from "./WidgetCard";
+import { StaticContext, WidgetCard } from "./WidgetCard";
 
 interface Step {
   title: string;
@@ -14,8 +14,34 @@ interface Step {
   values?: Obj;
 }
 
+/** One step of a picture of the card, with the values it starts from. */
+function StaticStep({ step, n, host }: { step: Step; n: number; host: WidgetProps }) {
+  const { scope } = useScope(host.spec.data, isObj(step.values) ? step.values : undefined);
+  return (
+    <section className="wstep-body wcolumn">
+      <h5>
+        {n}. {fillTemplate(step.title, scope.vars)}
+      </h5>
+      <Blocks text={step.text} blocks={step.blocks} scope={scope} host={host} />
+    </section>
+  );
+}
+
 /** A guided walkthrough: previous, next and start over, with variables that each step sets. */
 export function Stepper(props: WidgetProps) {
+  if (!useContext(StaticContext)) return <LiveStepper {...props} />;
+  return (
+    <WidgetCard title={props.spec.title} kind="stepper">
+      <div className="wcolumns wstack">
+        {list<Step>(props.spec.data.steps, "title").map((s, i) => (
+          <StaticStep key={i} step={s} n={i + 1} host={props} />
+        ))}
+      </div>
+    </WidgetCard>
+  );
+}
+
+function LiveStepper(props: WidgetProps) {
   const steps = list<Step>(props.spec.data.steps, "title");
   const [at, setAt] = useState(0);
   const current = Math.min(at, Math.max(steps.length - 1, 0));

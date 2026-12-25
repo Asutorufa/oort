@@ -30,6 +30,7 @@ import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { useToast } from "../components/common/Toast";
 import { copyConversationMarkdown, exportFileStem } from "../components/chat/ExportDialog";
+import { ShareMenuItem } from "../components/share/ShareButtons";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
 import { AutomationIcon } from "../components/chat/automation/cards";
 import { setUnread, useUnread } from "../lib/unread";
@@ -328,7 +329,8 @@ export function Sidebar({
         }}
         title={s.title || t("common.untitled")}
       >
-        {isSelected && <motion.span layoutId={`sidebar-conv-active-${groupMode}`} className="nav-highlight" transition={glide} />}
+        {/* It only moves when another row takes it over: no measuring each time the list renders. */}
+        {isSelected && <motion.span layoutId={`sidebar-conv-active-${groupMode}`} layoutDependency={null} className="nav-highlight" transition={glide} />}
         {s.failed ? (
           <span className="dot error" title={t("sidebar.failed")} />
         ) : s.status === "running" ? (
@@ -605,6 +607,7 @@ export function Sidebar({
                 {groupMode === m && (
                   <motion.span
                     layoutId="sidebar-group-pill"
+                    layoutDependency={null}
                     className="sb-group-pill"
                     transition={reduced ? { duration: 0 } : glide}
                   />
@@ -748,6 +751,7 @@ export function Sidebar({
                 {t("sidebar.regenerateTitle")}
               </button>
             )}
+            {menuItem.message_count > 0 && <ShareMenuItem sessionId={menuItem.id} title={menuItem.title} onPick={() => setMenu(null)} />}
             <a role="menuitem" className="menu-item" href={sessions.exportUrl(menuItem.id, { format: "md" })} download={`${exportFileStem(menuItem.title)}.md`} onClick={() => setMenu(null)}>
               {t("sidebar.exportMd")}
             </a>

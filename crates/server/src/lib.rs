@@ -56,6 +56,7 @@ pub mod save_attachment;
 pub mod session_control_tools;
 pub mod session_mentions;
 pub mod session_tools;
+mod share;
 pub mod side_ask;
 pub mod ssh_api;
 pub mod stickers;

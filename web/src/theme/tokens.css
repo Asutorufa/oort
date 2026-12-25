@@ -310,8 +310,9 @@
   --accent-text: #EAE4D6;
 }
 
-/* ----- aliases used by older rules ----- */
-:root {
+/* ----- aliases used by older rules (again in a `ThemeScope`, whose neutrals differ) ----- */
+:root,
+[data-mode] {
   --bg-app: var(--bg-canvas);
   --bg-subtle: var(--bg-code);
   --bg-user: var(--bg-user-bubble);

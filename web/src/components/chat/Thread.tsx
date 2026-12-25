@@ -5,6 +5,7 @@ import type { BranchPoint, Checkpoint, Provider, SessionBot, SessionDetail, Sess
 import type { MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
+import { WidgetShareContext } from "../../widgets/WidgetShare";
 import { agentName, SubagentTimeline } from "./SubagentTimeline";
 import { LoopErrorCard } from "./LoopErrorCard";
 import { imagesOf } from "./MessageImages";
@@ -15,6 +16,7 @@ import { acpPreviewOf } from "./AcpApprovalCard";
 import { useT } from "../../i18n";
 import { liveStepTokensPerSec } from "../../lib/tokensPerSec";
 import { CompressIcon } from "../../brand/Icons";
+import { imageKey, imageName, markdownImages } from "../../lib/markdownImages";
 import { effectiveUiCall } from "../../lib/toolCall";
 import { parseDelivered, referencesIn } from "../attachments/deliverables";
 import { resolveRenderer } from "../attachments/registry";
@@ -558,8 +560,9 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
     const out: LightboxImage[] = [];
     const seen = new Set<string>();
     const push = (img: LightboxImage) => {
-      if (seen.has(img.url)) return;
-      seen.add(img.url);
+      const key = imageKey(img.url);
+      if (seen.has(key)) return;
+      seen.add(key);
       out.push(img);
     };
     for (const msg of detail.raw) {
@@ -567,6 +570,9 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
         push({ url: attachmentUrl(img.attachment_id), filename: img.filename, width: img.width, height: img.height });
       }
       for (const p of msg.content) {
+        if (p.kind === "text" && msg.role === "assistant") {
+          for (const img of markdownImages(p.text)) push({ url: img.url, filename: imageName(img) });
+        }
         if (p.kind !== "tool_result") continue;
         for (const img of p.images ?? []) {
           if (img.type === "attachment") {
@@ -587,6 +593,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
 
   return (
     <LightboxGalleryProvider images={galleryImages}>
+    <WidgetShareContext.Provider value={detail.id}>
       <div
         className="thread"
         ref={box}
@@ -674,6 +681,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
         })()}
       </div>
     </div>
+    </WidgetShareContext.Provider>
     </LightboxGalleryProvider>
   );
 }

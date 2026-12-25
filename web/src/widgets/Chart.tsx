@@ -13,8 +13,8 @@ export default function Chart({ series, kind, animate }: { series: ChartSeries[]
   const { theme, mode } = useTheme();
   const gradId = useId().replace(/[^a-zA-Z0-9]/g, "");
   // Recharts needs concrete colors; re-read the tokens when the theme changes.
-  const c = { theme, mode, c1: token("--chart-1"), c2: token("--chart-2"), grid: token("--grid"), muted: token("--muted") };
-  const colors = [c.c1, c.c2, token("--orbit-dot")];
+  const c = { theme, mode, c1: token("--chart-1", mode), c2: token("--chart-2", mode), grid: token("--grid", mode), muted: token("--muted", mode) };
+  const colors = [c.c1, c.c2, token("--orbit-dot", mode)];
   const xs = Array.from(new Set(series.flatMap((s) => s.points.map((p) => p.x))));
   // Keys by position: a series name may contain dots, which recharts reads as a path.
   const byX = series.map((s) => new Map(s.points.map((p) => [p.x, p.y])));
@@ -49,8 +49,8 @@ export default function Chart({ series, kind, animate }: { series: ChartSeries[]
           <YAxis tick={{ fill: c.muted, fontSize: 11 }} axisLine={false} tickLine={false} domain={["auto", "auto"]} tickFormatter={(v: number) => compact.format(v)} />
           <Tooltip
             contentStyle={{
-              background: token("--bg-elevated") || token("--bg-surface"),
-              border: `1px solid ${token("--border-default") || token("--border")}`,
+              background: token("--bg-elevated", mode) || token("--bg-surface", mode),
+              border: `1px solid ${token("--border-default", mode) || token("--border", mode)}`,
               borderRadius: 10,
               fontSize: 12,
             }}

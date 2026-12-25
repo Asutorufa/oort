@@ -8,6 +8,7 @@ import { modalBackdrop, modalCard } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 import { useToast } from "../common/Toast";
 import { Markdown } from "../chat/LazyMarkdown";
+import { lightboxOpen } from "../chat/Lightbox";
 import { displaySource, languageFor, MAX_PREVIEW_BYTES, skipHighlight, splitLines, type HastNode } from "./codeLines";
 import { formatBytes, type Delivered } from "./deliverables";
 
@@ -125,7 +126,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
   useEffect(() => {
     // Captured so that Escape closes only the preview, not what lies under it.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || lightboxOpen()) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();

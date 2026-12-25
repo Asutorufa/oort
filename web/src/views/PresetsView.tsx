@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
 import { APPROVAL_POLICIES, VISUALS, type ApprovalPolicy, type BotField, type Preset, type PresetInput, type ReasoningEffort, type SessionMode, type Visuals } from "../api/types";
 import { LayersIcon } from "../brand/Icons";
@@ -8,6 +8,8 @@ import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { Badge, ConfirmModal, ErrorBar } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { onImported } from "../components/share/events";
+import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
@@ -78,6 +80,8 @@ export function PresetsView({ selected }: { selected: string | null }) {
   });
 
   useAutoSelect("presets", list.data, selected);
+  const { reload } = list;
+  useEffect(() => onImported(reload), [reload]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const providerName = (id: string) => providerList.data?.find((p) => p.id === id)?.name ?? id;
@@ -122,7 +126,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
   if (list.data?.length === 0 && !isNew)
     return (
       <>
-        <HeaderActions>
+        <HeaderActions more={<ImportShareButton />}>
           <AddButton label={t("common.add")} onClick={() => navigate("presets", "new")} />
         </HeaderActions>
         <ErrorBar error={list.error} />
@@ -134,7 +138,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
 
   return (
     <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
-      <HeaderActions>
+      <HeaderActions more={<ImportShareButton />}>
         <AddButton label={t("common.add")} onClick={() => navigate("presets", "new")} />
       </HeaderActions>
       <aside className="pane left">
@@ -161,6 +165,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
             <div className="row">
               <h2>{current ? current.name : t("presets.new")}</h2>
               <span className="spacer" />
+              {current && <ShareBundleButton kind={current.is_bot ? "bot" : "preset"} id={current.id} name={current.name} />}
               {current && (
                 <button className="btn small" disabled={starting === current.id} title={t("presets.startHint")} onClick={() => start(current)}>
                   {t("presets.start")}

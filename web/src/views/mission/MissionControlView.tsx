@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
 import { missionControl, type MissionSessionCard } from "../../api/missionControl";
@@ -16,6 +16,7 @@ import { boardKpis, boardProjects, filterCards, MISSION_FOCUS_SEARCH, sortCards,
 import { inScope, moveCursor, pendingApprovals, splitZones, type Scope } from "../../lib/missionFocus";
 import { enter, fade, spring } from "../../lib/motion";
 import { setUnread, useUnread } from "../../lib/unread";
+import { usePagePresent } from "../../layout/Pager";
 import { AttentionZone } from "./AttentionZone";
 import { DispatchModal } from "./DispatchModal";
 import { MissionHeader } from "./MissionHeader";
@@ -161,7 +162,7 @@ export function MissionControlView({
   };
 
   // On its way out the board is still drawn, but `A` must not approve anything any more.
-  const present = useIsPresent();
+  const present = usePagePresent();
   useMissionKeys(visible && present, {
     move: (step) => {
       const next = moveCursor(rows.map((c) => c.session_id), cursor, step);

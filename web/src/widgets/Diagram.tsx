@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useId, useState, type KeyboardEvent } from "react";
+import { useContext, useId, useState, type KeyboardEvent } from "react";
 import { QuoteIcon, XIcon } from "../brand/Icons";
 import { Collapse } from "../components/ui";
 import { useT } from "../i18n";
@@ -8,7 +8,7 @@ import { fit, layout, NODE_H, NODE_W, type DiagramEdge, type DiagramNode } from 
 import { joinCurrency } from "./format";
 import type { WidgetProps } from "./protocol";
 import { list, str } from "./spec";
-import { WidgetCard } from "./WidgetCard";
+import { StaticContext, WidgetCard } from "./WidgetCard";
 
 /** A node-edge graph: selecting a part highlights it and shows its details, all locally. */
 export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
@@ -18,6 +18,8 @@ export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
   const [sending, setSending] = useState(false);
   const arrow = useId().replace(/[^a-zA-Z0-9]/g, "");
   const t = useT();
+  const still = useContext(StaticContext);
+  const described = still ? nodes.filter((n) => n.description || list(n.specs).length) : [];
 
   const placed = layout(nodes, edges);
   const { bounds } = placed;
@@ -93,7 +95,25 @@ export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
           )}
         </svg>
       </div>
-      {!node && <p className="diagram-hint">{t("widget.selectPart")}</p>}
+      {described.map((n) => (
+        <div key={n.id} className="diagram-detail">
+          <div className="diagram-about">
+            <h5>{str(n.title) || n.label}</h5>
+            {n.description && <p>{str(n.description)}</p>}
+          </div>
+          <div className="diagram-side">
+            <dl>
+              {list<{ label: string; value: unknown }>(n.specs, "label", "value").map((s, i) => (
+                <div key={i}>
+                  <dt>{s.label}</dt>
+                  <dd>{joinCurrency(str(s.value))}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
+      ))}
+      {!node && !still && <p className="diagram-hint">{t("widget.selectPart")}</p>}
       <Collapse open={!!node}>
         {node && (
           // What it is on the left; its figures and actions on the right.

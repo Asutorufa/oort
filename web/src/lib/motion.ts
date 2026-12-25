@@ -1,4 +1,5 @@
 import type { TargetAndTransition, Transition, Variants } from "motion/react";
+import { GLIDE } from "./glide";
 import { MEDIA_PHONE } from "./viewport";
 
 /**
@@ -11,10 +12,9 @@ export const spring: Transition = { type: "spring", stiffness: 450, damping: 34,
 export const snappy: Transition = { type: "spring", stiffness: 600, damping: 38, mass: 0.6 };
 /**
  * Whole pages sliding one after the other, and the navigation highlight that travels with them: both use
- * this one, so they move together. About 300ms to the eye. The rest limits are in percent of a page;
- * the default ones would let a tall page jump its last few pixels.
+ * this one, so they move together (the pages by `lib/glide`). About 300ms to the eye.
  */
-export const glide: Transition = { type: "spring", stiffness: 240, damping: 28, mass: 1, restDelta: 0.05, restSpeed: 1 };
+export const glide: Transition = { type: "spring", ...GLIDE };
 export const fade: Transition = { duration: 0.16, ease: [0.2, 0, 0, 1] };
 export const fadeSlow: Transition = { duration: 0.22, ease: [0.2, 0, 0, 1] };
 

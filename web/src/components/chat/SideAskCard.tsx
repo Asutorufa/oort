@@ -11,6 +11,7 @@ import { fromPress } from "../../lib/press";
 import type { Selected } from "../../lib/selectionMarkdown";
 import { copyText } from "../common";
 import { Markdown } from "./LazyMarkdown";
+import { lightboxOpen } from "./Lightbox";
 
 const WIDTH = 400;
 
@@ -77,10 +78,11 @@ export function SideAskCard({
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
-      if (!card.current?.contains(e.target as Node)) onClose();
+      // An image of the answer, shown large, is a layer of its own.
+      if (!card.current?.contains(e.target as Node) && !lightboxOpen()) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || lightboxOpen()) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();

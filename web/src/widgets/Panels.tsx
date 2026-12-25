@@ -1,6 +1,6 @@
 /** `columns`, `tabs` and `accordion`: the same panels, disclosed three ways. */
 import { motion, useReducedMotion, type Variants } from "motion/react";
-import { useId, useState, type KeyboardEvent } from "react";
+import { useContext, useId, useState, type KeyboardEvent } from "react";
 import { ChevronDown } from "../brand/Icons";
 import { collapse, fade, instantCollapse, spring } from "../lib/motion";
 import { Blocks } from "./Blocks";
@@ -8,7 +8,7 @@ import { fillTemplate } from "./format";
 import type { WidgetProps } from "./protocol";
 import { Controls, useScope } from "./reactive";
 import { list } from "./spec";
-import { WidgetCard } from "./WidgetCard";
+import { StaticContext, WidgetCard } from "./WidgetCard";
 
 const panelSwitch: Variants = {
   hidden: { opacity: 0, y: 4 },
@@ -46,7 +46,33 @@ export function Columns(props: WidgetProps) {
   );
 }
 
+/** Every panel below the other, for a picture of the card. */
+function AllPanels(props: WidgetProps & { kind: string }) {
+  const { panels, scope, body, title } = usePanels(props);
+  return (
+    <WidgetCard title={title} kind={props.kind}>
+      <Controls data={props.spec.data} scope={scope} />
+      <div className="wcolumns wstack">
+        {panels.map((p, i) => (
+          <section key={i} className="wcolumn">
+            <h5>{fillTemplate(p.label, scope.vars)}</h5>
+            {body(p)}
+          </section>
+        ))}
+      </div>
+    </WidgetCard>
+  );
+}
+
 export function Tabs(props: WidgetProps) {
+  return useContext(StaticContext) ? <AllPanels {...props} kind="tabs" /> : <LiveTabs {...props} />;
+}
+
+export function Accordion(props: WidgetProps) {
+  return useContext(StaticContext) ? <AllPanels {...props} kind="accordion" /> : <LiveAccordion {...props} />;
+}
+
+function LiveTabs(props: WidgetProps) {
   const { panels, scope, body, title } = usePanels(props);
   const [active, setActive] = useState(0);
   // Opened panels stay mounted, so what the user did in them survives switching.
@@ -99,7 +125,7 @@ export function Tabs(props: WidgetProps) {
   );
 }
 
-export function Accordion(props: WidgetProps) {
+function LiveAccordion(props: WidgetProps) {
   const { panels, scope, body, title } = usePanels(props);
   const [open, setOpen] = useState(() => new Set<number>());
   const [opened, setOpened] = useState(() => new Set<number>());

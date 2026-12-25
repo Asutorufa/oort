@@ -99,8 +99,8 @@ export function Popover({
     const esc = (e: KeyboardEvent) => {
       // Esc during IME composition only cancels the composition.
       if (e.key !== "Escape" || e.isComposing) return;
-      // Esc belongs to a folder browser on top of the popover, not to the popover under it.
-      if (document.querySelector("body > .wsp-backdrop")) return;
+      // Esc belongs to a folder browser or a large image on top of the popover, not to the popover under it.
+      if (document.querySelector("body > .wsp-backdrop, body > .lightbox")) return;
       if (anchor.current?.getClientRects().length === 0) return;
       e.stopPropagation();
       onClose();

@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useT } from "../i18n";
 import { hasOutputs, Outputs } from "./Outputs";
 import type { WidgetProps } from "./protocol";
 import { Field, Presets, useScope } from "./reactive";
 import { isObj, list, str, type Obj } from "./spec";
-import { Done, WidgetCard } from "./WidgetCard";
+import { Done, StaticContext, WidgetCard } from "./WidgetCard";
 
 const NUMERIC = new Set(["number", "slider", "stepper"]);
 
@@ -24,6 +24,7 @@ export function InteractiveForm({ id, spec, response, responses, actions, disabl
   const [optimistic, setOptimistic] = useState<{ baseLen: number; values: Obj } | null>(null);
   const [streamed] = useState(!!streaming);
   const t = useT();
+  const still = useContext(StaticContext);
   const live = hasOutputs(spec.data) || list(spec.data.computed).length > 0;
 
   const activeOptimistic = optimistic && optimistic.baseLen >= persisted.length ? optimistic.values : undefined;
@@ -81,7 +82,7 @@ export function InteractiveForm({ id, spec, response, responses, actions, disabl
           </div>
         )}
         {/* Nothing to send until the whole form has arrived. */}
-        {streaming ? null : isEditing ? (
+        {streaming || still ? null : isEditing ? (
           <div className="wactions">
             {submitted && !live && (
               <button type="button" className="btn ghost small" disabled={sending} onClick={() => setEditing(false)}>

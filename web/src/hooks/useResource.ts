@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "../api";
+import { pagesStill } from "../lib/glide";
 import { reuseUnchanged } from "../lib/structuralShare";
 
 export interface Resource<T> {
@@ -24,6 +25,8 @@ export function useResource<T>(fetcher: () => Promise<T>, pollMs?: number): Reso
     const seq = ++sent.current;
     try {
       const next = await fetchRef.current();
+      // News of what is already shown can wait for a page that slides.
+      if (applied.current > 0) await pagesStill();
       if (seq < applied.current) return;
       applied.current = seq;
       setData((prev) => reuseUnchanged(prev, next));

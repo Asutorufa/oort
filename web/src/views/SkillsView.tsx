@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { errorText, skills } from "../api";
 import type { Skill, SkillInput, SkillsReload } from "../api/types";
 import { Markdown } from "../components/chat/LazyMarkdown";
@@ -7,6 +7,8 @@ import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { onImported } from "../components/share/events";
+import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
@@ -79,6 +81,8 @@ export function SkillsView({ selected }: { selected: string | null }) {
   });
 
   useAutoSelect("skills", all.data, selected);
+  const { reload: reloadAll } = all;
+  useEffect(() => onImported(reloadAll), [reloadAll]);
 
   const q = query.trim().toLowerCase();
   const shown = (all.data ?? []).filter((k) => !q || `${k.name} ${k.description} ${k.tags.join(" ")}`.toLowerCase().includes(q));
@@ -126,10 +130,13 @@ export function SkillsView({ selected }: { selected: string | null }) {
       <>
         <HeaderActions
           more={
-            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-              <RefreshIcon size={14} />
-              {t("skills.reload")}
-            </button>
+            <>
+              <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+                <RefreshIcon size={14} />
+                {t("skills.reload")}
+              </button>
+              <ImportShareButton />
+            </>
           }
         >
           <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
@@ -149,10 +156,13 @@ export function SkillsView({ selected }: { selected: string | null }) {
     <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
       <HeaderActions
         more={
-          <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-            <RefreshIcon size={14} />
-            {t("skills.reload")}
-          </button>
+          <>
+            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+              <RefreshIcon size={14} />
+              {t("skills.reload")}
+            </button>
+            <ImportShareButton />
+          </>
         }
       >
         <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
@@ -195,6 +205,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
             <div className="row">
               <h2>{isNew ? t("skills.newTitle") : `/${current?.name}`}</h2>
               <span className="spacer" />
+              {current?.source.kind === "db" && <ShareBundleButton kind="prompt_template" id={current.id} name={current.name} />}
               <SegmentedControl
                 size="sm"
                 ariaLabel={t("skills.view")}

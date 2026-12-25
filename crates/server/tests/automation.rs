@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Server, results, status, temp_dir, text_of};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use oort_storage::SqliteSessionStore;
 use oort_storage::automation::ScheduleStore;
 use serde_json::{Value, json};

@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { CheckIcon } from "../brand/Icons";
 import { useT } from "../i18n";
 import type { WidgetProps } from "./protocol";
 import { list } from "./spec";
+import { StaticContext } from "./WidgetCard";
 
 interface Chip {
   label: string;
@@ -27,7 +28,9 @@ export function ActionChips({ spec, laterUserTexts, actions, disabled }: WidgetP
   }, [chips, laterUserTexts, picked]);
 
   const lastPicked = picked.length > 0 ? picked[picked.length - 1] : null;
-  const blocked = !!disabled || sendingIdx !== null;
+  // Nothing can be pressed in a picture, so nothing needs to look switched off.
+  const still = useContext(StaticContext);
+  const blocked = (!!disabled && !still) || sendingIdx !== null;
 
   const run = async (c: Chip, i: number) => {
     setSendingIdx(i);

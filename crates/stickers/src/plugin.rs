@@ -77,7 +77,7 @@ fn find(plugin_dir: &Path, path: &Path) -> Result<Files, String> {
     }
     Ok(Files {
         list,
-        fingerprint: format!("{:x}", hash.finalize()),
+        fingerprint: hash.finalize().iter().map(|b| format!("{b:02x}")).collect(),
     })
 }
 

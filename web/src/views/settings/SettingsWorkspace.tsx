@@ -8,7 +8,7 @@ import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
-import { PagerPane, useSlide } from "../../layout/Pager";
+import { PagerPane, SlidingPage, usePagePresent, useSlide } from "../../layout/Pager";
 import { fade, glide } from "../../lib/motion";
 import { selectedIn, sideOfNext } from "../../lib/paneSlide";
 import { useSimplified } from "../../lib/uiMode";
@@ -106,7 +106,7 @@ function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView;
   // `undefined`: the page has its own header; on phones the bar above names it.
   const inBar = barSlot !== undefined;
   // The bar belongs to one page at a time: on its way out a page takes its buttons with it.
-  const present = useIsPresent();
+  const present = usePagePresent();
   const main = !inBar ? ownSlot : present ? barSlot : null;
   const slot = useMemo(() => ({ main, more: ownSlot }), [main, ownSlot]);
   const root = useRef<HTMLDivElement>(null);
@@ -194,20 +194,17 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
   );
 
   return (
-    <motion.div
+    // Follows the shell, which leaves to the top at the same pace (App). Inert on its way out: the
+    // chat can be used at once, not only when this has left.
+    <SlidingPage
       ref={root}
+      from={100}
+      to={100}
       className="settings"
       role="dialog"
       aria-modal="true"
       aria-label={t("settings.title")}
       tabIndex={-1}
-      // Follows the shell, which leaves to the top at the same pace (App).
-      initial={{ y: "100%" }}
-      animate={{ y: "0%" }}
-      exit={{ y: "100%" }}
-      transition={glide}
-      // The chat can be used at once, not only when this has left.
-      inert={!present}
     >
       {isPhone ? (
         <header className="settings-mobile-bar">
@@ -317,6 +314,6 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
           </PagerPane>
         </AnimatePresence>
       </div>
-    </motion.div>
+    </SlidingPage>
   );
 }

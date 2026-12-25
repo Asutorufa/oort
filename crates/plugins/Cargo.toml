@@ -9,7 +9,7 @@ description = "Declarative plugins: oort-plugin.toml bundles and out-of-process 
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 shell-words = "1.1"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }

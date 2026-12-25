@@ -150,14 +150,18 @@ pub(super) struct Got {
 }
 
 /// GETs `start`, following up to five redirects, refusing private targets (SSRF).
-pub(super) async fn get(ctx: &BuiltinContext, start: &str, accept: &str) -> Result<Got, ToolError> {
+pub(super) async fn get(
+    web: &WebFetchOptions,
+    start: &str,
+    accept: &str,
+) -> Result<Got, ToolError> {
     let mut url =
         url::Url::parse(start).map_err(|e| ToolError::InvalidArguments(format!("url: {e}")))?;
     for _hop in 0..6 {
-        let addr = vet(&url, ctx.web.allow_private).await?;
+        let addr = vet(&url, web.allow_private).await?;
         let host = url.host_str().unwrap_or_default().to_string();
         let client = reqwest::Client::builder()
-            .timeout(ctx.web.timeout)
+            .timeout(web.timeout)
             .redirect(reqwest::redirect::Policy::none())
             .resolve(&host, addr)
             .user_agent("oort-web-fetch/0.1")
@@ -219,10 +223,31 @@ pub(super) async fn read_body(
     Ok((body, false))
 }
 
+/// The picture at `url` and its media type, for the host itself. Other content is refused.
+pub async fn fetch_image(
+    web: &WebFetchOptions,
+    url: &str,
+    max: usize,
+) -> Result<(String, Vec<u8>), ToolError> {
+    let got = get(web, url, "image/*").await?;
+    let (bytes, cut) = read_body(got.response, max).await?;
+    if cut {
+        return Err(ToolError::Failed(format!(
+            "the picture is larger than {max} bytes"
+        )));
+    }
+    let media_type = match images::sniff_image(&bytes) {
+        Some(known) => known.to_string(),
+        None if got.ctype.starts_with("image/") => got.ctype,
+        None => return Err(ToolError::Failed("not a picture".into())),
+    };
+    Ok((media_type, bytes))
+}
+
 impl WebFetch {
     async fn fetch(&self, start: &str) -> Result<ToolOutput, ToolError> {
         let got = get(
-            &self.ctx,
+            &self.ctx.web,
             start,
             "text/html, text/plain, application/json;q=0.9, image/*;q=0.8, */*;q=0.5",
         )

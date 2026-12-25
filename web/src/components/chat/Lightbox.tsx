@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../brand/Icons";
 import { ImageZoomControls, useImageZoom } from "../common/useImageZoom";
 import { useT } from "../../i18n";
+import { imageKey } from "../../lib/markdownImages";
 import { backdrop, dialog, fade, unfold } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 
@@ -25,6 +26,9 @@ export interface LightboxImage {
 
 const GalleryCtx = createContext<((url: string) => boolean) | null>(null);
 
+/** Whether an image is shown large: Escape belongs to it, not to what lies under it. */
+export const lightboxOpen = () => document.querySelector("body > .lightbox") !== null;
+
 /** Opens an image inside the enclosing thread gallery when available. */
 export function useLightboxGallery() {
   return useContext(GalleryCtx);
@@ -35,7 +39,8 @@ export function LightboxGalleryProvider({ images, children }: { images: Lightbox
   const [index, setIndex] = useState<number | null>(null);
   const open = useCallback(
     (url: string) => {
-      const i = images.findIndex((img) => img.url === url);
+      const key = imageKey(url);
+      const i = images.findIndex((img) => imageKey(img.url) === key);
       if (i >= 0) {
         setIndex(i);
         return true;
@@ -112,6 +117,8 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
 
   const size = image.width && image.height ? `${image.width} × ${image.height}` : natural[image.url];
   const name = image.filename ?? t("image.alt");
+  // The browser opens a file of another site instead of saving it: not in place of the app.
+  const elsewhere = /^(https?:)?\/\//i.test(image.url) && !image.url.startsWith(`${window.location.origin}/`);
 
   return (
     <motion.div
@@ -137,7 +144,7 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
             onZoomOut={zoom.zoomOut}
             onReset={zoom.reset}
           />
-          <a className="lightbox-btn" href={image.url} download={image.filename ?? "image"} aria-label={t("image.download")} title={t("image.download")}>
+          <a className="lightbox-btn" href={image.url} download={image.filename ?? "image"} {...(elsewhere && { target: "_blank", rel: "noreferrer noopener" })} aria-label={t("image.download")} title={t("image.download")}>
             <DownloadIcon size={15} />
             <span>{t("attachment.download")}</span>
           </a>
