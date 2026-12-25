@@ -17,7 +17,7 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ksni = { version = "0.3.8", default-features = false, features = ["blocking", "tokio"], optional = true }
+ksni = { version = "0.4.0", default-features = false, features = ["blocking", "tokio"], optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = { version = "0.28.0", default-features = false, optional = true }
@@ -28,4 +28,4 @@ objc2-foundation = { version = "0.3", features = ["NSArray", "NSDate", "NSRunLoo
 objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_StationsAndDesktops"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_StationsAndDesktops"], optional = true }

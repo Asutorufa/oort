@@ -2,7 +2,7 @@
 
 use axum::http::HeaderMap;
 use base64::Engine;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use oort_storage::automation::Trigger;
 use sha2::{Digest, Sha256};
 

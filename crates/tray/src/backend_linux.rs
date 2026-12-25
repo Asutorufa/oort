@@ -51,7 +51,7 @@ impl ksni::Tray for OortKsniTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         if let Err(e) = open_in_browser(&self.snapshot.server_url) {
             tracing::warn!(error = %e, "failed to open Oort in browser from tray");
         }
@@ -73,7 +73,7 @@ impl ksni::Tray for OortKsniTray {
         items.push(
             StandardItem {
                 label: "Open Oort".into(),
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _xdg_token| {
                     if let Err(e) = open_in_browser(&this.snapshot.server_url) {
                         tracing::warn!(error = %e, "failed to open Oort in browser");
                     }
@@ -105,7 +105,7 @@ impl ksni::Tray for OortKsniTray {
                 items.push(
                     StandardItem {
                         label,
-                        activate: Box::new(move |_this: &mut Self| {
+                        activate: Box::new(move |_this: &mut Self, _xdg_token| {
                             if let Err(e) = open_in_browser(&url) {
                                 tracing::warn!(error = %e, "failed to open approval session");
                             }
@@ -135,7 +135,7 @@ impl ksni::Tray for OortKsniTray {
                 items.push(
                     StandardItem {
                         label: sess.title.clone(),
-                        activate: Box::new(move |_this: &mut Self| {
+                        activate: Box::new(move |_this: &mut Self, _xdg_token| {
                             if let Err(e) = open_in_browser(&url) {
                                 tracing::warn!(error = %e, "failed to open running session");
                             }
@@ -151,7 +151,7 @@ impl ksni::Tray for OortKsniTray {
         items.push(
             StandardItem {
                 label: "Copy Server URL".into(),
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _xdg_token| {
                     if let Err(e) = copy_to_clipboard(&this.snapshot.server_url) {
                         tracing::warn!(error = %e, "failed to copy server URL");
                     }
@@ -164,7 +164,7 @@ impl ksni::Tray for OortKsniTray {
         items.push(
             StandardItem {
                 label: "Quit Oort".into(),
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _xdg_token| {
                     tracing::info!("quit requested from system tray");
                     this.shutdown.cancel();
                 }),

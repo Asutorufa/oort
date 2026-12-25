@@ -8,7 +8,7 @@ description = "Share formats: sanitized conversation snapshots, standalone HTML,
 
 [dependencies]
 oort-llm = { path = "../llm" }
-base64 = "0.22"
+base64 = "0.23"
 chrono = { workspace = true }
 crc32fast = "1"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

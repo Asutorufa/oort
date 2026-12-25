@@ -40,11 +40,20 @@ pub fn read_manifest(dir: &std::path::Path) -> Result<ReviewerManifest, String> 
 
 pub fn sha256_file_hex(path: &std::path::Path) -> Result<String, String> {
     use sha2::Digest;
+    use std::io::Read;
     let mut file =
         std::fs::File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
     let mut hasher = sha2::Sha256::new();
-    std::io::copy(&mut file, &mut hasher)
-        .map_err(|e| format!("failed to hash {}: {e}", path.display()))?;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("failed to hash {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
     let digest = hasher.finalize();
     Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
