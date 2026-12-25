@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
-import { share, type ConversationSnapshot, type ShareOptions, type ShareSource, type ShareTheme, type ShareTools, type ShareTurn } from "../../api/share";
+import { share, type ConversationSnapshot, type ShareOptions, type ShareSource, type ShareTools, type ShareTurn } from "../../api/share";
 import { CopyIcon, DownloadIcon, Spinner } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { isPrivateSession } from "../../lib/privateChat";
@@ -8,15 +8,15 @@ import { captureSharedPage, svgBase64Url, type Picture } from "../../lib/share/c
 import { drawDiagram } from "../../lib/share/diagram";
 import { saveText } from "../../lib/share/save";
 import { chosenTurns, diagramsIn, fileStem, turnLine, widgetsIn, type WidgetBlock } from "../../lib/share/sources";
-import { useTheme } from "../../theme/ThemeProvider";
+import { currentLook, useTheme, type Mode } from "../../theme/ThemeProvider";
 import { Modal } from "../common";
 import { Checkbox, SegmentedControl } from "../ui";
 import { LinkMaker } from "./LinkMaker";
 import { useShareActions } from "./useShareActions";
 import { WidgetStage, type Stage } from "./WidgetStage";
 
-/** Width of the page in a picture: a column of text with air around it. */
-const PNG_WIDTH = 828;
+/** Width of the page in a picture: the column of the chat. */
+const PNG_WIDTH = 760;
 
 type Conversation = Extract<ShareSource, { type: "conversation" }>;
 /** What the preview shows, and everything made from it is made of. */
@@ -34,7 +34,7 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
     include_thinking: false,
     tools: "hide",
     redact_paths: true,
-    theme: mode,
+    look: currentLook(mode),
     show_model: true,
     show_header: true,
     show_footer: true,
@@ -49,7 +49,7 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
   useEffect(() => {
     const c = new AbortController();
     share
-      .conversation({ type: "conversation", session_id: sessionId, options: { turns: null, include_thinking: true, tools: "summary", redact_paths: true, theme: "light", show_model: false, show_header: true, show_footer: false } }, c.signal)
+      .conversation({ type: "conversation", session_id: sessionId, options: { turns: null, include_thinking: true, tools: "summary", redact_paths: true, look: currentLook("light"), show_model: false, show_header: true, show_footer: false } }, c.signal)
       .then((s) => {
         setTurns(s.turns);
         setChosen(new Set(s.turns.map((x) => x.seq)));
@@ -63,27 +63,27 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
 
   // Drawings are kept: most changes to the options leave them as they are.
   const drawn = useRef(new Map<string, string>());
-  const drawWidgets = useCallback((widgets: WidgetBlock[], theme: ShareTheme) => new Promise<Record<string, string>>((done) => setStage({ widgets, theme, done })), []);
+  const drawWidgets = useCallback((widgets: WidgetBlock[], mode: Mode) => new Promise<Record<string, string>>((done) => setStage({ widgets, mode, done })), []);
   const pictures = useCallback(
     async (s: ConversationSnapshot) => {
       const known = drawn.current;
       const diagrams: Record<string, string> = {};
       for (const source of diagramsIn(s.turns)) {
-        const key = `d:${s.theme}:${source}`;
+        const key = `d:${s.look.mode}:${source}`;
         if (!known.has(key)) {
-          const svg = await drawDiagram(source, s.theme);
+          const svg = await drawDiagram(source, s.look.mode);
           known.set(key, svg ? svgBase64Url(svg) : "");
         }
         if (known.get(key)) diagrams[source] = known.get(key) ?? "";
       }
       const all = widgetsIn(s.turns);
-      const missing = all.filter((w) => !known.has(`w:${s.theme}:${w.call_id}`));
+      const missing = all.filter((w) => !known.has(`w:${s.look.mode}:${w.call_id}`));
       if (missing.length) {
-        const made = await drawWidgets(missing, s.theme);
+        const made = await drawWidgets(missing, s.look.mode);
         setStage(null);
-        for (const w of missing) known.set(`w:${s.theme}:${w.call_id}`, made[w.call_id] ?? "");
+        for (const w of missing) known.set(`w:${s.look.mode}:${w.call_id}`, made[w.call_id] ?? "");
       }
-      const widgets = Object.fromEntries(all.map((w) => [w.call_id, known.get(`w:${s.theme}:${w.call_id}`) ?? ""]).filter(([, url]) => url));
+      const widgets = Object.fromEntries(all.map((w) => [w.call_id, known.get(`w:${s.look.mode}:${w.call_id}`) ?? ""]).filter(([, url]) => url));
       return { diagrams, widgets };
     },
     [drawWidgets],
@@ -183,12 +183,12 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
           </div>
           <div className="share-field">
             <span className="export-label">{t("share.theme")}</span>
-            <SegmentedControl<ShareTheme>
+            <SegmentedControl<Mode>
               full
               size="sm"
               ariaLabel={t("share.theme")}
-              value={opts.theme}
-              onChange={(v) => set("theme", v)}
+              value={opts.look.mode}
+              onChange={(v) => set("look", currentLook(v))}
               options={[
                 { value: "light", label: t("share.theme.light") },
                 { value: "dark", label: t("share.theme.dark") },

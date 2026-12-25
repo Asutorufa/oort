@@ -6,6 +6,7 @@ import { useT, type Key } from "../../i18n";
 import { blobToDataUrl, captureElement } from "../../lib/share/capture";
 import { saveBlob, saveText } from "../../lib/share/save";
 import { fileStem } from "../../lib/share/sources";
+import { currentLook, useTheme } from "../../theme/ThemeProvider";
 import { copyText, ErrorBar, Modal } from "../common";
 import { useToast } from "../common/Toast";
 import { LinkMaker } from "./LinkMaker";
@@ -19,6 +20,7 @@ const commas = (s: string) => [...new Set(s.split(",").map((x) => x.trim()).filt
 /** A bot, preset or prompt template as a file, a picture with the file inside, or a page. */
 export function BundleShare({ kind, id, name, onClose }: { kind: ShareKind; id: string; name: string; onClose: () => void }) {
   const t = useT();
+  const { mode } = useTheme();
   const toast = useToast();
   const [exported, setExported] = useState<ShareBundle | null>(null);
   const [form, setForm] = useState({ name: "", description: "", author: "", tags: "" });
@@ -118,7 +120,7 @@ export function BundleShare({ kind, id, name, onClose }: { kind: ShareKind; id: 
             </button>
           </div>
           <p className="share-note">{t("share.bundle.cardHint")}</p>
-          <LinkMaker source={() => ({ type: "bundle", bundle })} />
+          <LinkMaker source={() => ({ type: "bundle", bundle, look: currentLook(mode) })} />
         </>
       )}
     </Modal>

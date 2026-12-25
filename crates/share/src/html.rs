@@ -3,55 +3,85 @@
 
 use std::fmt::Write as _;
 
-use crate::canvas::{self, CanvasSnapshot, theme_variables};
-use crate::conversation::{Block, ConversationSnapshot, Source, Speaker, Turn};
+use crate::canvas::{self, CanvasSnapshot};
+use crate::conversation::{Block, Bot, ConversationSnapshot, Source, Speaker, Turn};
 use crate::richtext::{self, Diagrams};
 use crate::schema::{AgentPayload, Payload, ShareBundle, ShareKind};
-use crate::{Theme, escape_html as esc, highlight, image_data_url, is_image_data_url};
+use crate::{Look, escape_html as esc, highlight, image_data_url, is_image_data_url, style};
 
-const PAGE_CSS: &str = "*{box-sizing:border-box}html{background:var(--bg)}\
-body{margin:0;background:var(--bg);color:var(--text);font:15.5px/1.65 system-ui,-apple-system,\"Segoe UI\",\"Hiragino Sans\",\"Noto Sans CJK JP\",sans-serif;-webkit-text-size-adjust:100%}\
-main{max-width:780px;margin:0 auto;padding:40px 24px 56px}\
-header h1{font-size:1.5rem;line-height:1.35;margin:0;overflow-wrap:anywhere}\
-.meta{color:var(--text-muted);font-size:.84rem;margin:.4rem 0 0}\
-header{padding-bottom:20px;margin-bottom:28px;border-bottom:1px solid var(--border)}\
-.turn{margin:0 0 28px}.turn>*+*{margin-top:12px}\
-.user{display:flex;flex-direction:column;align-items:flex-end}\
-.bubble{max-width:85%;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:10px 16px}\
-.user .md{white-space:normal}.md p{white-space:pre-line}\
-details{border:1px solid var(--border);border-radius:10px;background:var(--surface);font-size:.88rem}\
-summary{cursor:pointer;padding:8px 12px;color:var(--text-secondary);overflow-wrap:anywhere}\
-summary code,.tool code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}\
-.detail{padding:0 14px 12px}.detail pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\
-.label{color:var(--text-muted);font-size:.8rem;margin-top:8px}\
-.tool{color:var(--text-secondary);font-size:.86rem;border-left:2px solid var(--border);padding:2px 0 2px 12px;overflow-wrap:anywhere}\
-.bad{color:var(--danger)}\
-.sources{font-size:.84rem;color:var(--text-muted);margin:.5rem 0 0;padding-left:1.3em}.sources a,.md a{color:var(--accent)}\
-figure{margin:0;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface)}\
-figcaption{padding:8px 14px;font-size:.84rem;color:var(--text-secondary);border-bottom:1px solid var(--border);overflow-wrap:anywhere}\
-figure iframe{display:block;width:100%;border:0;background:var(--bg)}\
-figure>img{display:block;max-width:100%;max-height:640px;height:auto;margin:0 auto}figure>.md{padding:16px 20px}figure>pre{margin:0;padding:12px 16px;overflow-x:auto;font-size:12.5px}\
-.photo{max-width:100%;max-height:520px;border-radius:12px;display:block}\
-.note{border:1px dashed var(--border);border-radius:10px;padding:10px 14px;color:var(--text-muted);font-size:.88rem}\
-footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);color:var(--text-muted);font-size:.82rem}\
-.persona{display:flex;gap:18px;align-items:center}.avatar{flex:none;width:72px;height:72px;border-radius:20px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:36px;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover}\
-h2{font-size:1.05rem;margin:28px 0 8px}dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0;font-size:.92rem}dt{color:var(--text-muted)}dd{margin:0;overflow-wrap:anywhere}\
-.prompt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin:0;font:inherit;font-size:.94rem}\
-@media (max-width:520px){main{padding:24px 16px 40px}.bubble{max-width:94%}}\
+/// What the chat has no rule for: the page around it. The widths and gaps are those of
+/// `.thread-inner`.
+const PAGE_CSS: &str = "main{max-width:760px;margin:0 auto;padding:32px 24px 40px;display:flex;flex-direction:column;gap:24px}\
+header h1{font-size:19px;line-height:1.35;font-weight:650;letter-spacing:-.015em;overflow-wrap:anywhere}\
+.meta{color:var(--text-muted);font-size:12.5px;margin:4px 0 0}\
+header{padding-bottom:16px;border-bottom:1px solid var(--border-subtle)}\
+.assistant-body>*{min-width:0;max-width:100%}\
+.tl-row{cursor:default}summary.tl-row{cursor:pointer}\
+.sources{font-size:12px;color:var(--text-muted);margin:0;padding-left:22px}.sources a{color:var(--text-secondary)}\
+math{font-size:1.2em}\
+figure{margin:0;border:1px solid var(--border-default);border-radius:var(--radius-lg);overflow:hidden;background:var(--bg-surface)}\
+figcaption{display:flex;align-items:center;gap:8px;padding:9px 14px;font-size:13px;font-weight:600;color:var(--text-primary);border-bottom:1px solid var(--border-subtle);overflow-wrap:anywhere}\
+.kind{padding:1px 6px;border-radius:999px;font:600 10.5px/1.6 var(--mono);text-transform:uppercase;background:var(--bg-muted);color:var(--text-secondary)}\
+figure iframe{display:block;width:100%;border:0;background:var(--bg-canvas)}\
+figure>img{display:block;max-width:100%;max-height:640px;height:auto;margin:0 auto}figure>.markdown{padding:14px 18px;background:var(--bg-canvas)}figure>pre{margin:0;padding:12px 16px}\
+.widget-picture{display:block;max-width:100%;height:auto}\
+.photo{max-width:min(320px,100%);max-height:280px;border-radius:12px;display:block}.assistant-body>.photo{max-width:100%;max-height:520px}\
+.note{border:1px dashed var(--border-default);border-radius:var(--radius);padding:8px 12px;color:var(--text-muted);font-size:12.5px}\
+footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}\
+.persona{display:flex;gap:16px;align-items:center}main>p{margin:0}h2{font-size:15px}\
+dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0;font-size:13px}dt{color:var(--text-muted)}dd{margin:0;overflow-wrap:anywhere}\
+section.part{display:flex;flex-direction:column;gap:8px}\
+.prompt{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);padding:12px 14px;margin:0;font:inherit;overflow-wrap:anywhere}\
+@media (max-width:767px){main{padding:20px 14px 32px;gap:18px}.row-assistant{gap:10px}.bubble.user{max-width:88%}}\
 @media print{main{max-width:none;padding:0}details{break-inside:avoid}}";
 
-fn page(title: &str, theme: Theme, body: &str) -> String {
+fn page(title: &str, look: Look, body: &str) -> String {
+    let timeline = if body.contains("class=\"tl") {
+        style::timeline_css()
+    } else {
+        ""
+    };
     format!(
-        "<!doctype html>\n<html data-mode=\"{mode}\">\n<head>\n<meta charset=\"utf-8\">\n\
+        "<!doctype html>\n<html lang=\"{lang}\" {attributes}>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
          <meta name=\"generator\" content=\"Oort\">\n<meta name=\"referrer\" content=\"no-referrer\">\n\
-         <title>{title}</title>\n<style>:root{{{vars}}}{PAGE_CSS}{md}{hl}</style>\n</head>\n<body>\n\
+         <title>{title}</title>\n<style>:root{{{vars}}}{message}{timeline}{shared}{PAGE_CSS}</style>\n</head>\n<body>\n\
          <main>\n{body}</main>\n</body>\n</html>\n",
-        mode = theme.as_str(),
+        lang = look.lang.as_str(),
+        attributes = look.attributes(),
         title = esc(title),
-        vars = theme_variables(theme),
-        md = richtext::CSS,
-        hl = highlight::CSS_RULES,
+        vars = look.variables(),
+        message = style::message_css(),
+        shared = style::PAGE_CSS,
+    )
+}
+
+/// The brand mark, as next to an answer in the chat (`OortMark`).
+const MARK: &str = "<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" aria-hidden=\"true\">\
+<path d=\"M18.364 5.636A9 9 0 0 0 5.636 18.364\" stroke-width=\"2.4\"/><path d=\"M5.636 18.364A9 9 0 0 0 18.364 5.636\" stroke-width=\"2.4\" stroke-opacity=\".32\"/>\
+<path d=\"M15.182 8.818A4.5 4.5 0 0 1 8.818 15.182\" stroke-width=\"2.2\"/></svg>";
+
+const CHEVRON: &str = "<span class=\"tl-chev\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m9 6 6 6-6 6\"/></svg></span>";
+
+/// A bot's round avatar (`BotAvatar`): its emoji or picture, else its initial.
+fn avatar(name: &str, kind: Option<&str>, reference: Option<&str>, size: u32) -> String {
+    let font = size / 2;
+    let shown = match (kind, reference.map(str::trim)) {
+        (Some("image"), Some(url)) if is_image_data_url(url) => {
+            return format!(
+                "<img class=\"bot-avatar img\" src=\"{url}\" alt=\"\" style=\"width:{size}px;height:{size}px\">"
+            );
+        }
+        (Some("emoji"), Some(e)) if !e.is_empty() => esc(e),
+        _ => esc(&name
+            .trim()
+            .chars()
+            .take(1)
+            .flat_map(char::to_uppercase)
+            .collect::<String>()),
+    };
+    format!(
+        "<span class=\"bot-avatar\" style=\"width:{size}px;height:{size}px;font-size:{font}px\" aria-hidden=\"true\">{shown}</span>"
     )
 }
 
@@ -78,7 +108,7 @@ pub fn conversation(c: &ConversationSnapshot) -> String {
         );
     }
     for t in &c.turns {
-        turn(&mut body, t, &c.diagrams);
+        turn(&mut body, t, c.bot.as_ref(), &c.diagrams);
     }
     if c.show_footer {
         let _ = writeln!(
@@ -87,37 +117,77 @@ pub fn conversation(c: &ConversationSnapshot) -> String {
             date(c.exported_at)
         );
     }
-    page(&c.title, c.theme, &body)
+    page(&c.title, c.look, &body)
 }
 
-fn turn(out: &mut String, t: &Turn, diagrams: &Diagrams) {
-    let class = match t.role {
-        Speaker::User => "turn user",
-        Speaker::Assistant => "turn",
-    };
-    let _ = writeln!(out, "<section class=\"{class}\">");
-    for b in &t.blocks {
-        block(out, b, t.role, diagrams);
+fn turn(out: &mut String, t: &Turn, bot: Option<&Bot>, diagrams: &Diagrams) {
+    if t.role == Speaker::User {
+        out.push_str("<section class=\"row-user\">\n");
+        for b in &t.blocks {
+            block(out, b, t.role, diagrams);
+        }
+        out.push_str("</section>\n");
+        return;
     }
-    out.push_str("</section>\n");
+    out.push_str("<section class=\"row-assistant\">");
+    let _ = match bot {
+        Some(b) => write!(
+            out,
+            "<div class=\"avatar bot-face\">{}</div><div class=\"assistant-body\"><span class=\"msg-bot-name\">{}</span>",
+            avatar(
+                &b.name,
+                b.avatar_kind.as_deref(),
+                b.avatar_ref.as_deref(),
+                24
+            ),
+            esc(&b.name)
+        ),
+        None => write!(
+            out,
+            "<div class=\"avatar\">{MARK}</div><div class=\"assistant-body\">"
+        ),
+    };
+    // Consecutive calls hang on one rail, like in the chat.
+    let step = |b: &Block| matches!(b, Block::Tool { .. });
+    for run in t.blocks.chunk_by(|a, b| step(a) == step(b)) {
+        let rail = step(&run[0]);
+        if rail {
+            out.push_str("<div class=\"tl-rail\">");
+        }
+        for b in run {
+            block(out, b, t.role, diagrams);
+        }
+        if rail {
+            out.push_str("</div>\n");
+        }
+    }
+    out.push_str("</div></section>\n");
 }
 
 fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
     match b {
+        // What a person typed is shown as typed, not as Markdown.
+        Block::Text { text, .. } if role == Speaker::User => {
+            let _ = write!(
+                out,
+                "<div class=\"bubble user\"><div class=\"plain\">{}</div></div>",
+                esc(text)
+            );
+        }
         Block::Text { text, sources } => {
-            let html = richtext::to_html(text, diagrams);
-            let _ = if role == Speaker::User {
-                write!(out, "<div class=\"bubble md\">{html}</div>")
-            } else {
-                write!(out, "<div class=\"md\">{html}</div>")
-            };
+            let _ = write!(
+                out,
+                "<div class=\"markdown\">{}</div>",
+                richtext::to_html(text, diagrams)
+            );
             push_sources(out, sources);
         }
         Block::Thinking { text } => {
             let _ = write!(
                 out,
-                "<details><summary>Thinking</summary><div class=\"detail md\">{}</div></details>",
-                richtext::to_html(text, diagrams)
+                "<details class=\"think\"><summary class=\"tl-row tl-think-row\"><span class=\"tl-hint\">Thinking</span>\
+                 <span class=\"tl-end\">{CHEVRON}</span></summary><div class=\"think-viewport\">{}</div></details>",
+                esc(text.trim())
             );
         }
         Block::Tool {
@@ -127,32 +197,43 @@ fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
             result,
             is_error,
         } => {
-            let bad = if *is_error {
-                " <span class=\"bad\">failed</span>"
-            } else {
-                ""
-            };
+            let state = if *is_error { "error" } else { "ok" };
+            let label = if *is_error { "Failed" } else { "Done" };
             let hint = hint
                 .as_ref()
-                .map(|h| format!(" {}", esc(h)))
+                .map(|h| format!("<span class=\"tl-hint\">{}</span>", esc(h)))
                 .unwrap_or_default();
-            let line = format!("<code>{}</code>{hint}{bad}", esc(name));
+            let line = format!(
+                "<span class=\"tl-name\">{}</span>{hint}<span class=\"tl-end\"><span class=\"tl-dot {state}\" role=\"img\" aria-label=\"{label}\"></span>",
+                esc(name)
+            );
             if arguments.is_none() && result.is_none() {
-                let _ = write!(out, "<div class=\"tool\">{line}</div>");
+                let _ = write!(
+                    out,
+                    "<div class=\"tl {state}\"><div class=\"tl-row\">{line}</span></div></div>"
+                );
                 return;
             }
             let _ = write!(
                 out,
-                "<details><summary>{line}</summary><div class=\"detail\">"
+                "<details class=\"tl {state}\"><summary class=\"tl-row\">{line}{CHEVRON}</span></summary><div class=\"tl-panel\">"
             );
             if let Some(a) = arguments {
-                let _ = write!(out, "<pre>{}</pre>", highlight::to_html(a, "json"));
-            }
-            if let Some(r) = result {
-                let label = if *is_error { "Error" } else { "Result" };
                 let _ = write!(
                     out,
-                    "<div class=\"label\">{label}</div><pre>{}</pre>",
+                    "<pre class=\"tl-out\">{}</pre>",
+                    highlight::to_html(a, "json")
+                );
+            }
+            if let Some(r) = result {
+                let (label, class) = if *is_error {
+                    ("Error", " error-text")
+                } else {
+                    ("Result", "")
+                };
+                let _ = write!(
+                    out,
+                    "<div class=\"label\">{label}</div><pre class=\"tl-out{class}\">{}</pre>",
                     esc(r)
                 );
             }
@@ -191,7 +272,7 @@ fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
                 Some(url) => {
                     let _ = write!(
                         out,
-                        "<figure><img src=\"{url}\" alt=\"{}\"></figure>",
+                        "<img class=\"widget-picture\" src=\"{url}\" alt=\"{}\">",
                         esc(title)
                     );
                 }
@@ -207,7 +288,7 @@ fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
         Block::Answer { lines } => {
             let _ = write!(
                 out,
-                "<div class=\"bubble\">{}</div>",
+                "<div class=\"bubble user response\">{}</div>",
                 lines
                     .iter()
                     .map(|l| esc(l))
@@ -252,7 +333,12 @@ fn push_sources(out: &mut String, sources: &[Source]) {
 fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &Diagrams) {
     out.push_str("<figure>");
     if !c.title.is_empty() {
-        let _ = write!(out, "<figcaption>{}</figcaption>", esc(&c.title));
+        let _ = write!(
+            out,
+            "<figcaption>{}<span class=\"kind\">{}</span></figcaption>",
+            esc(&c.title),
+            esc(&c.kind)
+        );
     }
     let title = esc(&c.title);
     match c.kind.as_str() {
@@ -275,7 +361,7 @@ fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &
         "markdown" => {
             let _ = write!(
                 out,
-                "<div class=\"md\">{}</div>",
+                "<div class=\"markdown\">{}</div>",
                 richtext::to_html(&c.content, diagrams)
             );
         }
@@ -293,7 +379,7 @@ fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &
 }
 
 /// A share file as a page: who it is, what it would like, and the file itself.
-pub fn bundle(b: &ShareBundle) -> String {
+pub fn bundle(b: &ShareBundle, look: Look) -> String {
     let mut out = String::new();
     let (label, persona) = match (&b.kind, &b.payload) {
         (ShareKind::Bot, Payload::Agent(a)) => ("Bot", a.persona.as_ref()),
@@ -307,14 +393,12 @@ pub fn bundle(b: &ShareBundle) -> String {
         .unwrap_or(&b.meta.name);
     out.push_str("<header class=\"persona\">");
     if let Some(p) = persona {
-        let avatar = match (p.avatar_kind.as_deref(), p.avatar_ref.as_deref()) {
-            (Some("image"), Some(url)) if is_image_data_url(url) => {
-                format!("<img src=\"{url}\" alt=\"\">")
-            }
-            (Some("emoji"), Some(e)) => esc(e),
-            _ => esc(&name.chars().take(1).collect::<String>()),
-        };
-        let _ = write!(out, "<div class=\"avatar\">{avatar}</div>");
+        out.push_str(&avatar(
+            name,
+            p.avatar_kind.as_deref(),
+            p.avatar_ref.as_deref(),
+            56,
+        ));
     }
     let mut meta = vec![label.to_string()];
     if let Some(author) = b.meta.author.as_ref().filter(|a| !a.is_empty()) {
@@ -350,19 +434,20 @@ pub fn bundle(b: &ShareBundle) -> String {
     }
     let _ = writeln!(
         out,
-        "<h2>Share file</h2>\n<details><summary>{}</summary><div class=\"detail\"><pre>{}</pre></div></details>",
+        "<section class=\"part\"><h2>Share file</h2>\n<details class=\"tl\"><summary class=\"tl-row\"><span class=\"tl-name\">{}</span><span class=\"tl-end\">{CHEVRON}</span></summary>\
+         <div class=\"tl-panel\"><pre class=\"tl-out\">{}</pre></div></details></section>",
         esc(&b.file_name()),
         highlight::to_html(&b.to_json(), "json")
     );
     out.push_str("<footer>Shared from Oort. Import the file in Oort to use it; nothing in it runs by itself.</footer>\n");
-    page(name, Theme::Light, &out)
+    page(name, look, &out)
 }
 
 fn prompt(out: &mut String, title: &str, text: &str) {
     if !text.trim().is_empty() {
         let _ = writeln!(
             out,
-            "<h2>{title}</h2>\n<pre class=\"prompt\">{}</pre>",
+            "<section class=\"part\"><h2>{title}</h2>\n<pre class=\"prompt\">{}</pre></section>",
             esc(text.trim())
         );
     }
@@ -383,11 +468,11 @@ fn table(out: &mut String, rows: &[(&str, String)]) {
     if rows.iter().all(|(_, v)| v.is_empty()) {
         return;
     }
-    out.push_str("<h2>What it works with</h2>\n<dl>");
+    out.push_str("<section class=\"part\"><h2>What it works with</h2>\n<dl>");
     for (k, v) in rows.iter().filter(|(_, v)| !v.is_empty()) {
         let _ = write!(out, "<dt>{k}</dt><dd>{}</dd>", esc(v));
     }
-    out.push_str("</dl>\n");
+    out.push_str("</dl></section>\n");
 }
 
 #[cfg(test)]
@@ -422,6 +507,7 @@ mod tests {
             model: "m-1",
             created_at: 0,
             now: 0,
+            bot: None,
         };
         let mut s = snapshot(
             &about,
@@ -445,8 +531,65 @@ mod tests {
         s.show_header = false;
         s.show_footer = false;
         let html = conversation(&s);
-        assert!(html.contains("<figure><img src=\"data:image/png;base64,eA==\" alt=\"Plans\">"));
+        assert!(html.contains(
+            "<img class=\"widget-picture\" src=\"data:image/png;base64,eA==\" alt=\"Plans\">"
+        ));
         assert!(!html.contains("<header>") && !html.contains("<footer>"));
+    }
+
+    #[test]
+    fn a_page_looks_like_the_chat_it_comes_from() {
+        let messages = [
+            Message::user("**as typed**"),
+            Message::assistant_parts(vec![
+                ContentPart::thinking("hmm", None),
+                ContentPart::ToolCall(ToolCall::new("c", "read_file", json!({"path": "a.rs"}))),
+                ContentPart::text("**bold**\n\n|a|\n|-|\n|1|"),
+            ]),
+        ];
+        let bot = Bot {
+            name: "mia".into(),
+            avatar_kind: Some("icon".into()),
+            avatar_ref: Some("sun".into()),
+        };
+        let about = |bot| About {
+            title: "T",
+            model: "",
+            created_at: 0,
+            now: 0,
+            bot,
+        };
+        let look: Look =
+            serde_json::from_value(json!({"theme": "terracotta", "mode": "dark", "lang": "ja"}))
+                .unwrap();
+        let opts = Options {
+            look,
+            include_thinking: true,
+            tools: crate::conversation::Tools::Summary,
+            ..Options::default()
+        };
+        let page = |bot| {
+            conversation(&snapshot(
+                &about(bot),
+                &messages,
+                &opts,
+                &Sanitizer::new(),
+                &Assets::default(),
+            ))
+        };
+        let html = page(None);
+        assert!(html.contains(
+            "<html lang=\"ja\" data-theme=\"terracotta\" data-mode=\"dark\" data-surface=\"tinted\">"
+        ));
+        assert!(html.contains("--accent:#E0805F;"));
+        assert!(
+            html.contains("<div class=\"bubble user\"><div class=\"plain\">**as typed**</div>")
+        );
+        assert!(html.contains("<strong>bold</strong>") && html.contains("md-table-wrap"));
+        assert_eq!(html.matches("<div class=\"tl-rail\">").count(), 1);
+        assert!(html.contains("<div class=\"avatar\"><svg") && !html.contains("mia"));
+        let html = page(Some(&bot));
+        assert!(html.contains(">M</span></div>") && html.contains("msg-bot-name\">mia</span>"));
     }
 
     #[test]
@@ -472,7 +615,7 @@ mod tests {
             0,
             &Sanitizer::new(),
         );
-        let html = bundle(&b);
+        let html = bundle(&b, Look::default());
         assert!(html.contains("<h1>Mia</h1>") && html.contains("🍜"));
         assert!(html.contains("Be &lt;kind&gt;") && html.contains("<dd>memory</dd>"));
         assert!(html.contains("Bot · #food") && !html.contains("<script"));

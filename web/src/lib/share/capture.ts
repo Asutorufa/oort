@@ -147,7 +147,7 @@ export async function captureSharedPage(html: string, width: number): Promise<Pi
     const img = doc.createElement("img");
     const height = parseInt((el as HTMLElement).style.height, 10) || 520;
     try {
-      const p = await capturePage(el.getAttribute("srcdoc") ?? "", { width: Math.min(width, 780) - 50, height, settle: SETTLE_MS });
+      const p = await capturePage(el.getAttribute("srcdoc") ?? "", { width: Math.min(width, 760) - 88, height, settle: SETTLE_MS });
       img.src = await blobToDataUrl(p.blob);
       img.style.width = "100%";
     } catch {
@@ -157,6 +157,10 @@ export async function captureSharedPage(html: string, width: number): Promise<Pi
   }
   // A picture cannot be unfolded: what was chosen to be in it is shown.
   for (const d of doc.querySelectorAll("details")) d.setAttribute("open", "");
+  // Nor can it be scrolled.
+  const style = doc.createElement("style");
+  style.textContent = ".code-block pre{white-space:pre-wrap;overflow-wrap:anywhere}";
+  doc.head.appendChild(style);
   return capturePage(`<!doctype html>${doc.documentElement.outerHTML}`, { width, height: 200 });
 }
 

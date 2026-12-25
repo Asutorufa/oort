@@ -24,7 +24,7 @@ use oort_agent::secret::{is_sensitive_name, resolve};
 use oort_llm::Message;
 use oort_share::canvas::{self, CANVAS_KINDS, CanvasSource, LiveFile};
 use oort_share::conversation::{self, About, Assets, Options};
-use oort_share::{Sanitizer, ShareBundle, ShareError, Snapshot, Theme};
+use oort_share::{Look, Sanitizer, ShareBundle, ShareError, Snapshot};
 use serde::Deserialize;
 
 use crate::api::ApiError;
@@ -93,7 +93,7 @@ pub(crate) enum Source {
         #[serde(default)]
         version: Option<usize>,
         #[serde(default)]
-        theme: Theme,
+        look: Look,
         /// A drawn Mermaid diagram (data URL).
         #[serde(default)]
         image: Option<String>,
@@ -108,12 +108,14 @@ pub(crate) enum Source {
         kind: String,
         content: String,
         #[serde(default)]
-        theme: Theme,
+        look: Look,
         #[serde(default)]
         image: Option<String>,
     },
     Bundle {
         bundle: ShareBundle,
+        #[serde(default)]
+        look: Look,
     },
 }
 
@@ -149,7 +151,7 @@ impl Source {
                 session_id,
                 canvas_id,
                 version,
-                theme,
+                look,
                 image,
             } => {
                 let stored = m.store().load_state(&session_id).await?;
@@ -165,7 +167,7 @@ impl Source {
                     CanvasSource::Inline(_) => None,
                 };
                 let clean = sanitizer(m, Some(&session_id), true).await?;
-                let mut c = version.freeze(live.as_deref(), theme, &clean);
+                let mut c = version.freeze(live.as_deref(), look, &clean);
                 c.image = image.filter(|i| oort_share::is_image_data_url(i));
                 Ok(Snapshot::Canvas(c))
             }
@@ -174,21 +176,24 @@ impl Source {
                 title,
                 kind,
                 content,
-                theme,
+                look,
                 image,
             } => {
                 if !CANVAS_KINDS.contains(&kind.as_str()) {
                     return Err(ApiError::BadRequest(format!("unknown kind `{kind}`")));
                 }
                 let clean = sanitizer(m, session_id.as_deref(), true).await?;
-                let mut c = canvas::freeze("inline", &title, &kind, 1, &content, theme, &clean);
+                let mut c = canvas::freeze("inline", &title, &kind, 1, &content, look, &clean);
                 c.image = image.filter(|i| oort_share::is_image_data_url(i));
                 Ok(Snapshot::Canvas(c))
             }
-            Self::Bundle { bundle } => {
+            Self::Bundle { bundle, look } => {
                 // A person may have edited it since it was exported.
                 let clean = sanitizer(m, None, true).await?;
-                Ok(Snapshot::Bundle(bundle.cleaned(&clean)))
+                Ok(Snapshot::Bundle {
+                    bundle: bundle.cleaned(&clean),
+                    look,
+                })
             }
         }
     }
@@ -241,11 +246,13 @@ async fn conversation(
         }
     }
     let clean = sanitizer(m, Some(id), options.redact_paths).await?;
+    let bot = bundles::session_bot(m, &stored.meta).await;
     let about = About {
         title: &stored.meta.title,
         model: &stored.meta.model,
         created_at: stored.meta.created_at,
         now: crate::now_ms(),
+        bot: bot.as_ref(),
     };
     Ok(conversation::snapshot(
         &about, &messages, options, &clean, &assets,

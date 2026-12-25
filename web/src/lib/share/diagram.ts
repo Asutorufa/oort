@@ -1,7 +1,8 @@
 import type { Mode } from "../../theme/ThemeProvider";
 import { loadMermaid } from "../mermaid";
+import { diagramTheme } from "../mermaidTheme";
 import { fixSvgContrast, parseRgb } from "../mermaidSvg";
-import { shareTokens, standaloneSvg } from "./capture";
+import { standaloneSvg } from "./capture";
 
 let count = 0;
 
@@ -29,34 +30,19 @@ function resolveStyles(svg: SVGSVGElement) {
 }
 
 /**
- * Draws a Mermaid diagram as an SVG that stands on its own, in a font every computer has. `null` when the source has a mistake.
+ * Draws a Mermaid diagram as an SVG that stands on its own, as the chat draws it. `null` when the source has a mistake.
  */
 export async function drawDiagram(source: string, mode: Mode): Promise<string | null> {
   const mermaid = await loadMermaid();
-  const c = shareTokens(mode);
+  const themeVariables = diagramTheme(mode === "dark", mode);
   const id = `share_mmd_${++count}`;
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
     suppressErrorRendering: true,
     theme: "base",
-    fontFamily: "system-ui, sans-serif",
-    themeVariables: {
-      fontFamily: "system-ui, sans-serif",
-      fontSize: "13px",
-      background: c.bg,
-      edgeLabelBackground: c.bg,
-      darkMode: mode === "dark",
-      primaryColor: c.surface,
-      primaryTextColor: c.text,
-      primaryBorderColor: c.textMuted,
-      lineColor: c.textMuted,
-      textColor: c.text,
-      mainBkg: c.surface,
-      nodeBorder: c.textMuted,
-      activeTaskBkgColor: c.accent,
-      activeTaskBorderColor: c.accent,
-    },
+    fontFamily: themeVariables.fontFamily,
+    themeVariables,
   });
   const host = document.createElement("div");
   Object.assign(host.style, { position: "fixed", left: "-10000px", top: "0" });

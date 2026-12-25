@@ -96,7 +96,7 @@ async fn a_conversation_leaves_without_what_is_private() {
     // Tool activity is cleaned as well, and only the chosen turn is there.
     let source = json!({
         "type": "conversation", "session_id": id,
-        "options": { "turns": [1], "tools": "full", "include_thinking": true, "theme": "dark" }
+        "options": { "turns": [1], "tools": "full", "include_thinking": true, "look": { "mode": "dark", "theme": "lunar" } }
     });
     let r = s.post("/share/html", source).await;
     assert_eq!(r.status(), 200);
@@ -111,6 +111,7 @@ async fn a_conversation_leaves_without_what_is_private() {
     assert!(html.contains("token &lt;redacted&gt;"), "{html}");
     assert!(!html.contains("mcp-token") && !html.contains(&ws));
     assert!(!html.contains("Second") && !html.contains("Look at"));
+    assert!(html.contains("data-theme=\"lunar\" data-mode=\"dark\""));
 
     let empty = json!({ "type": "conversation", "session_id": id, "options": { "turns": [] } });
     assert_eq!(s.post("/share/preview", empty).await.status(), 400);
@@ -128,6 +129,33 @@ async fn a_conversation_leaves_without_what_is_private() {
     assert!(part.contains("Second question") && !part.contains("All done"));
     let bad = format!("/sessions/{id}/export?format=md&turns=x");
     assert_eq!(s.send("GET", &bad, None).await.status(), 400);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_bots_answers_carry_its_face() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &workspace()).await;
+    let bot = s
+        .ok(
+            "POST",
+            "/presets",
+            Some(json!({
+                "name": "mina", "display_name": "Mina", "provider_id": "mock", "is_bot": true,
+                "avatar_kind": "emoji", "avatar_ref": "🦉", "builtin_groups": []
+            })),
+        )
+        .await;
+    let id = s.create_with(json!({ "preset_id": bot["id"] })).await;
+    for (seq, m) in (0u64..).zip([Message::user("Hi"), Message::assistant("Hello")]) {
+        store.append_message(&id, seq, &m, None).await.unwrap();
+    }
+    let source = json!({ "type": "conversation", "session_id": id });
+    let html = s.post("/share/html", source).await.text().await.unwrap();
+    assert!(
+        html.contains("msg-bot-name\">Mina</span>") && html.contains("🦉"),
+        "{html}"
+    );
     s.stop().await;
 }
 

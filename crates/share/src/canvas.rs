@@ -7,7 +7,7 @@ use oort_llm::{ContentPart, Message, Role, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Sanitizer, Theme, escape_html, richtext};
+use crate::{Look, Sanitizer, escape_html, richtext, style};
 
 pub const RENDER_CANVAS: &str = "render_canvas";
 pub const CANVAS_KINDS: [&str; 4] = ["html", "svg", "mermaid", "markdown"];
@@ -63,7 +63,7 @@ pub struct CanvasSnapshot {
     pub version: usize,
     pub content: String,
     #[serde(default)]
-    pub theme: Theme,
+    pub look: Look,
     /// The drawn diagram of a `mermaid` canvas (data URL of a picture); without it a page shows
     /// the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,7 +72,7 @@ pub struct CanvasSnapshot {
 
 impl CanvasVersion {
     /// Freezes the version. `live` is what a [`CanvasSource::LiveFile`] holds now.
-    pub fn freeze(&self, live: Option<&str>, theme: Theme, clean: &Sanitizer) -> CanvasSnapshot {
+    pub fn freeze(&self, live: Option<&str>, look: Look, clean: &Sanitizer) -> CanvasSnapshot {
         let content = match &self.source {
             CanvasSource::Inline(s) => s,
             CanvasSource::LiveFile(_) => live.unwrap_or_default(),
@@ -83,7 +83,7 @@ impl CanvasVersion {
             &self.kind,
             self.version,
             content,
-            theme,
+            look,
             clean,
         )
     }
@@ -96,7 +96,7 @@ pub fn freeze(
     kind: &str,
     version: usize,
     content: &str,
-    theme: Theme,
+    look: Look,
     clean: &Sanitizer,
 ) -> CanvasSnapshot {
     CanvasSnapshot {
@@ -109,7 +109,7 @@ pub fn freeze(
         } else {
             clean.source(content)
         },
-        theme,
+        look,
         image: None,
     }
 }
@@ -227,22 +227,6 @@ pub fn derive_versions(messages: &[Message]) -> Vec<CanvasVersion> {
 
 // ----- pages ---------------------------------------------------------------------------------
 
-/// The theme variables a canvas is written against (the web client's defaults).
-pub(crate) fn theme_variables(theme: Theme) -> &'static str {
-    match theme {
-        Theme::Light => {
-            "--bg:#FFFFFF;--surface:#FAFAFB;--text:#18181B;--text-secondary:#52525B;\
-             --text-muted:#71717A;--border:rgba(0,0,0,0.12);--accent:#2F6B52;--ok:#1F7A4C;\
-             --warn:#B45309;--danger:#DC2626;color-scheme:light;"
-        }
-        Theme::Dark => {
-            "--bg:#141416;--surface:#1A1A1D;--text:#F4F4F5;--text-secondary:#B4B4BC;\
-             --text-muted:#8F8F98;--border:rgba(255,255,255,0.12);--accent:#5FA987;--ok:#6FCF97;\
-             --warn:#F2C94C;--danger:#F87171;color-scheme:dark;"
-        }
-    }
-}
-
 /// Where [`standalone`]'s own script puts the state it saved.
 const STATE_SLOT: &str = "/*oort-state*/null";
 
@@ -271,10 +255,10 @@ window.oort={{
     )
 }
 
-fn head_snippet(theme: Theme) -> String {
+fn head_snippet(look: Look) -> String {
     format!(
         "<style data-oort-canvas-theme>:root{{{}}}</style>{}",
-        theme_variables(theme),
+        look.canvas_variables(),
         stub()
     )
 }
@@ -285,9 +269,9 @@ font-family:system-ui,-apple-system,\"Segoe UI\",sans-serif;line-height:1.6}";
 /// The document a canvas runs in: its source with the theme and the `window.oort` stub. It is
 /// meant for an `<iframe sandbox="allow-scripts">` or a response with the same policy.
 pub fn document(canvas: &CanvasSnapshot) -> String {
-    let snippet = head_snippet(canvas.theme);
+    let snippet = head_snippet(canvas.look);
     if canvas.kind == "html"
-        && let Some(doc) = inject_into_document(&canvas.content, &snippet, canvas.theme)
+        && let Some(doc) = inject_into_document(&canvas.content, &snippet, canvas.look)
     {
         return doc;
     }
@@ -319,8 +303,10 @@ pub fn document(canvas: &CanvasSnapshot) -> String {
         _ => (
             "body{padding:28px 32px}article{max-width:740px;margin:0 auto}",
             format!(
-                "<style>{}</style><article class=\"md\">{}</article>",
-                richtext::CSS,
+                "<style>:root{{{}}}{}{}</style><article class=\"markdown\">{}</article>",
+                canvas.look.variables(),
+                style::message_css(),
+                style::PAGE_CSS,
                 richtext::to_html(&canvas.content, &Default::default())
             ),
         ),
@@ -329,13 +315,13 @@ pub fn document(canvas: &CanvasSnapshot) -> String {
         "<!doctype html><html data-mode=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title>\
          {snippet}<style>{SHELL_CSS}{css}</style></head><body>{body}</body></html>",
-        canvas.theme.as_str(),
+        canvas.look.mode.as_str(),
         escape_html(&canvas.title),
     )
 }
 
 /// Puts the snippet at the start of a full document's head; `None` for a fragment.
-fn inject_into_document(content: &str, snippet: &str, theme: Theme) -> Option<String> {
+fn inject_into_document(content: &str, snippet: &str, look: Look) -> Option<String> {
     let lower = content.to_ascii_lowercase();
     if !lower.contains("<!doctype") && !lower.contains("<html") {
         return None;
@@ -365,7 +351,7 @@ fn inject_into_document(content: &str, snippet: &str, theme: Theme) -> Option<St
     if let Some(at) = html
         && !lower[..at].contains("data-mode=")
     {
-        doc.insert_str(at - 1, &format!(" data-mode=\"{}\"", theme.as_str()));
+        doc.insert_str(at - 1, &format!(" data-mode=\"{}\"", look.mode.as_str()));
     }
     Some(doc)
 }
@@ -419,8 +405,8 @@ pub fn standalone(canvas: &CanvasSnapshot) -> String {
 </body>
 </html>
 "##,
-        mode = canvas.theme.as_str(),
-        vars = theme_variables(canvas.theme),
+        mode = canvas.look.mode.as_str(),
+        vars = canvas.look.canvas_variables(),
         doc = script_string(&document(canvas)),
         slot = script_string(STATE_SLOT),
         key = script_string(&state_key(canvas)),
@@ -441,6 +427,13 @@ mod tests {
         ))])
     }
 
+    fn dark() -> Look {
+        Look {
+            mode: style::Mode::Dark,
+            ..Look::default()
+        }
+    }
+
     fn html(content: &str) -> CanvasSnapshot {
         CanvasSnapshot {
             id: "c".into(),
@@ -448,7 +441,7 @@ mod tests {
             kind: "html".into(),
             version: 1,
             content: content.into(),
-            theme: Theme::Dark,
+            look: dark(),
             image: None,
         }
     }
@@ -502,7 +495,7 @@ mod tests {
         let clean = Sanitizer::new().folder("/work/acme", "<workspace>");
         let snap = v.freeze(
             Some("<p>now</p><!-- /work/acme/site -->"),
-            Theme::Light,
+            Look::default(),
             &clean,
         );
         assert_eq!(snap.content, "<p>now</p><!-- workspace/site -->");

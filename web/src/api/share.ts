@@ -2,7 +2,13 @@
 import { ApiError, request } from "./client";
 import type { ApprovalPolicy, ConflictStrategy } from "./types";
 
-export type ShareTheme = "light" | "dark";
+/** The appearance a page is made in: the app's own, in either mode. */
+export interface ShareLook {
+  mode: "light" | "dark";
+  theme: string;
+  surface: string;
+  lang: string;
+}
 export type ShareTools = "hide" | "summary" | "full";
 
 export interface ShareOptions {
@@ -11,7 +17,7 @@ export interface ShareOptions {
   include_thinking: boolean;
   tools: ShareTools;
   redact_paths: boolean;
-  theme: ShareTheme;
+  look: ShareLook;
   show_model: boolean;
   show_header: boolean;
   show_footer: boolean;
@@ -22,9 +28,9 @@ export type CanvasShareKind = "html" | "svg" | "mermaid" | "markdown";
 /** What to share. The server reads and cleans it itself; only drawn pictures are sent along. */
 export type ShareSource =
   | { type: "conversation"; session_id: string; options: ShareOptions; diagrams?: Record<string, string>; widgets?: Record<string, string> }
-  | { type: "canvas"; session_id: string; canvas_id: string; version?: number; theme?: ShareTheme; image?: string }
-  | { type: "inline"; session_id?: string; title?: string; kind: CanvasShareKind; content: string; theme?: ShareTheme; image?: string }
-  | { type: "bundle"; bundle: ShareBundle };
+  | { type: "canvas"; session_id: string; canvas_id: string; version?: number; look?: ShareLook; image?: string }
+  | { type: "inline"; session_id?: string; title?: string; kind: CanvasShareKind; content: string; look?: ShareLook; image?: string }
+  | { type: "bundle"; bundle: ShareBundle; look?: ShareLook };
 
 export interface CanvasSnapshot {
   id: string;
@@ -32,7 +38,7 @@ export interface CanvasSnapshot {
   kind: CanvasShareKind;
   version: number;
   content: string;
-  theme: ShareTheme;
+  look: ShareLook;
   image?: string;
 }
 
@@ -56,7 +62,7 @@ export interface ConversationSnapshot {
   title: string;
   model?: string;
   created_at: number;
-  theme: ShareTheme;
+  look: ShareLook;
   turns: ShareTurn[];
 }
 

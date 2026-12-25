@@ -1,7 +1,7 @@
 /** Pictures of canvases (#305): what the server cleaned, drawn here. */
 import { share, type CanvasShareKind, type CanvasSnapshot, type ShareSource } from "../../api/share";
 import { buildCanvasSrcdoc } from "../../components/canvas/srcdoc";
-import { token, type Mode } from "../../theme/ThemeProvider";
+import { currentLook, token, type Mode } from "../../theme/ThemeProvider";
 import { capturePage, rasterize, SETTLE_MS, shareTokens, standaloneSvg, svgBase64Url, svgDataUrl, svgSize, type Picture } from "./capture";
 import { drawDiagram } from "./diagram";
 
@@ -18,7 +18,7 @@ export async function canvasSvg(c: CanvasSnapshot, mode: Mode): Promise<string |
 
 /** Draws the version `source` names, cleaned, on a page `width` wide. */
 export async function drawCanvas(source: CanvasSource, mode: Mode, width: number): Promise<Picture> {
-  const c = await share.canvas({ ...source, theme: mode });
+  const c = await share.canvas({ ...source, look: currentLook(mode) });
   const svg = await canvasSvg(c, mode);
   if (svg) return rasterize(svgDataUrl(svg), svgSize(svg), token("--bg-canvas", mode));
   const html = buildCanvasSrcdoc({ kind: c.kind, content: c.content, mode, tokens: shareTokens(mode), initialState: null });
@@ -27,7 +27,7 @@ export async function drawCanvas(source: CanvasSource, mode: Mode, width: number
 
 /** With the picture only a browser can draw: what the server needs to make a page or a link. */
 export async function withDiagram(source: CanvasSource, kind: CanvasShareKind, mode: Mode): Promise<CanvasSource> {
-  const themed = { ...source, theme: mode };
+  const themed = { ...source, look: currentLook(mode) };
   if (kind !== "mermaid") return themed;
   const svg = await drawDiagram((await share.canvas(themed)).content, mode);
   return svg ? { ...themed, image: svgBase64Url(svg) } : themed;

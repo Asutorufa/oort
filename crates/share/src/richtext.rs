@@ -10,21 +10,6 @@ use crate::{escape_html, highlight, is_image_data_url};
 /// Drawn Mermaid diagrams: trimmed source → data URL of a picture.
 pub type Diagrams = BTreeMap<String, String>;
 
-/// Styles for the output, inside an element of class `md`.
-pub const CSS: &str = "\
-.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}.md{overflow-wrap:anywhere}\
-.md h1,.md h2,.md h3,.md h4{line-height:1.3;margin:1.3em 0 .5em;font-weight:650}\
-.md h1{font-size:1.5em}.md h2{font-size:1.28em}.md h3{font-size:1.1em}.md h4{font-size:1em}\
-.md p{margin:.75em 0}.md a{color:var(--accent)}.md ul,.md ol{padding-left:1.5em;margin:.6em 0}\
-.md li{margin:.25em 0}.md blockquote{margin:1em 0;padding:2px 14px;border-left:3px solid var(--border);color:var(--text-secondary)}\
-.md hr{border:0;border-top:1px solid var(--border);margin:1.5em 0}\
-.md code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--surface);border:1px solid var(--border);border-radius:5px;padding:1px 5px}\
-.md pre{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;overflow-x:auto;line-height:1.55}\
-.md pre code{background:none;border:0;padding:0;font-size:12.5px;overflow-wrap:normal}\
-.md table{border-collapse:collapse;display:block;overflow-x:auto;margin:1em 0;font-size:.94em}\
-.md th,.md td{border:1px solid var(--border);padding:6px 10px;text-align:left}.md th{background:var(--surface)}\
-.md img{max-width:100%;height:auto}.md .diagram{margin:1em 0;text-align:center}";
-
 fn link_allowed(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     ["https://", "http://", "mailto:", "#"]
@@ -111,7 +96,9 @@ pub fn to_html(markdown: &str, diagrams: &Diagrams) -> String {
     });
     let mut out = String::with_capacity(markdown.len() * 2);
     html::push_html(&mut out, events);
-    out
+    // The text is escaped by now, so these are the tables themselves.
+    out.replace("<table>", "<div class=\"md-table-wrap\"><table>")
+        .replace("</table>", "</table></div>")
 }
 
 fn raw(html: String) -> Event<'static> {
@@ -154,19 +141,29 @@ fn only_mathml(out: &str) -> bool {
     })
 }
 
+/// A code block as the chat has it (`CodeBlock` in `Markdown.tsx`).
 fn code_block(lang: &str, text: &str, diagrams: &Diagrams) -> String {
     if lang.eq_ignore_ascii_case("mermaid")
         && let Some(url) = diagrams.get(text.trim()).filter(|u| is_image_data_url(u))
     {
-        return format!("<div class=\"diagram\"><img src=\"{url}\" alt=\"Diagram\"></div>\n");
+        return format!(
+            "<div class=\"mermaid-card\"><div class=\"mermaid-stage\"><img src=\"{url}\" alt=\"Diagram\"></div></div>\n"
+        );
     }
-    let class = if lang.is_empty() {
-        String::new()
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    if lang.is_empty() && text.lines().count() <= 3 && text.chars().count() <= 240 {
+        return format!("<div class=\"result-line\">{}</div>\n", escape_html(text));
+    }
+    let prose = ["markdown", "md", "text", "txt", "plaintext", "plain"];
+    let wrap = if prose.contains(&lang.to_ascii_lowercase().as_str()) {
+        " wrap"
     } else {
-        format!(" class=\"language-{}\"", escape_html(lang))
+        ""
     };
+    let lang_name = escape_html(lang);
     format!(
-        "<pre><code{class}>{}</code></pre>\n",
+        "<div class=\"code-block{wrap}\"><div class=\"code-head\"><span>{lang_name}</span></div>\
+         <pre><code class=\"hljs language-{lang_name}\">{}</code></pre></div>\n",
         highlight::to_html(text, lang)
     )
 }
@@ -218,10 +215,12 @@ mod tests {
         let src = "```rust\nfn a() {}\n```\n\n|a|b|\n|-|-|\n|1|2|\n\n```mermaid\ngraph TD\n```";
         let out = md(src);
         assert!(
-            out.contains("<code class=\"language-rust\"><span class=\"hljs-keyword\">fn</span>")
+            out.contains(
+                "<code class=\"hljs language-rust\"><span class=\"hljs-keyword\">fn</span>"
+            )
         );
         assert!(out.contains("<table>"));
-        assert!(out.contains("<code class=\"language-mermaid\">graph TD"));
+        assert!(out.contains("<code class=\"hljs language-mermaid\">graph TD"));
         let drawn = Diagrams::from([("graph TD".into(), "data:image/svg+xml;base64,eA==".into())]);
         assert!(to_html(src, &drawn).contains("<img src=\"data:image/svg+xml;base64,eA==\""));
     }

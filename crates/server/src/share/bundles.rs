@@ -7,12 +7,13 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use oort_agent::PresetRecord;
+use oort_share::conversation::Bot;
 use oort_share::schema::{AgentPayload, Meta, ModelHint, Parsed, Payload, Persona, PromptPayload};
 use oort_share::{ShareBundle, ShareKind, card};
 use serde::{Deserialize, Serialize};
 
 use super::{AppState, sanitizer};
-use crate::api::ApiError;
+use crate::api::{ApiError, SessionBot};
 use crate::manager::SessionManager;
 
 /// Avatars kept as attachments travel inside the file, up to this size.
@@ -114,6 +115,19 @@ async fn agent(
                 allowed_mcp_servers: p.bot.allowed_mcp_servers.as_deref().map(names),
             }),
         },
+    })
+}
+
+/// The face of the bot a session is with, if it still exists.
+pub(super) async fn session_bot(m: &SessionManager, meta: &oort_agent::SessionMeta) -> Option<Bot> {
+    let id = SessionBot::id_of(meta)?;
+    let p = m.registry().config.get_preset(id).await.ok()?;
+    let bot = SessionBot::of(&p)?;
+    let shown = bot.display_name.filter(|n| !n.trim().is_empty());
+    Some(Bot {
+        name: shown.unwrap_or(bot.name),
+        avatar_kind: bot.avatar_kind,
+        avatar_ref: avatar(m, &p).await,
     })
 }
 

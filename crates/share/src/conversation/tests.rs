@@ -7,6 +7,7 @@ const ABOUT: About<'static> = About {
     model: "m-1",
     created_at: 0,
     now: 1000,
+    bot: None,
 };
 
 fn convo() -> Vec<Message> {

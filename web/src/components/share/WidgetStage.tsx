@@ -1,10 +1,9 @@
 import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import type { ShareTheme } from "../../api/share";
 import { blobToDataUrl, captureElement } from "../../lib/share/capture";
 import type { WidgetBlock } from "../../lib/share/sources";
-import { ThemeScope, token } from "../../theme/ThemeProvider";
+import { ThemeScope, token, type Mode } from "../../theme/ThemeProvider";
 import { asWidget, type WidgetActions } from "../../widgets/protocol";
 import { Widget } from "../../widgets/WidgetRegistry";
 import { WidgetShareContext } from "../../widgets/WidgetShare";
@@ -14,7 +13,7 @@ const INERT: WidgetActions = { respond: nothing, prompt: nothing, compact: nothi
 
 export interface Stage {
   widgets: WidgetBlock[];
-  theme: ShareTheme;
+  mode: Mode;
   /** Data URLs by call id. A widget that cannot be drawn is missing. */
   done: (pictures: Record<string, string>) => void;
 }
@@ -22,7 +21,7 @@ export interface Stage {
 const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 /** Draws widgets out of sight and takes their pictures. */
-export function WidgetStage({ widgets, theme, done }: Stage) {
+export function WidgetStage({ widgets, mode, done }: Stage) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let gone = false;
@@ -35,7 +34,7 @@ export function WidgetStage({ widgets, theme, done }: Stage) {
       for (const el of box.current?.querySelectorAll<HTMLElement>("[data-call]") ?? []) {
         if (gone) return;
         try {
-          const { blob } = await captureElement(el, token("--bg-canvas", theme));
+          const { blob } = await captureElement(el, token("--bg-canvas", mode));
           out[el.dataset.call ?? ""] = await blobToDataUrl(blob);
         } catch {
           // Its title stands in for it.
@@ -46,13 +45,13 @@ export function WidgetStage({ widgets, theme, done }: Stage) {
     return () => {
       gone = true;
     };
-  }, [widgets, theme, done]);
+  }, [widgets, mode, done]);
 
   return createPortal(
     <div className="share-stage" ref={box} aria-hidden="true" inert>
       <MotionConfig reducedMotion="always">
         <WidgetShareContext.Provider value={false}>
-          <ThemeScope mode={theme}>
+          <ThemeScope mode={mode}>
             {widgets.map((w) => {
               const spec = asWidget(w.spec);
               return (

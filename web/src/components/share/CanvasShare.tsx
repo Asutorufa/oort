@@ -7,7 +7,7 @@ import { canvasSvg, drawCanvas, withDiagram, type CanvasSource } from "../../lib
 import { saveText } from "../../lib/share/save";
 import { fileStem } from "../../lib/share/sources";
 import { isPrivateSession } from "../../lib/privateChat";
-import { useTheme } from "../../theme/ThemeProvider";
+import { currentLook, useTheme } from "../../theme/ThemeProvider";
 import { Popover } from "../ui";
 import { openShare } from "./events";
 import { useShareActions } from "./useShareActions";
@@ -46,7 +46,7 @@ export function CanvasShare({ sessionId, canvasId, version, inline, kind, title,
           {(kind === "svg" || kind === "mermaid") &&
             item(<DownloadIcon size={14} />, t("share.svg"), () =>
               run("svg", async () => {
-                const svg = await canvasSvg(await share.canvas({ ...source, theme: mode }), mode);
+                const svg = await canvasSvg(await share.canvas({ ...source, look: currentLook(mode) }), mode);
                 if (svg) saveText(svg, `${stem}.svg`, "image/svg+xml");
               }),
             )}

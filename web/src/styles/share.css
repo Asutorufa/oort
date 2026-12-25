@@ -54,7 +54,7 @@
 .share-card-foot b { color: var(--text-primary); }
 
 /* ----- drawing out of sight --------------------------------------------------------------- */
-.share-stage { position: fixed; left: -10000px; top: 0; width: 720px; pointer-events: none; }
+.share-stage { position: fixed; left: -10000px; top: 0; width: 674px; pointer-events: none; }
 .theme-scope { color: var(--text-primary); }
 .share-stage-item { padding: 1px; background: var(--bg-canvas); }
 

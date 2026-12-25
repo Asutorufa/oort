@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::canvas::{self, CanvasSnapshot, CanvasSource, CanvasVersion, LiveFile};
 use crate::richtext::Diagrams;
 use crate::schema::SCHEMA_VERSION;
-use crate::{Sanitizer, Theme};
+use crate::{Look, Sanitizer};
 
 const RENDER_WIDGET: &str = "render_widget";
 const PRESENT_FILE: &str = "present_file";
@@ -44,7 +44,7 @@ pub struct Options {
     pub include_thinking: bool,
     pub tools: Tools,
     pub redact_paths: bool,
-    pub theme: Theme,
+    pub look: Look,
     pub show_model: bool,
     /// Title, model and date above the turns.
     pub show_header: bool,
@@ -58,7 +58,7 @@ impl Default for Options {
             include_thinking: false,
             tools: Tools::Hide,
             redact_paths: true,
-            theme: Theme::Light,
+            look: Look::default(),
             show_model: true,
             show_header: true,
             show_footer: true,
@@ -76,11 +76,13 @@ pub struct ConversationSnapshot {
     pub created_at: i64,
     pub exported_at: i64,
     #[serde(default)]
-    pub theme: Theme,
+    pub look: Look,
     #[serde(default)]
     pub show_header: bool,
     #[serde(default)]
     pub show_footer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<Bot>,
     pub turns: Vec<Turn>,
     /// Drawn Mermaid diagrams: source → picture (data URL).
     #[serde(default, skip_serializing_if = "Diagrams::is_empty")]
@@ -170,6 +172,18 @@ pub struct About<'a> {
     pub model: &'a str,
     pub created_at: i64,
     pub now: i64,
+    pub bot: Option<&'a Bot>,
+}
+
+/// The face of the Named Bot (#256) a chat is with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bot {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_kind: Option<String>,
+    /// An emoji, or a picture as a data URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_ref: Option<String>,
 }
 
 /// What only the host can read, by what [`needs`] asked for.
@@ -436,7 +450,7 @@ impl<'a> Builder<'a> {
             };
             out.push(Block::Canvas {
                 call_id: id.to_string(),
-                canvas: version.freeze(live, self.opts.theme, self.clean),
+                canvas: version.freeze(live, self.opts.look, self.clean),
                 height: None,
             });
             return;
@@ -492,7 +506,7 @@ impl<'a> Builder<'a> {
                     kind,
                     0,
                     markup,
-                    self.opts.theme,
+                    self.opts.look,
                     self.clean,
                 ),
                 height: data
@@ -623,9 +637,13 @@ pub fn snapshot(
         model: Some(clean.text(about.model)).filter(|m| opts.show_model && !m.is_empty()),
         created_at: about.created_at,
         exported_at: about.now,
-        theme: opts.theme,
+        look: opts.look,
         show_header: opts.show_header,
         show_footer: opts.show_footer,
+        bot: about.bot.map(|b| Bot {
+            name: clean.text(&b.name),
+            ..b.clone()
+        }),
         turns,
         diagrams: Diagrams::new(),
     }

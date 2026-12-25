@@ -81,8 +81,6 @@
 .chat-bot-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 767px) { .chat-bot-pill { padding-right: 3px; } .chat-bot-pill > span:last-child { display: none; } }
 /* A bot's reply: its face in the gutter (a soft ring turns while it works), its name over the text. */
-.avatar.bot-face { position: relative; margin-top: -3px; }
-.msg-bot-name { margin-bottom: -8px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-secondary); }
 .outreach-label { align-self: flex-start; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11px; line-height: 16px; }
 .row-assistant.live .avatar.bot-face::after {
   content: ""; position: absolute; inset: -3px; border-radius: 999px;
@@ -180,8 +178,6 @@
 .onboard-actions { display: inline-flex; gap: 8px; }
 
 /* ----- Named Bots ----- */
-.bot-avatar { flex: none; display: inline-grid; place-items: center; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); line-height: 1; overflow: hidden; }
-.bot-avatar.img { object-fit: cover; padding: 0; }
 .bot-card-top { display: flex; align-items: flex-start; gap: 12px; }
 .bot-card-top > .pill { flex: none; }
 .bot-card-text { flex: 1; min-width: 0; }

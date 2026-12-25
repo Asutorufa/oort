@@ -9,7 +9,7 @@ import { drawCanvas } from "../lib/share/canvas";
 import { captureElement, elementToSvg } from "../lib/share/capture";
 import { saveText } from "../lib/share/save";
 import { fileStem } from "../lib/share/sources";
-import { token, useTheme } from "../theme/ThemeProvider";
+import { currentLook, token, useTheme } from "../theme/ThemeProvider";
 
 /** The chat whose cards can be shared; `false` where they cannot (inside of a shared picture). */
 export const WidgetShareContext = createContext<string | false>(false);
@@ -43,7 +43,7 @@ export function WidgetShare() {
     if (!el) throw new Error("card");
     return el;
   };
-  const inline = (kind: "html" | "svg", content: string) => ({ type: "inline" as const, session_id: sessionId, title, kind, content, theme: mode });
+  const inline = (kind: "html" | "svg", content: string) => ({ type: "inline" as const, session_id: sessionId, title, kind, content, look: currentLook(mode) });
   const draw = async () => {
     if (!page) return captureElement(card(), token("--bg-canvas"));
     return drawCanvas(inline(page.kind, page.content), mode, Math.round(card().getBoundingClientRect().width));

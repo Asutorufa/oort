@@ -16,11 +16,13 @@ pub mod markdown;
 pub mod richtext;
 pub mod sanitize;
 pub mod schema;
+pub mod style;
 
 pub use canvas::CanvasSnapshot;
 pub use conversation::ConversationSnapshot;
 pub use sanitize::Sanitizer;
 pub use schema::{ShareBundle, ShareKind};
+pub use style::Look;
 
 use serde::{Deserialize, Serialize};
 
@@ -42,31 +44,17 @@ pub enum ShareError {
     Card(String),
 }
 
-/// Colors of a rendered page.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Theme {
-    #[default]
-    Light,
-    Dark,
-}
-
-impl Theme {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Dark => "dark",
-        }
-    }
-}
-
 /// Something shared as an immutable page: what a `/s/{token}` link keeps and shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Snapshot {
     Conversation(ConversationSnapshot),
     Canvas(CanvasSnapshot),
-    Bundle(ShareBundle),
+    Bundle {
+        bundle: ShareBundle,
+        #[serde(default)]
+        look: Look,
+    },
 }
 
 impl Snapshot {
@@ -74,7 +62,7 @@ impl Snapshot {
         match self {
             Self::Conversation(c) => &c.title,
             Self::Canvas(c) => &c.title,
-            Self::Bundle(b) => &b.meta.name,
+            Self::Bundle { bundle, .. } => &bundle.meta.name,
         }
     }
 
@@ -82,7 +70,7 @@ impl Snapshot {
         match self {
             Self::Conversation(_) => "conversation",
             Self::Canvas(_) => "canvas",
-            Self::Bundle(b) => b.kind.as_str(),
+            Self::Bundle { bundle, .. } => bundle.kind.as_str(),
         }
     }
 
@@ -91,7 +79,7 @@ impl Snapshot {
         match self {
             Self::Conversation(c) => html::conversation(c),
             Self::Canvas(c) => canvas::standalone(c),
-            Self::Bundle(b) => html::bundle(b),
+            Self::Bundle { bundle, look } => html::bundle(bundle, *look),
         }
     }
 }

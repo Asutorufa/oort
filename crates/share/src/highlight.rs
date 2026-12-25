@@ -361,14 +361,21 @@ pub fn to_html(code: &str, lang: &str) -> String {
             } else {
                 lang.keywords.contains(&word)
             };
+            let after = &rest[len..];
+            // Rust's macros: `println!(…)`, `vec![…]`.
+            let call = ["!(", "![", "!{", "! {"]
+                .iter()
+                .any(|m| after.starts_with(m));
             let class = if known {
                 "keyword"
-            } else if rest[len..].starts_with('(') {
+            } else if call {
+                "built_in"
+            } else if after.starts_with('(') {
                 "title"
             } else {
                 ""
             };
-            (len, class)
+            (len + usize::from(class == "built_in"), class)
         } else if ch.is_ascii_digit() {
             (word_len(rest), "number")
         } else {
@@ -416,10 +423,6 @@ fn string_len(s: &str, quote: char, multiline: bool) -> Option<usize> {
     None
 }
 
-pub const CSS_RULES: &str = ".hljs-comment{color:var(--text-muted);font-style:italic}\
-.hljs-keyword{color:var(--accent);font-weight:600}.hljs-string{color:var(--ok)}\
-.hljs-number{color:var(--warn)}.hljs-title{color:var(--text);font-weight:600}";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,6 +444,10 @@ mod tests {
         ));
         assert!(html.contains("<span class=\"hljs-number\">42</span>"));
         assert_eq!(text(&html), escape_html(code));
+        assert!(
+            to_html("dbg!(a != b)", "rust")
+                .starts_with("<span class=\"hljs-built_in\">dbg!</span>(a !=")
+        );
     }
 
     #[test]

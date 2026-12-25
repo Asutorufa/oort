@@ -6,7 +6,7 @@ import { chosenTurns, diagramsIn, fileStem, mermaidSources, turnLine } from "./s
 test("finds the diagrams of a snapshot once each", () => {
   const text = "Look:\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n~~~mermaid\npie\n~~~\n```js\nmermaid()\n```";
   assert.deepEqual(mermaidSources(text), ["graph TD\n  A-->B", "pie"]);
-  const canvas = { id: "c", title: "", kind: "mermaid" as const, version: 1, content: "pie\n", theme: "light" as const };
+  const canvas = { id: "c", title: "", kind: "mermaid" as const, version: 1, content: "pie\n", look: { mode: "light" as const, theme: "forest", surface: "tinted", lang: "en" } };
   const turns: ShareTurn[] = [{ seq: 1, role: "assistant", blocks: [{ type: "text", text }, { type: "canvas", call_id: "x", canvas }] }];
   assert.deepEqual(diagramsIn(turns), ["graph TD\n  A-->B", "pie"]);
 });

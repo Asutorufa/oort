@@ -132,6 +132,12 @@ export function ThemeScope({ mode, className, children }: { mode: Mode; classNam
   );
 }
 
+/** What <html> says about the appearance now, but in `mode`: for pages made outside of the app. */
+export function currentLook(mode: Mode) {
+  const { dataset, lang } = document.documentElement;
+  return { mode, theme: dataset.theme ?? "forest", surface: dataset.surface ?? "tinted", lang: lang || "en" };
+}
+
 /** Reads a token's value (for charts that need concrete colors), of the app's mode or of `mode`. */
 export function token(name: string, mode?: Mode): string {
   const root = document.documentElement;
