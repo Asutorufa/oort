@@ -136,7 +136,7 @@ for; this table is a map, not a substitute for those comments.
 | `project_docs_api.rs` | REST API of the project knowledge base (#109); the rest is in `oort-project-docs` |
 | `bots.rs`, `bots/` | Named Bots (#256): tool/app caps, persona prompt, memory scope, `list_bots` / `get_bot` / `save_bot` |
 | `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, a session's stickers and their REST API, Mission Control |
-| `share/` | Sharing (#305): snapshots and files (`mod.rs`), bots, presets and templates (`bundles.rs`), the import preview (`import.rs`), `/api/shares` and the public `/s/{token}` pages (`links.rs`) |
+| `share/` | Sharing (#305): snapshots and files (`mod.rs`), bots, presets and templates (`bundles.rs`), bot pictures (`avatar.rs`), the import preview (`import.rs`), `/api/shares` and the public `/s/{token}` pages (`links.rs`) |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
 | `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal_api.rs` | HTTP/HTTPS listener, certificates, the web UI, the tray and the endpoints of PTY terminals |
 | `projects_api.rs`, `worktree_api.rs`, `workspace_wb.rs`, `workspace_obs.rs`, `fs_api.rs`, `ssh_api.rs`, `sandbox_api.rs` | Projects, worktrees, workspace views, folder browsing, SSH hosts and the sandbox settings |

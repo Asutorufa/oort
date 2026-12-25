@@ -551,6 +551,10 @@ impl Registry {
         self
     }
 
+    pub(crate) fn web_fetch(&self) -> &WebFetchOptions {
+        &self.web
+    }
+
     /// Base directory for Git worktree sessions.
     pub fn with_worktree_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.worktree_dir = dir.into();

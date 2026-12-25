@@ -12,12 +12,9 @@ use oort_share::schema::{AgentPayload, Meta, ModelHint, Parsed, Payload, Persona
 use oort_share::{ShareBundle, ShareKind, card};
 use serde::{Deserialize, Serialize};
 
-use super::{AppState, sanitizer};
+use super::{AppState, avatar, sanitizer};
 use crate::api::{ApiError, SessionBot};
 use crate::manager::SessionManager;
-
-/// Avatars kept as attachments travel inside the file, up to this size.
-const MAX_AVATAR_BYTES: u64 = 512 * 1024;
 
 pub(super) async fn export(
     State(m): State<AppState>,
@@ -109,7 +106,9 @@ async fn agent(
                 display_name: p.bot.display_name.clone().unwrap_or_default(),
                 bio: p.bot.bio.clone(),
                 avatar_kind: p.bot.avatar_kind.clone(),
-                avatar_ref: avatar(m, p).await,
+                avatar_ref: avatar::portable(m, p).await.filter(|r| {
+                    p.bot.avatar_kind.as_deref() != Some("image") || avatar::importable(r)
+                }),
                 memory_scope: p.bot.memory_scope.as_str().into(),
                 allowed_tools: p.bot.allowed_tools.clone(),
                 allowed_mcp_servers: p.bot.allowed_mcp_servers.as_deref().map(names),
@@ -127,24 +126,8 @@ pub(super) async fn session_bot(m: &SessionManager, meta: &oort_agent::SessionMe
     Some(Bot {
         name: shown.unwrap_or(bot.name),
         avatar_kind: bot.avatar_kind,
-        avatar_ref: avatar(m, &p).await,
+        avatar_ref: avatar::portable(m, &p).await,
     })
-}
-
-/// The avatar, with a picture kept on this server read into the file.
-async fn avatar(m: &SessionManager, p: &PresetRecord) -> Option<String> {
-    let r = p.bot.avatar_ref.as_deref()?;
-    let Some(rest) = r.strip_prefix("/api/attachments/") else {
-        return Some(r.to_string());
-    };
-    let id = rest.split(['/', '?']).next()?;
-    let files = &m.registry().attachments;
-    let a = files.get_attachment(id).await.ok()??;
-    if a.size_bytes > MAX_AVATAR_BYTES {
-        return None;
-    }
-    let bytes = files.read_attachment(&a).await.ok()?;
-    oort_share::image_data_url(&a.mime_type, &bytes)
 }
 
 #[derive(Debug, Serialize)]

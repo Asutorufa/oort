@@ -35,7 +35,7 @@ section.part{display:flex;flex-direction:column;gap:8px}\
 @media (max-width:767px){main{padding:20px 14px 32px;gap:18px}.row-assistant{gap:10px}.widget-scroll{overflow-x:auto}.widget-picture{min-width:520px}.bubble.user{max-width:88%}}\
 @media print{main{max-width:none;padding:0}details{break-inside:avoid}}";
 
-fn page(title: &str, look: Look, body: &str) -> String {
+fn page(title: &str, look: Look, css: &str, body: &str) -> String {
     let timeline = if body.contains("class=\"tl") {
         style::timeline_css()
     } else {
@@ -50,7 +50,7 @@ fn page(title: &str, look: Look, body: &str) -> String {
         "<!doctype html>\n<html lang=\"{lang}\" {attributes}>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
          <meta name=\"generator\" content=\"Oort\">\n<meta name=\"referrer\" content=\"no-referrer\">\n\
-         <title>{title}</title>\n<style>:root{{{vars}}}{message}{timeline}{shared}{PAGE_CSS}</style>\n{script}</head>\n<body>\n\
+         <title>{title}</title>\n<style>:root{{{vars}}}{message}{timeline}{shared}{PAGE_CSS}{css}</style>\n{script}</head>\n<body>\n\
          <main>\n{body}</main>\n</body>\n</html>\n",
         lang = look.lang.as_str(),
         attributes = look.attributes(),
@@ -68,26 +68,83 @@ const MARK: &str = "<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\
 
 const CHEVRON: &str = "<span class=\"tl-chev\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m9 6 6 6-6 6\"/></svg></span>";
 
-/// A bot's round avatar (`BotAvatar`): its emoji or picture, else its initial.
+/// The icons a bot can pick (`AVATAR_ICONS`), as they are in `web/src/brand/`.
+const AVATAR_ICONS: [(&str, &str); 9] = [
+    (
+        "spark",
+        r#"<path d="M12 3.5 13.8 9a1.5 1.5 0 0 0 1 1l5.7 1.9-5.7 1.9a1.5 1.5 0 0 0-1 1L12 20.5l-1.8-5.7a1.5 1.5 0 0 0-1-1L3.5 12l5.7-1.9a1.5 1.5 0 0 0 1-1Z"/>"#,
+    ),
+    (
+        "bot",
+        r#"<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8M9.25 13h.01M14.75 13h.01M9.5 16h5M2.5 12.5v3M21.5 12.5v3"/>"#,
+    ),
+    (
+        "sun",
+        r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>"#,
+    ),
+    (
+        "globe",
+        r#"<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5S9.6 5.8 12 3.5Z"/>"#,
+    ),
+    (
+        "brain",
+        r#"<path d="M9 4.5a3 3 0 0 0-3 3v.2A3.2 3.2 0 0 0 4.5 13a3.3 3.3 0 0 0 2 5.5A3 3 0 0 0 12 19.5v-12a3 3 0 0 0-3-3ZM15 4.5a3 3 0 0 1 3 3v.2a3.2 3.2 0 0 1 1.5 5.3 3.3 3.3 0 0 1-2 5.5A3 3 0 0 1 12 19.5"/>"#,
+    ),
+    (
+        "star",
+        r#"<path d="m12 3.8 2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8Z"/>"#,
+    ),
+    (
+        "mail",
+        r#"<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/>"#,
+    ),
+    (
+        "calendar",
+        r#"<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>"#,
+    ),
+    (
+        "notebook",
+        r#"<path d="M5 4.5h11.5a2 2 0 0 1 2 2v13H7a2 2 0 0 1-2-2Z"/><path d="M5 17.5a2 2 0 0 1 2-2h11.5M9 8.5h6"/>"#,
+    ),
+];
+
+/// A bot's round avatar (`BotAvatar`): its emoji, icon or picture, else its initial. A picture is
+/// in the page once, however many answers there are: see [`face_css`].
 fn avatar(name: &str, kind: Option<&str>, reference: Option<&str>, size: u32) -> String {
     let font = size / 2;
-    let shown = match (kind, reference.map(str::trim)) {
-        (Some("image"), Some(url)) if is_image_data_url(url) => {
-            return format!(
-                "<img class=\"bot-avatar img\" src=\"{url}\" alt=\"\" style=\"width:{size}px;height:{size}px\">"
-            );
-        }
-        (Some("emoji"), Some(e)) if !e.is_empty() => esc(e),
-        _ => esc(&name
-            .trim()
-            .chars()
-            .take(1)
-            .flat_map(char::to_uppercase)
-            .collect::<String>()),
+    let reference = reference.map(str::trim).filter(|r| !r.is_empty());
+    let icon = |r: &str| AVATAR_ICONS.iter().find(|(id, _)| *id == r);
+    let (class, shown) = match (kind, reference) {
+        (Some("image"), Some(url)) if is_image_data_url(url) => (" face", String::new()),
+        (Some("emoji"), Some(e)) => ("", esc(e)),
+        (kind, r) => match r.filter(|_| kind == Some("icon")).and_then(icon) {
+            Some((_, paths)) => {
+                let px = (size * 52 + 50) / 100;
+                let svg = format!(
+                    "<svg width=\"{px}\" height=\"{px}\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" \
+                     stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{paths}</svg>"
+                );
+                ("", svg)
+            }
+            None => {
+                let first = name.trim().chars().take(1).flat_map(char::to_uppercase);
+                ("", esc(&first.collect::<String>()))
+            }
+        },
     };
     format!(
-        "<span class=\"bot-avatar\" style=\"width:{size}px;height:{size}px;font-size:{font}px\" aria-hidden=\"true\">{shown}</span>"
+        "<span class=\"bot-avatar{class}\" style=\"width:{size}px;height:{size}px;font-size:{font}px\" aria-hidden=\"true\">{shown}</span>"
     )
+}
+
+/// The rule that shows the picture of the page's one bot.
+fn face_css(kind: Option<&str>, reference: Option<&str>) -> String {
+    match (kind, reference.map(str::trim)) {
+        (Some("image"), Some(url)) if is_image_data_url(url) => {
+            format!(".face{{background:url(\"{url}\") center/cover no-repeat}}")
+        }
+        _ => String::new(),
+    }
 }
 
 fn date(ms: i64) -> String {
@@ -122,7 +179,11 @@ pub fn conversation(c: &ConversationSnapshot) -> String {
             date(c.exported_at)
         );
     }
-    page(&c.title, c.look, &body)
+    let face = c
+        .bot
+        .as_ref()
+        .map(|b| face_css(b.avatar_kind.as_deref(), b.avatar_ref.as_deref()));
+    page(&c.title, c.look, &face.unwrap_or_default(), &body)
 }
 
 fn turn(out: &mut String, t: &Turn, bot: Option<&Bot>, diagrams: &Diagrams) {
@@ -454,7 +515,8 @@ pub fn bundle(b: &ShareBundle, look: Look) -> String {
         highlight::to_html(&b.to_json(), "json")
     );
     out.push_str("<footer>Shared from Oort. Import the file in Oort to use it; nothing in it runs by itself.</footer>\n");
-    page(name, look, &out)
+    let face = persona.map(|p| face_css(p.avatar_kind.as_deref(), p.avatar_ref.as_deref()));
+    page(name, look, &face.unwrap_or_default(), &out)
 }
 
 fn prompt(out: &mut String, title: &str, text: &str) {
@@ -656,7 +718,37 @@ mod tests {
         assert_eq!(html.matches("<div class=\"tl-rail\">").count(), 1);
         assert!(html.contains("<div class=\"avatar\"><svg") && !html.contains("mia"));
         let html = page(Some(&bot));
-        assert!(html.contains(">M</span></div>") && html.contains("msg-bot-name\">mia</span>"));
+        assert!(html.contains("<circle cx=\"12\" cy=\"12\" r=\"4\"/>"));
+        assert!(html.contains("msg-bot-name\">mia</span>"));
+        let picture = |r: &str| Bot {
+            name: "mia".into(),
+            avatar_kind: Some("image".into()),
+            avatar_ref: Some(r.into()),
+        };
+        let bot = picture("data:image/png;base64,eA==");
+        let html = page(Some(&bot));
+        assert!(html.contains("class=\"bot-avatar face\""));
+        assert_eq!(html.matches("data:image/png").count(), 1);
+        // A page loads nothing, so what is elsewhere is not shown.
+        let bot = picture("https://example.com/a.png");
+        let html = page(Some(&bot));
+        assert!(html.contains(">M</span></div>") && !html.contains("example.com"));
+    }
+
+    #[test]
+    fn avatar_icons_are_those_of_the_app() {
+        let app = concat!(
+            include_str!("../../../web/src/brand/Icons.tsx"),
+            include_str!("../../../web/src/brand/AppIcons.tsx")
+        );
+        let list = include_str!("../../../web/src/components/everyday/BotAvatar.tsx");
+        for (id, paths) in AVATAR_ICONS {
+            assert!(list.contains(&format!("  {id}: ")), "{id}");
+            for d in paths.split(" d=\"").skip(1) {
+                assert!(app.contains(d.split('"').next().unwrap()), "{id}");
+            }
+        }
+        assert_eq!(list.matches("Icon,\n").count(), AVATAR_ICONS.len());
     }
 
     #[test]

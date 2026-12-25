@@ -32,6 +32,7 @@ use crate::export_md::content_disposition;
 use crate::manager::SessionManager;
 use crate::manager::private::reject_private;
 
+mod avatar;
 mod bundles;
 mod import;
 pub(crate) mod links;

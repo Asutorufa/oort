@@ -11,6 +11,7 @@ use futures_util::StreamExt;
 use oort_agent::{AgentState, NewSession, SessionStore};
 use oort_server::{Registry, SessionManager, router};
 use oort_storage::SqliteSessionStore;
+use oort_tools::builtin::utilities::WebFetchOptions;
 use serde_json::{Value, json};
 
 // ----- harness -------------------------------------------------------------------------------
@@ -23,9 +24,19 @@ pub(crate) struct Server {
 
 impl Server {
     pub(crate) async fn start(store: Arc<SqliteSessionStore>, workspace: &std::path::Path) -> Self {
+        Self::start_with(store, workspace, WebFetchOptions::default()).await
+    }
+
+    pub(crate) async fn start_with(
+        store: Arc<SqliteSessionStore>,
+        workspace: &std::path::Path,
+        web: WebFetchOptions,
+    ) -> Self {
         let builtin = Arc::new(oort_server::tools::builtin_executor(workspace));
         let registry = Arc::new(
-            Registry::new(store.clone(), builtin).with_mock_word_delay(Duration::from_millis(5)),
+            Registry::new(store.clone(), builtin)
+                .with_mock_word_delay(Duration::from_millis(5))
+                .with_web_fetch(web),
         );
         let manager = SessionManager::new(store, registry);
         let app = router(manager.clone(), None);

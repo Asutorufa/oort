@@ -160,6 +160,72 @@ async fn a_bots_answers_carry_its_face() {
 }
 
 #[tokio::test]
+async fn a_picture_at_a_web_address_travels_along() {
+    // 1×1 pixel.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    use base64::Engine as _;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(PNG)
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let site = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().fallback(move || {
+        let png = png.clone();
+        async move { ([("content-type", "image/png")], png) }
+    });
+    let site_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // An address of this machine is only read where the owner allows that.
+    for allow_private in [false, true] {
+        let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        let web = WebFetchOptions {
+            allow_private,
+            ..WebFetchOptions::default()
+        };
+        let s = Server::start_with(store.clone(), &workspace(), web).await;
+        let url = format!("{site}/{allow_private}.png");
+        let bot = s
+            .ok(
+                "POST",
+                "/presets",
+                Some(json!({
+                    "name": "mina", "display_name": "Mina", "provider_id": "mock", "is_bot": true,
+                    "avatar_kind": "image", "avatar_ref": url, "builtin_groups": []
+                })),
+            )
+            .await;
+        let id = s.create_with(json!({ "preset_id": bot["id"] })).await;
+        for (seq, m) in (0u64..).zip([Message::user("Hi"), Message::assistant("Hello")]) {
+            store.append_message(&id, seq, &m, None).await.unwrap();
+        }
+        let source = json!({ "type": "conversation", "session_id": id });
+        let link = s
+            .ok("POST", "/shares", Some(json!({ "source": source })))
+            .await;
+        let origin = s.base.trim_end_matches("/api");
+        let page = format!("{origin}/s/{}", link["token"].as_str().unwrap());
+        let html = reqwest::get(page).await.unwrap().text().await.unwrap();
+        assert_eq!(html.contains("bot-avatar face"), allow_private, "{html}");
+        assert_eq!(html.contains("url(\"data:image/png;base64,"), allow_private);
+        assert!(!html.contains(&site));
+
+        let file = s
+            .get(&format!(
+                "/share/bundle/bot/{}",
+                bot["id"].as_str().unwrap()
+            ))
+            .await;
+        let picture = file["payload"]["persona"]["avatar_ref"].as_str();
+        assert_eq!(
+            picture.is_some_and(|r| r.starts_with("data:image/png;base64,")),
+            allow_private
+        );
+        s.stop().await;
+    }
+    site_task.abort();
+}
+
+#[tokio::test]
 async fn links_are_frozen_sandboxed_and_can_be_ended() {
     let (s, id, ws) = start().await;
     let origin = s.base.trim_end_matches("/api").to_string();

@@ -142,7 +142,7 @@ async fn view_bot_avatar(ctx: &BuiltinContext, raw_id: &str) -> Result<ToolOutpu
             image_output(&format!("bot avatar ({name})"), &bytes)
         }
         (Some("image"), Some(r)) if r.starts_with("http://") || r.starts_with("https://") => {
-            let got = utilities::get(ctx, r, "image/*").await?;
+            let got = utilities::get(&ctx.web, r, "image/*").await?;
             let (bytes, cut) = utilities::read_body(got.response, MAX_IMAGE_BYTES).await?;
             if cut {
                 return Err(too_large(got.url.as_str()));
@@ -167,7 +167,7 @@ impl LocalTool for ViewImage {
         let work = async {
             match (url, path, bot_id) {
                 (Some(url), None, None) => {
-                    let got = utilities::get(&self.ctx, url.trim(), "image/*").await?;
+                    let got = utilities::get(&self.ctx.web, url.trim(), "image/*").await?;
                     let (bytes, cut) = utilities::read_body(got.response, MAX_IMAGE_BYTES).await?;
                     if cut {
                         return Err(too_large(got.url.as_str()));

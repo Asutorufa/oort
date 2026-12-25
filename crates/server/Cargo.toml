@@ -77,6 +77,7 @@ tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
 libc = "0.2.191"
 url = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [dev-dependencies]
 reqwest = { workspace = true, features = ["http2", "multipart"] }
