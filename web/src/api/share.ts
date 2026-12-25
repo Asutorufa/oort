@@ -174,6 +174,8 @@ export const share = {
   decode: async (file: Blob | string): Promise<{ bundle: ShareBundle; ignored: string[] }> => (await send("/share/decode", file, "application/octet-stream")).json(),
   /** Puts `bundle` into a picture (base64 PNG). */
   card: async (png: string, bundle: ShareBundle) => (await send("/share/card", JSON.stringify({ png, bundle }), "application/json")).blob(),
+  /** A picture of another site or an attachment as a data URL; `null` when the server cannot read it. */
+  picture: async (url: string) => (await request<{ data_url: string | null }>("POST", "/share/picture", { url })).data_url,
   import: (body: ShareImport, dryRun: boolean) => request<ShareImportReport>("POST", `/share/import?dry_run=${dryRun}`, body),
 };
 

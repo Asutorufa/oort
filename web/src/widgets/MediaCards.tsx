@@ -1,13 +1,30 @@
 /** `media_cards`: pictures with a title and a few words (people, places, works, products). */
 import { motion, useReducedMotion, type Variants } from "motion/react";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { ArrowUpRightIcon } from "../brand/Icons";
 import { Lightbox, type LightboxImage } from "../components/chat/Lightbox";
 import { useT } from "../i18n";
 import { enter, stagger } from "../lib/motion";
+import { portablePicture } from "../lib/share/pictures";
 import { mediaItems, mediaLayout } from "./mediaCards";
 import type { WidgetProps } from "./protocol";
 import { StaticContext, WidgetCard } from "./WidgetCard";
+
+/** In a card that is drawn as a picture: the pictures at `urls` as data URLs, `null` for one that cannot be read. */
+function useCopies(urls: string[] | null): ReadonlyMap<string, string | null> {
+  const [copies, setCopies] = useState<ReadonlyMap<string, string | null>>(new Map());
+  useEffect(() => {
+    let gone = false;
+    for (const url of new Set(urls))
+      void portablePicture(url).then((data) => {
+        if (!gone) setCopies((c) => new Map(c).set(url, data));
+      });
+    return () => {
+      gone = true;
+    };
+  }, [urls]);
+  return copies;
+}
 
 const still: Variants = { hidden: { opacity: 0 }, shown: { opacity: 1 } };
 
@@ -20,7 +37,9 @@ export function MediaCards({ spec }: WidgetProps) {
   // Images that did not load leave no broken frame behind.
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<number | null>(null);
-  const shown = (url?: string) => !!url && !broken.has(url);
+  const wanted = useMemo(() => (picture ? items.flatMap((i) => i.image ?? []) : null), [picture, items]);
+  const copies = useCopies(wanted);
+  const shown = (url?: string) => !!url && !broken.has(url) && copies.get(url) !== null;
   const gallery = useMemo<LightboxImage[]>(
     () => items.flatMap((i) => (i.image && !broken.has(i.image) ? [{ url: i.image, filename: i.title }] : [])),
     [items, broken],
@@ -28,7 +47,7 @@ export function MediaCards({ spec }: WidgetProps) {
 
   return (
     <WidgetCard title={spec.title} kind="media-cards">
-      <motion.ul className={`mcard mcard-${layout}`} variants={stagger}>
+      <motion.ul className={`mcard mcard-${layout}`} variants={stagger} data-pending={wanted?.some((url) => !copies.has(url)) || undefined}>
         {items.map((it, i) => {
           const image = shown(it.image) ? it.image : undefined;
           const overlayBadge = layout === "grid" && Boolean(image) && Boolean(it.badge);
@@ -42,12 +61,10 @@ export function MediaCards({ spec }: WidgetProps) {
                   aria-label={t("widget.media.zoom", { title: it.title })}
                 >
                   <img
-                    src={image}
+                    src={picture ? (copies.get(image) ?? undefined) : image}
                     alt={it.title}
-                    // Out of sight, where pictures of cards are made, a lazy one never loads. One
-                    // another site does not let us copy is left out, like one that is broken.
+                    // Out of sight, where pictures of cards are made, a lazy one never loads.
                     loading={picture ? "eager" : "lazy"}
-                    crossOrigin={picture ? "anonymous" : undefined}
                     decoding="async"
                     referrerPolicy="no-referrer"
                     draggable={false}

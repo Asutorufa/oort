@@ -220,6 +220,14 @@ async fn a_picture_at_a_web_address_travels_along() {
             picture.is_some_and(|r| r.starts_with("data:image/png;base64,")),
             allow_private
         );
+        // The same for a picture of a card, which the browser asks for.
+        let wanted = json!({ "url": format!("{site}/card-{allow_private}.png") });
+        let card = s.ok("POST", "/share/picture", Some(wanted)).await;
+        let data = card["data_url"].as_str();
+        assert_eq!(
+            data.is_some_and(|r| r.starts_with("data:image/png;base64,")),
+            allow_private
+        );
         s.stop().await;
     }
     site_task.abort();

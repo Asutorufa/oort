@@ -304,7 +304,7 @@ async fn import_agent(
         Some(p) => {
             // A picture is only taken from the file itself, never from an address it names.
             let avatar = p.avatar_ref.clone().filter(|r| {
-                p.avatar_kind.as_deref() != Some("image") || super::avatar::importable(r)
+                p.avatar_kind.as_deref() != Some("image") || super::pictures::importable(r)
             });
             BotInput {
                 is_bot: Some(true),

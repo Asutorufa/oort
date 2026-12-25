@@ -12,7 +12,7 @@ use oort_share::schema::{AgentPayload, Meta, ModelHint, Parsed, Payload, Persona
 use oort_share::{ShareBundle, ShareKind, card};
 use serde::{Deserialize, Serialize};
 
-use super::{AppState, avatar, sanitizer};
+use super::{AppState, pictures, sanitizer};
 use crate::api::{ApiError, SessionBot};
 use crate::manager::SessionManager;
 
@@ -106,8 +106,8 @@ async fn agent(
                 display_name: p.bot.display_name.clone().unwrap_or_default(),
                 bio: p.bot.bio.clone(),
                 avatar_kind: p.bot.avatar_kind.clone(),
-                avatar_ref: avatar::portable(m, p).await.filter(|r| {
-                    p.bot.avatar_kind.as_deref() != Some("image") || avatar::importable(r)
+                avatar_ref: pictures::avatar(m, p).await.filter(|r| {
+                    p.bot.avatar_kind.as_deref() != Some("image") || pictures::importable(r)
                 }),
                 memory_scope: p.bot.memory_scope.as_str().into(),
                 allowed_tools: p.bot.allowed_tools.clone(),
@@ -126,7 +126,7 @@ pub(super) async fn session_bot(m: &SessionManager, meta: &oort_agent::SessionMe
     Some(Bot {
         name: shown.unwrap_or(bot.name),
         avatar_kind: bot.avatar_kind,
-        avatar_ref: avatar::portable(m, &p).await,
+        avatar_ref: pictures::avatar(m, &p).await,
     })
 }
 

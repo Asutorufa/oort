@@ -2,6 +2,7 @@
 import type { CanvasThemeTokens } from "../../components/canvas/srcdoc";
 import { token, type Mode } from "../../theme/ThemeProvider";
 import { CAPTURE_REQUEST, CAPTURE_RESULT, withCaptureScript } from "./captureScript";
+import { portablePicture } from "./pictures";
 import { encodePng } from "./png";
 import { fitScale, maxHeight, PNG_SCALE, stripScale } from "./scale";
 
@@ -216,7 +217,9 @@ function paintSliders(el: HTMLElement) {
 }
 
 /** How long a card waits for a picture in it. */
-const LOAD_MS = 8000;
+const LOAD_MS = 15_000;
+/** What only another site has. `false`: read it as usual. */
+const fetchFn = async (url: string) => (/^https?:/i.test(url) && !url.startsWith(window.location.origin) && (await portablePicture(url))) || false;
 const skipHidden = (el: Node) => !(el instanceof Element && el.hasAttribute("data-share-skip"));
 
 /** An element of the app as a PNG. */
@@ -224,14 +227,14 @@ export async function captureElement(el: HTMLElement, background?: string): Prom
   const { domToBlob } = await import("modern-screenshot");
   const { width, height } = el.getBoundingClientRect();
   const scale = fitScale(width, height);
-  const blob = await domToBlob(el, { scale, type: "image/png", backgroundColor: background ?? null, filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS });
+  const blob = await domToBlob(el, { scale, type: "image/png", backgroundColor: background ?? null, filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS, fetchFn });
   return { blob, width, height, scale };
 }
 
 /** An element of the app as one SVG that needs nothing else. */
 export async function elementToSvg(el: HTMLElement): Promise<string> {
   const { domToForeignObjectSvg } = await import("modern-screenshot");
-  const svg = await domToForeignObjectSvg(el, { filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS });
+  const svg = await domToForeignObjectSvg(el, { filter: skipHidden, onCloneEachNode: paintSliders(el), timeout: LOAD_MS, fetchFn });
   return new XMLSerializer().serializeToString(svg);
 }
 

@@ -6,6 +6,7 @@
 //! - `POST /api/share/decode` — a share file or a PNG card, checked
 //! - `POST /api/share/card` — a picture and a share file → a PNG card
 //! - `POST /api/share/import?dry_run=true` — what importing would do, or doing it
+//! - `POST /api/share/picture` — a picture of a card at a web address, for the browser to draw
 //! - `/api/shares`, `/s/{token}` — read-only links (see [`links`])
 //!
 //! A source is named, never sent: conversations and canvases are read here and cleaned again on
@@ -32,10 +33,10 @@ use crate::export_md::content_disposition;
 use crate::manager::SessionManager;
 use crate::manager::private::reject_private;
 
-mod avatar;
 mod bundles;
 mod import;
 pub(crate) mod links;
+mod pictures;
 
 /// Pictures drawn by the client travel with the request.
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
@@ -55,6 +56,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/share/decode", post(bundles::decode).layer(large()))
         .route("/share/card", post(bundles::card).layer(large()))
         .route("/share/import", post(import::import))
+        .route("/share/picture", post(pictures::picture))
         .route(
             "/shares",
             get(links::list).post(links::create).layer(large()),
