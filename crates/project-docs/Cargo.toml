@@ -12,7 +12,7 @@ oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
 oort-storage = { path = "../storage" }
 oort-tools = { path = "../tools" }
-pdf-extract = "0.12"
+pdf_oxide = { version = "0.3.81", default-features = false, features = ["legacy-crypto"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11"
