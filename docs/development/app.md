@@ -54,7 +54,9 @@ cd web && npm run build && cd .. && cargo run -p oort-server -- --web-dist web/d
 
 `make build-release` builds `web/dist` and compiles it into `target/release/oort-server` (Cargo feature `embed-web`). The UI is chosen at startup: `--web-dist` if given, else the embedded copy, else none (API only).
 
-The feature is off by default, so `cargo test` and backend work need no frontend build. Its handler tests run with `cargo test -p oort-server --features embed-web` after `web/dist` exists. Debug builds with the feature read `web/dist` from disk; only release builds embed it.
+The feature is off by default, so `cargo test` and backend work need no frontend build. Its handler tests run with `cargo test -p oort-server --features embed-web` after `web/dist` exists. Debug builds with the feature read `web/dist` from disk; only release builds embed it, so add `--release` to test the packed files too.
+
+`crates/server/build.rs` packs the files with gzip at build time, and a client that accepts gzip gets those bytes as they are. Others (`curl` without `--compressed`) get the file unpacked on request. It is gzip and not brotli because browsers accept brotli only over HTTPS and on localhost, while the server also answers plain HTTP on the LAN.
 
 ## Server configuration (command-line flags)
 

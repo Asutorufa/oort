@@ -16,7 +16,7 @@ path = "src/main.rs"
 [features]
 default = []
 # Builds `web/dist` into the binary; it must exist at compile time.
-embed-web = ["dep:rust-embed", "dep:mime_guess"]
+embed-web = ["dep:flate2", "dep:mime_guess", "dep:sha2"]
 # Optional native system tray icon (ksni on Linux, tray-icon + muda on macOS/Windows).
 tray = ["oort-tray/tray"]
 # Optional local ONNX safety classifier (`OnnxLocalReviewer`) for zero-token tool approval.
@@ -61,7 +61,6 @@ mime_guess = { version = "2", optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["multipart"] }
-rust-embed = { version = "8", features = ["compression"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_json_path = { workspace = true }
@@ -78,6 +77,11 @@ uuid = { workspace = true }
 libc = "0.2.191"
 url = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+
+# Only for `embed-web`: `build.rs` packs `web/dist`.
+[build-dependencies]
+flate2 = { version = "1", optional = true }
+sha2 = { version = "0.11", optional = true }
 
 [dev-dependencies]
 reqwest = { workspace = true, features = ["http2", "multipart"] }
