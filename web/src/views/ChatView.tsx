@@ -97,7 +97,10 @@ export function ChatView({
   // The same conversation goes on in a chat just made here, or in another branch: no sliding away.
   const created = useRef<string | null>(null);
   const goesOn = wanted !== null && (created.current === wanted || pendingBranchJump?.sessionId === wanted);
-  const { id: selected, isPrivate } = useChatSlide({ id: wanted, isPrivate: wantsPrivate }, order, !visible || goesOn);
+  // Another chat picked on another page: it slides in with this page, and must not slide within it too.
+  const seen = useRef(visible);
+  const { id: selected, isPrivate } = useChatSlide({ id: wanted, isPrivate: wantsPrivate }, order, !visible || !seen.current || goesOn);
+  useEffect(() => void (seen.current = visible), [visible]);
   useEffect(() => {
     if (created.current === selected) created.current = null; // Only the first time.
     if (!selected || selected === "new") {

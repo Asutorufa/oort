@@ -33,7 +33,7 @@ export function EverydayNav({ active, onNavigate }: { active: View; onNavigate?:
             onClick={onNavigate}
           >
             {/* One shared highlight glides to the active entry (reduced motion: motion jumps it). */}
-            {on && <motion.span layoutId="ev-nav-active" className="ev-nav-active" transition={glide} aria-hidden="true" />}
+            {on && <motion.span layoutId="ev-nav-active" layoutDependency={null} className="ev-nav-active" transition={glide} aria-hidden="true" />}
             <Icon size={15} />
             <span>{t(label)}</span>
           </a>

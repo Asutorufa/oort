@@ -329,7 +329,8 @@ export function Sidebar({
         }}
         title={s.title || t("common.untitled")}
       >
-        {isSelected && <motion.span layoutId={`sidebar-conv-active-${groupMode}`} className="nav-highlight" transition={glide} />}
+        {/* It only moves when another row takes it over: no measuring each time the list renders. */}
+        {isSelected && <motion.span layoutId={`sidebar-conv-active-${groupMode}`} layoutDependency={null} className="nav-highlight" transition={glide} />}
         {s.failed ? (
           <span className="dot error" title={t("sidebar.failed")} />
         ) : s.status === "running" ? (
@@ -606,6 +607,7 @@ export function Sidebar({
                 {groupMode === m && (
                   <motion.span
                     layoutId="sidebar-group-pill"
+                    layoutDependency={null}
                     className="sb-group-pill"
                     transition={reduced ? { duration: 0 } : glide}
                   />

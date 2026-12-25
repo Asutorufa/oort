@@ -1,5 +1,5 @@
-import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "motion/react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { ExportDialogHost } from "./components/chat/ExportDialog";
@@ -25,6 +25,11 @@ import { BotRosterView } from "./views/bots/BotRosterView";
 import { FirstRunChoice } from "./components/onboarding/FirstRunChoice";
 import { hydrateUiMode, useSimplified, useUiMode } from "./lib/uiMode";
 import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
+
+// Every change of the shell renders it: the sidebar's list, a slide that ends. Not these pages with it.
+const MissionControl = memo(MissionControlView);
+const ConnectApps = memo(ConnectAppsView);
+const BotRoster = memo(BotRosterView);
 
 /**
  * Oort shell: the conversation sidebar and the chat, with settings as a full-viewport page below
@@ -73,9 +78,15 @@ export function App() {
   const shellMain = isMainView(shellView) ? shellView : null;
   const pageAt = shellMain ? SHELL_PAGES.indexOf(shellMain) : 0;
   const slide = useSlide(pageAt, settingsOpen);
-  const shellAway = useAway(settingsOpen);
-  const chatAway = useAway(shellMain !== null, slide.instant);
-  const shownMain = shellAway.gone ? null : shellMain;
+  const shell = useRef<HTMLDivElement>(null);
+  const chatPane = useRef<HTMLDivElement>(null);
+  const shellGone = useAway(shell, settingsOpen);
+  const chatGone = useAway(chatPane, shellMain !== null, slide.instant);
+  const shownMain = shellGone ? null : shellMain;
+  // Menus of the chat live in portals and would stay open over the page that covers it.
+  useLayoutEffect(() => {
+    if (shellMain) window.dispatchEvent(new Event(CLOSE_POPOVERS));
+  }, [shellMain]);
 
   const listed = inPrivate.current ? null : chatId.current;
   const list = useSidebarSessions(listed, simplified);
@@ -156,7 +167,6 @@ export function App() {
   }, []);
 
   // The chat is inert while covered; remember the focused control (the composer) and give it back.
-  const shell = useRef<HTMLDivElement>(null);
   const focused = useRef<HTMLElement | null>(null);
   // Layout effect: runs before the settings overlay takes focus in its own effect.
   useLayoutEffect(() => {
@@ -272,7 +282,7 @@ export function App() {
 
   return (
     <>
-      <motion.div className="app" ref={shell} {...shellAway.slide}>
+      <div className="app" ref={shell}>
         <Sidebar
           selected={listed}
           privateActive={view === "private"}
@@ -289,7 +299,7 @@ export function App() {
         />
         <main className="view">
           {/* The chat stays mounted: the stream, the scroll position and the draft survive a visit elsewhere. */}
-          <motion.div className={`view-pane chat-pane ${chatAway.gone ? "gone" : ""}`} inert={shellMain !== null} {...chatAway.slide}>
+          <div ref={chatPane} className={`view-pane chat-pane ${chatGone ? "gone" : ""}`} inert={shellMain !== null}>
             <ChatView
               selected={inPrivate.current ? privateChat : chatId.current}
               isPrivate={inPrivate.current}
@@ -301,18 +311,18 @@ export function App() {
               onRightPaneChange={setRightPaneOpen}
               onWorkbenchMaximizeChange={setWorkbenchMaximized}
             />
-          </motion.div>
+          </div>
           <AnimatePresence initial={false} custom={slide}>
             {shownMain && (
               <PagerPane key={shownMain} at={pageAt} slide={slide} className="view-pane">
-                {shownMain === "mission" && <MissionControlView visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
-                {shownMain === "apps" && <ConnectAppsView id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
-                {shownMain === "bots" && <BotRosterView id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+                {shownMain === "mission" && <MissionControl visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+                {shownMain === "apps" && <ConnectApps id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+                {shownMain === "bots" && <BotRoster id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
               </PagerPane>
             )}
           </AnimatePresence>
         </main>
-      </motion.div>
+      </div>
       <AnimatePresence initial={false}>{!isChatView(view) && !isMainView(view) && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
       <FirstRunChoice />
       <AnimatePresence>

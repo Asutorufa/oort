@@ -89,7 +89,11 @@ svg.spinner { display: block; flex: none; }
 /* The padding is the pane's, so the cards keep a gap between them while they slide. */
 .view-pane { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 8px 0; }
 .view-pane > * { flex: 1; min-height: 0; }
-.view-pane.gone { display: none; }
+/* Out of the frame for good. Not `display: none`: coming back, the whole chat would be laid out again
+   and its entrance animations would play again. What is skipped keeps its layout, scrolling and
+   animations, takes no part in rendering, and cannot be focused or found. */
+.view-pane.gone { content-visibility: hidden; }
+@supports not (content-visibility: hidden) { .view-pane.gone { visibility: hidden; } }
 /* The floating cards: the conversation and, beside it, the inspector. */
 .chat-main, .chat-loading, .welcome { margin-right: 8px; }
 .chat-main, .chat-loading, .welcome, .inspector { overflow: hidden; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 16px; box-shadow: var(--shadow-canvas); }
