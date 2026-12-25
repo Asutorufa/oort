@@ -271,7 +271,7 @@ export function App() {
       }
       if (settingsOpen && !e.defaultPrevented) {
         // An open dropdown or dialog takes Esc first.
-        if (!document.querySelector(".pop, .settings .modal-backdrop, .share-host .modal-backdrop")) {
+        if (!document.querySelector(".pop, .lightbox, .settings .modal-backdrop, .share-host .modal-backdrop")) {
           closeSettings();
           return;
         }

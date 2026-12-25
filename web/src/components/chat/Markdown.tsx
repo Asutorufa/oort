@@ -7,7 +7,9 @@ import remarkGfm from "remark-gfm";
 import { copyText } from "../common";
 import { prepareMath } from "./mathPrep";
 import { MermaidBlock } from "./MermaidBlock";
+import { Lightbox, useLightboxGallery } from "./Lightbox";
 import { useT } from "../../i18n";
+import { imageName } from "../../lib/markdownImages";
 import { useOpenInCanvas } from "../canvas/context";
 import type { CanvasKind } from "../canvas/model";
 import { renderHast, useHighlighter } from "../workspace/workbench/highlighter";
@@ -123,9 +125,42 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?:
   );
 }
 
+const InLink = createContext(false);
+
+/** A click shows it large, with the other images of the chat if it is one of them. In a link it follows the link. */
+function MarkdownImage({ node: _node, src, alt = "", ...rest }: ComponentProps<"img"> & { node?: HastNode }) {
+  const t = useT();
+  const openInGallery = useLightboxGallery();
+  const [open, setOpen] = useState<number | null>(null);
+  const linked = useContext(InLink);
+  const image = <img {...rest} src={src} alt={alt} />;
+  if (linked || !src) return image;
+  const filename = imageName({ url: src, alt });
+  return (
+    <>
+      <button
+        type="button"
+        className="md-image"
+        aria-label={t("image.open", { name: filename ?? t("image.alt") })}
+        onClick={() => {
+          if (!openInGallery?.(src)) setOpen(0);
+        }}
+      >
+        {image}
+      </button>
+      <Lightbox images={[{ url: src, filename }]} index={open} onIndex={setOpen} />
+    </>
+  );
+}
+
 const components = {
   pre: CodeBlock,
-  a: (props: ComponentProps<"a">) => <a {...props} target="_blank" rel="noreferrer noopener" />,
+  img: MarkdownImage,
+  a: ({ children, ...rest }: ComponentProps<"a">) => (
+    <a {...rest} target="_blank" rel="noreferrer noopener">
+      <InLink.Provider value={true}>{children}</InLink.Provider>
+    </a>
+  ),
   table: ({ children, ...rest }: ComponentProps<"table">) => (
     <div className="md-table-wrap">
       <table {...rest}>{children}</table>

@@ -115,6 +115,10 @@ The chat behind a page is skipped (`content-visibility: hidden`), not removed fr
 
 A page stays mounted while it slides out, so an effect that corrects the route must first check that the address is still its own (as `useAutoSelect` does), and a page's window-level shortcuts must stop with `usePagePresent`.
 
+## Images in Markdown
+
+An image in Markdown (`![alt](url)`) is as wide as the text at most (`.markdown img` in `styles/message.css`, which shared pages use too) and opens in the `Lightbox` with a click or the keyboard. In a chat it opens among the other images of the thread: `Thread` collects those of the answers with `markdownImages` (`lib/markdownImages.ts`), a small scan, since the Markdown parser is a chunk of its own. One the gallery does not have (an answer still being written, a reference-style image, a skill, a side question) opens alone. An image in a link follows the link. A layer that takes Escape in the capture phase must leave it to the image while `lightboxOpen()`.
+
 ## Composer toolbar
 
 New and existing chats share one row (`components/chat/Composer.tsx`): `+` (`ComposerAddMenu`: attach, stickers, Plan mode), pills for what differs from the default (`StatePill`: Plan, a picked preset; a click undoes it) and the settings popover (`ComposerSettings`: preset, tools, web search, approval) on the left; the model (`ModelPicker` / `ModelMenu`: provider or external agent, model, thinking level), voice and send on the right. A new option becomes a section of the settings popover, not a button in the row.
