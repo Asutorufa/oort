@@ -184,9 +184,11 @@
 .sticker-lightbox-media { display: flex; align-items: center; justify-content: center; max-width: 100%; }
 .sticker-lightbox-nav {
   position: absolute; top: 50%; transform: translateY(-50%);
-  width: 34px; height: 34px; border-radius: 999px;
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; line-height: 0;
   background: rgba(17, 17, 17, 0.55); color: #fff;
 }
+.sticker-lightbox-nav svg { display: block; flex: none; }
 .sticker-lightbox-nav:hover:not(:disabled) { background: rgba(17, 17, 17, 0.8); color: #fff; }
 .sticker-lightbox-nav:disabled { opacity: 0.25; }
 .sticker-lightbox-nav.prev { left: 10px; }
