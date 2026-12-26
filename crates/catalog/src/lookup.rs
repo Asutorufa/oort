@@ -103,6 +103,18 @@ impl Catalog {
             .map(|m| m.limit)
     }
 
+    /// Whether `model` accepts image inputs; `None` when the model or its modalities are unknown.
+    pub fn supports_vision(&self, provider: Option<&str>, model: &str) -> Option<bool> {
+        let m = provider
+            .and_then(|p| self.model(p, model).or_else(|| self.retired(p, model)))
+            .or_else(|| self.by_maker(model))?;
+        let mods = m.modalities.as_ref()?;
+        if mods.input.is_empty() {
+            return None;
+        }
+        Some(mods.input.iter().any(|x| x.eq_ignore_ascii_case("image")))
+    }
+
     /// What `model` can be asked about thinking; `None` when that is not known.
     pub fn thinking(&self, provider: Option<&str>, model: &str) -> Option<ThinkingSupport> {
         let support = |m: &Model| m.reasoning_options.as_deref().map(ThinkingSupport::of);

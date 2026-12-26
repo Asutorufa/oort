@@ -38,6 +38,7 @@ pub(crate) fn routes() -> Router<AppState> {
             axum::routing::patch(patch_pack).delete(delete_pack),
         )
         .route("/stickers/packs/{pack}/export", get(export))
+        .route("/stickers/packs/{pack}/sync", post(sync_telegram))
         .route(
             "/stickers/packs/{pack}/tag",
             post(tag).layer(DefaultBodyLimit::max(10 * 1024 * 1024)),
@@ -256,6 +257,84 @@ async fn import_telegram(
     let stored = s.store.put_sticker_pack(new, req.replace).await?;
     s.invalidate();
     Ok(Json(stored))
+}
+
+#[derive(Deserialize, Default)]
+struct TelegramSync {
+    /// Optional override or initial link for legacy packs without a saved `telegram_set`.
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    token: Option<String>,
+    #[serde(default)]
+    save_token: bool,
+}
+
+#[derive(Serialize)]
+struct TelegramSyncResult {
+    pack: StickerPack,
+    added: usize,
+    removed: usize,
+}
+
+async fn sync_telegram(
+    State(m): State<AppState>,
+    Path(pack_id): Path<String>,
+    body: Bytes,
+) -> ApiResult<TelegramSyncResult> {
+    let req: TelegramSync = crate::routes::optional_body(&body)?;
+    let s = &m.registry().stickers;
+    let catalog = s.catalog().await?;
+    let existing = catalog
+        .pack(&pack_id)
+        .ok_or_else(|| ApiError::NotFound(format!("sticker pack {pack_id}")))?
+        .clone();
+    if existing.builtin || existing.plugin_id.is_some() {
+        return Err(ApiError::BadRequest(
+            "built-in and plugin packs cannot be synced from Telegram".into(),
+        ));
+    }
+    let set_ref = req
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .or(existing.telegram_set.as_deref())
+        .ok_or_else(|| {
+            ApiError::BadRequest(
+                "this pack has no saved Telegram set name; provide its t.me/addstickers/… link"
+                    .into(),
+            )
+        })?
+        .to_string();
+    let old_ids: std::collections::HashSet<String> = catalog
+        .stickers
+        .iter()
+        .filter(|st| st.pack_id == pack_id)
+        .map(|st| st.id.clone())
+        .collect();
+    let mut new = s
+        .fetch_telegram(&set_ref, req.token.as_deref(), req.save_token)
+        .await?;
+    new.id = pack_id.clone();
+    let new_ids: std::collections::HashSet<&str> =
+        new.stickers.iter().map(|st| st.id.as_str()).collect();
+    let added = new
+        .stickers
+        .iter()
+        .filter(|st| !old_ids.contains(&st.id))
+        .count();
+    let removed = old_ids
+        .iter()
+        .filter(|id| !new_ids.contains(id.as_str()))
+        .count();
+    let pack = s.store.put_sticker_pack(new, true).await?;
+    s.invalidate();
+    Ok(Json(TelegramSyncResult {
+        pack,
+        added,
+        removed,
+    }))
 }
 
 async fn export(

@@ -477,6 +477,7 @@ fn from_manifest(
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "1".into()),
         builtin: false,
+        telegram_set: None,
         stickers,
     })
 }
@@ -531,6 +532,7 @@ fn from_files(entries: Vec<Entry>, fallback_name: &str) -> Result<NewStickerPack
         name: stem(name).to_string(),
         version: "1".into(),
         builtin: false,
+        telegram_set: None,
         stickers,
     })
 }
@@ -734,6 +736,7 @@ file = "7.png"
             version: "1".into(),
             builtin: false,
             plugin_id: None,
+            telegram_set: None,
             available: true,
             enabled: true,
             ai_enabled: false,

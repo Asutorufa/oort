@@ -710,6 +710,7 @@ async fn sticker_packs_store_search_and_replace() {
         name: "Oort Basic".into(),
         version: "1".into(),
         builtin: true,
+        telegram_set: None,
         stickers: vec![stickers::NewSticker {
             bytes: None,
             ..new_sticker("wave", "Hi", "👋", &["greeting"])
@@ -737,6 +738,7 @@ async fn sticker_packs_store_search_and_replace() {
         name: "Cat Memes".into(),
         version: "1".into(),
         builtin: false,
+        telegram_set: None,
         stickers: vec![
             new_sticker("side_eye", "呆れ", "😒", &["呆れ", "ツッコミ"]),
             new_sticker("party", "Celebrate", "🎉", &["celebration", "success"]),

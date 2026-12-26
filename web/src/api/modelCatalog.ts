@@ -41,6 +41,7 @@ export interface ThinkingInfo {
 export interface ModelInfo {
   context_window: number | null;
   max_output_tokens: number | null;
+  supports_vision?: boolean | null;
   thinking: ThinkingInfo;
 }
 

@@ -199,6 +199,7 @@ pub async fn fetch(api: &str, token: &str, name: &str) -> Result<NewStickerPack,
         name: set.title,
         version: "1".into(),
         builtin: false,
+        telegram_set: Some(set.name),
         stickers,
     })
 }
