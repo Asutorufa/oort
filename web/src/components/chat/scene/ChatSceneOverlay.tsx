@@ -1,8 +1,11 @@
 import { useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { presets } from "../../../api";
+import type { SessionBot } from "../../../api/types";
 import { useI18n } from "../../../i18n";
 import { token, useTheme } from "../../../theme/ThemeProvider";
 import { checkHotspots, velocity, type Hotspot, type PointerAt, type ToScene } from "./bridge";
+import { castImage, castOf, type Cast } from "./cast";
 import { loadScene } from "./page";
 import { useScenePreference } from "./preference";
 import { pickScene, sceneFor, type BuiltinId, type Scene, type ScenePreference } from "./scenes";
@@ -12,8 +15,8 @@ import { useScenes } from "./usePluginScenes";
 const UNLOAD_MS = 60_000;
 
 interface Props {
-  /** The scene of the bot the chat is with, if it has its own. */
-  own?: string;
+  /** The bot the chat is with. */
+  bot?: SessionBot;
   /** The chat is on screen, not behind the settings or another view. */
   visible: boolean;
   /** Something waits for the user's decision. */
@@ -28,9 +31,9 @@ interface Props {
  * what lies below it is what a click reaches. That is why it goes away while something waits for
  * approval: nothing may be drawn over that. The app decides all of this; `pause` is only a hint.
  */
-export function ChatSceneOverlay({ own, visible, pending, busy, sent }: Props) {
+export function ChatSceneOverlay({ bot, visible, pending, busy, sent }: Props) {
   const reduced = useReducedMotion();
-  const preference = sceneFor(own, useScenePreference());
+  const preference = sceneFor(bot?.chat_scene, useScenePreference());
   const [hidden, setHidden] = useState(document.hidden);
   useEffect(() => {
     const update = () => setHidden(document.hidden);
@@ -46,16 +49,41 @@ export function ChatSceneOverlay({ own, visible, pending, busy, sent }: Props) {
   }, [paused]);
 
   if (preference === "off" || reduced || pending || away) return null;
-  return <Chosen preference={preference} paused={paused} busy={busy} sent={sent} />;
+  const stage = { paused, busy, sent };
+  return preference === "own" ? bot && <Own bot={bot} {...stage} /> : <Chosen preference={preference} {...stage} />;
 }
 
-function Chosen({ preference, ...stage }: { preference: ScenePreference; paused: boolean; busy: boolean; sent: number }) {
+interface StageProps {
+  paused: boolean;
+  busy: boolean;
+  sent: number;
+}
+
+/** The scene that is about the bot: the page it made, else the one every bot has. */
+function Own({ bot, ...stage }: { bot: SessionBot } & StageProps) {
+  const made = bot.scene_page;
+  const scene = useMemo((): Scene => ({ id: "own", page: made === undefined ? undefined : { url: presets.sceneUrl(bot.id, made), name: "own" } }), [bot.id, made]);
+  // A session is read again and again; its bot is mostly the same.
+  const { id, name, display_name, avatar_kind, avatar_ref } = bot;
+  const [cast, setCast] = useState<Cast | null>(null);
+  useEffect(() => {
+    let active = true;
+    const who = { id, name, display_name, avatar_kind, avatar_ref };
+    void castImage(who).then((image) => active && setCast({ ...castOf(who), ...(image && { image }) }));
+    return () => {
+      active = false;
+    };
+  }, [id, name, display_name, avatar_kind, avatar_ref]);
+  return cast && <Stage key={made} scene={scene} cast={cast} {...stage} />;
+}
+
+function Chosen({ preference, ...stage }: { preference: ScenePreference } & StageProps) {
   const { scenes, version } = useScenes();
   const scene = scenes && pickScene(preference, new Date(), scenes);
-  return scene && <Stage key={scene.plugin ? `${scene.id} ${version}` : scene.id} scene={scene} {...stage} />;
+  return scene && <Stage key={scene.page ? `${scene.id} ${version}` : scene.id} scene={scene} {...stage} />;
 }
 
-function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; busy: boolean; sent: number }) {
+function Stage({ scene, cast, paused, busy, sent }: { scene: Scene; cast?: Cast } & StageProps) {
   const { locale } = useI18n();
   const { mode, theme, surface } = useTheme();
   const root = useRef<HTMLDivElement>(null);
@@ -66,10 +94,10 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
   const [hotspots, setHotspots] = useState<Hotspot[]>([]);
 
   useEffect(() => {
-    if (scene.plugin) return;
+    if (scene.page) return;
     let active = true;
     // Decoration: without it the chat is as before.
-    loadScene(scene.id as BuiltinId).then((page) => active && setHtml(page), () => {});
+    loadScene(scene.id as BuiltinId | "own").then((page) => active && setHtml(page), () => {});
     return () => {
       active = false;
     };
@@ -105,6 +133,7 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
         dock: { x: box.left - at.left, y: top - at.top, w: box.width, h: box.bottom - top, radius: parseFloat(getComputedStyle(dock).borderTopLeftRadius) || 0 },
         theme: { mode, accent: token("--accent", mode, theme), bgCanvas: token("--bg-canvas", mode, theme), bgElevated: token("--bg-elevated", mode, theme) },
         lang: locale,
+        ...(cast && { bot: cast }),
       });
     };
     // Once the colors of a new theme are in place; the observer also calls it at the start.
@@ -115,7 +144,7 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
       cancelAnimationFrame(raf);
       sizes.disconnect();
     };
-  }, [ready, post, mode, theme, surface, locale]);
+  }, [ready, post, mode, theme, surface, locale, cast]);
 
   useEffect(() => {
     if (ready) post({ type: "pause", paused });
@@ -161,8 +190,8 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
   return (
     <div ref={root} className="chat-scene">
       {/* `inert`: a page in a frame can take the focus, and would then get what is typed. */}
-      {(scene.plugin || html !== null) && (
-        <iframe ref={frame} inert className={ready ? "ready" : undefined} title={scene.plugin?.name ?? scene.id} aria-hidden="true" tabIndex={-1} sandbox="allow-scripts" referrerPolicy="no-referrer" {...(scene.plugin ? { src: scene.plugin.url } : { srcDoc: html! })} />
+      {(scene.page || html !== null) && (
+        <iframe ref={frame} inert className={ready ? "ready" : undefined} title={scene.page?.name ?? scene.id} aria-hidden="true" tabIndex={-1} sandbox="allow-scripts" referrerPolicy="no-referrer" {...(scene.page ? { src: scene.page.url } : { srcDoc: html! })} />
       )}
       {hotspots.map((h) => (
         <button

@@ -12,7 +12,7 @@ export function useSceneChoices(chosen: ScenePreference | null): Choice<ScenePre
     { id: "off", label: t("scene.off"), swatch: "off" },
     { id: "auto", label: t("scene.auto"), swatch: "auto" },
     ...SCENES.map(({ id }) => ({ id, label: t(`scene.${id}`), swatch: id })),
-    ...(scenes ?? []).flatMap(({ id, plugin }) => (plugin ? [{ id, label: plugin.name, swatch: "plugin", title: id.slice("plugin:".length) }] : [])),
+    ...(scenes ?? []).flatMap(({ id, page }) => (page && id !== "own" ? [{ id, label: page.name, swatch: "plugin", title: id.slice("plugin:".length) }] : [])),
   ];
   // It comes back with its plugin.
   if (scenes && chosen && isPluginScene(chosen) && !choices.some((c) => c.id === chosen)) {

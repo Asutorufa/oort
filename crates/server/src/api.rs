@@ -346,6 +346,9 @@ pub struct SessionBot {
     pub accent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_scene: Option<String>,
+    /// It made its `own` scene itself (`GET /api/presets/{id}/scene`). Another number: another page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_page: Option<i64>,
 }
 
 impl SessionBot {
@@ -359,6 +362,7 @@ impl SessionBot {
             avatar_ref: p.bot.avatar_ref.clone(),
             accent: p.bot.accent.clone(),
             chat_scene: p.bot.chat_scene.clone(),
+            scene_page: p.bot.scene_html.is_some().then_some(p.updated_at),
         })
     }
 

@@ -326,6 +326,7 @@ async fn a_bot_travels_without_secrets_and_asks_for_what_it_gets() {
                 "mcp_server_ids": [calendar], "approval_policy": "auto_all",
                 "is_bot": true, "display_name": "Mia", "avatar_kind": "emoji", "avatar_ref": "🍜",
                 "accent": "terracotta", "chat_scene": "plugin:oort-rainy-day/rain",
+                "scene_html": "<script>own-scene()</script>",
             })),
         )
         .await;
@@ -340,6 +341,7 @@ async fn a_bot_travels_without_secrets_and_asks_for_what_it_gets() {
         KEY,
         &*ws.to_string_lossy(),
         "mcp-token",
+        "own-scene",
         claude.as_str(),
         "127.0.0.1",
     ] {

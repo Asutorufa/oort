@@ -100,6 +100,7 @@ async fn config_crud_and_reference_checks() {
             sort_order: 2,
             accent: Some("terracotta".into()),
             chat_scene: Some("plugin:oort-rainy-day/rain".into()),
+            scene_html: Some("<p>rain</p>".into()),
             pending_review: Some(serde_json::json!({ "bio": "proposed" })),
         },
         created_at: 1,

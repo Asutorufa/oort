@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { checkHotspots, MAX_HOTSPOT_SIDE, MAX_HOTSPOTS, velocity } from "./bridge.ts";
+import { castOf } from "./cast.ts";
 import { allScenes, inSeason, parsePreference, pickScene, sceneFor, SCENES, type Scene } from "./scenes.ts";
 
 const on = (month: number, date: number) => new Date(2026, month - 1, date, 12);
@@ -29,6 +30,7 @@ describe("seasons", () => {
 
 describe("sceneFor", () => {
   it("lets a bot have its own scene, or none", () => {
+    assert.equal(sceneFor("own", "off"), "own");
     assert.equal(sceneFor("winter-snow", "off"), "winter-snow");
     assert.equal(sceneFor("off", "auto"), "off");
     assert.equal(sceneFor("plugin:oort-rainy-day/rain", "auto"), "plugin:oort-rainy-day/rain");
@@ -37,6 +39,21 @@ describe("sceneFor", () => {
   it("follows the user where the bot has none", () => {
     for (const none of [undefined, null, ""]) assert.equal(sceneFor(none, "auto"), "auto");
     assert.equal(sceneFor("gone-scene", "auto"), "off");
+  });
+});
+
+describe("castOf", () => {
+  const mia = { id: "a1", name: "mia", display_name: "Mia", avatar_kind: "emoji", avatar_ref: "🌿" };
+
+  it("gives a bot its face", () => {
+    assert.equal(castOf(mia).face, "🌿");
+    assert.equal(castOf({ ...mia, avatar_kind: "icon", avatar_ref: "calendar" }).face, "📅");
+    for (const plain of [{ avatar_kind: "image", avatar_ref: "/api/x" }, { avatar_kind: "icon", avatar_ref: "gone" }, { avatar_ref: null }]) assert.equal(castOf({ ...mia, ...plain }).face, "M");
+  });
+
+  it("knows a bot by its id, whatever it is called", () => {
+    assert.equal(castOf(mia).seed, castOf({ ...mia, display_name: "Leo" }).seed);
+    assert.notEqual(castOf(mia).seed, castOf({ ...mia, id: "a2" }).seed);
   });
 });
 
@@ -72,7 +89,7 @@ describe("scenes of plugins", () => {
   it("can be chosen, and are saved also while their plugin is off", () => {
     const saved = parsePreference("plugin:weather/rain");
     assert.equal(saved, "plugin:weather/rain");
-    assert.deepEqual(pickScene(saved, on(1, 1), allScenes([rain], url))?.plugin, { url: "/weather/rain", name: "Rain" });
+    assert.deepEqual(pickScene(saved, on(1, 1), allScenes([rain], url))?.page, { url: "/weather/rain", name: "Rain" });
     assert.equal(pickScene(saved, on(1, 1), allScenes([], url)), null);
   });
 

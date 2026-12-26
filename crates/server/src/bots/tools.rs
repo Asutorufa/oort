@@ -91,6 +91,7 @@ fn bot_json(p: &PresetRecord, servers: &[McpServerRecord]) -> Value {
         "allowed_mcp_servers": p.bot.allowed_mcp_servers.as_ref().map(|ids| ids.iter().map(name_of).collect::<Vec<_>>()),
         "accent": p.bot.accent,
         "chat_scene": p.bot.chat_scene,
+        "scene_html": p.bot.scene_html,
         "status": status(p),
     })
 }
@@ -151,7 +152,10 @@ impl Tool for GetBot {
              setting) before proposing a targeted change with save_bot.",
             json!({
                 "type": "object",
-                "properties": { "bot_id": { "type": "string" } },
+                "properties": {
+                    "bot_id": { "type": "string" },
+                    "include_scene": { "type": "boolean", "description": "Give the whole scene_html, not only its size" },
+                },
                 "required": ["bot_id"],
             }),
         )
@@ -198,9 +202,16 @@ impl LocalTool for GetBot {
         let servers = reg.config.list_mcp_servers().await.map_err(failed)?;
         let mut out = bot_json(&p, &servers);
         summarize_image_avatar(&mut out, &p.id);
+        let whole = args.get("include_scene").and_then(Value::as_bool) == Some(true);
+        if !whole {
+            super::look::summarize_page(&mut out);
+        }
         if let Some(r) = &p.bot.pending_review {
             let mut pr = r.clone();
             summarize_image_avatar(&mut pr, &p.id);
+            if !whole {
+                super::look::summarize_page(&mut pr);
+            }
             out["pending_review"] = pr;
         }
         Ok(ToolOutput::ok(out.to_string()))
@@ -661,6 +672,12 @@ pub async fn preview(reg: &Registry, tool: &str, args: &Value) -> Option<Value> 
         "accent": p.new.bot.accent,
         "old_accent": p.old.as_ref().and_then(|o| o.bot.accent.as_ref()),
         "chat_scene": p.new.bot.chat_scene,
+        // Only a page that changes: the user can read what would run.
+        "scene_html": p.new.bot.scene_html.as_ref().filter(|html| {
+            p.old.as_ref().and_then(|o| o.bot.scene_html.as_ref()) != Some(*html)
+        }),
+        "scene_removed": p.new.bot.scene_html.is_none()
+            && p.old.as_ref().is_some_and(|o| o.bot.scene_html.is_some()),
         "old_chat_scene": p.old.as_ref().and_then(|o| o.bot.chat_scene.as_ref()),
         "widened": widened(&p),
     }))

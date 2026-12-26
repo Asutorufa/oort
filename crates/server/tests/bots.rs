@@ -298,12 +298,42 @@ async fn save_bot_previews_diffs_and_stages_bridge_proposals() {
         json!({ "bot_id": id, "accent": "violet" }),
         json!({ "bot_id": id, "chat_scene": "plugin:gone/rain" }),
         json!({ "bot_id": id, "chat_scene": 3 }),
+        json!({ "bot_id": id, "scene_html": "rain" }),
     ] {
         assert!(
             tools::preview(reg, "save_bot", &bad).await.is_none(),
             "{bad}"
         );
     }
+
+    // A bot can make its own scene. The user sees the page first; saving it also turns it on.
+    let url = format!("{}/presets/{id}/scene", s.base);
+    assert_eq!(reqwest::get(&url).await.unwrap().status(), 404);
+    let html = "<script>parent.postMessage({type:\"ready\"},\"*\")</script>";
+    let own = json!({ "bot_id": id, "scene_html": html });
+    let view = tools::preview(reg, "save_bot", &own).await.unwrap();
+    assert_eq!(view["scene_html"], html);
+    assert_eq!(view["chat_scene"], "own");
+    execute(&native, "save_bot", own).await;
+    let page = reqwest::get(&url).await.unwrap();
+    let csp = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.starts_with("sandbox allow-scripts; default-src 'none'"));
+    // In a frame of its own, so that it cannot navigate away.
+    let page = page.text().await.unwrap();
+    assert!(page.contains("&lt;script&gt;parent.postMessage"), "{page}");
+    let sid = s.create(json!({ "preset_id": id })).await;
+    let shown = s.get(&format!("/sessions/{sid}")).await["bot"].clone();
+    assert!(shown["scene_page"].is_i64() && shown.get("scene_html").is_none());
+    let got = execute(&native, "get_bot", json!({ "bot_id": id })).await;
+    assert!(got["scene_html"].as_str().unwrap().contains("bytes"));
+    let whole = json!({ "bot_id": id, "include_scene": true });
+    let got = execute(&native, "get_bot", whole).await;
+    assert_eq!(got["scene_html"], html);
+    let gone = json!({ "bot_id": id, "scene_html": "" });
+    let view = tools::preview(reg, "save_bot", &gone).await.unwrap();
+    assert!(view["scene_html"].is_null() && view["scene_removed"] == true);
+    execute(&native, "save_bot", gone).await;
+    assert_eq!(reqwest::get(&url).await.unwrap().status(), 404);
 
     // Through the internal MCP bridge the change is only staged.
     let bridge = tools::add_unreviewed(oort_agent::LocalToolExecutor::new(), reg);

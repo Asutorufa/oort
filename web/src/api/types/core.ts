@@ -481,6 +481,8 @@ export interface SessionBot {
   /** How its chats look (#309), where not as the app: an accent theme and a chat scene. */
   accent?: string;
   chat_scene?: string;
+  /** It made its `own` scene itself; another number is another page. */
+  scene_page?: number;
 }
 
 export interface SessionSummary extends SessionMeta {

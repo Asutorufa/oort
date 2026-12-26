@@ -392,6 +392,9 @@ export type ApprovalPreview =
       old_accent: string | null;
       chat_scene: string | null;
       old_chat_scene: string | null;
+      /** The new page of its own scene; `null` when it does not change. */
+      scene_html: string | null;
+      scene_removed: boolean;
       /** `tool:<group>`, `app:<server>`, `memory:<scope>`; `*` lifts a cap. */
       widened: string[];
     }

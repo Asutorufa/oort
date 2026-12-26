@@ -882,7 +882,7 @@ function Session({
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
         {/* After the composer: it finds it in the page, and lies over it. */}
-        <ChatSceneOverlay own={detail.bot?.chat_scene} visible={visible} pending={detail.pending_approvals.length > 0} busy={busy} sent={sent} />
+        <ChatSceneOverlay bot={detail.bot} visible={visible} pending={detail.pending_approvals.length > 0} busy={busy} sent={sent} />
         </motion.div>
       </motion.div>
       {term.dock === "bottom" && term.mounted && (canTerminal || sessionTerminals.length > 0) && (

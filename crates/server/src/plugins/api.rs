@@ -351,7 +351,7 @@ struct RendererQuery {
 const RENDERER_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; \
      style-src 'unsafe-inline'; img-src data: blob:; font-src data:";
 
-/// The page of a renderer or a chat scene: the plugin's HTML in a frame of its own.
+/// The page of a renderer or a chat scene: HTML of a plugin or a bot in a frame of its own.
 ///
 /// A CSP does not keep a page from navigating itself, so `location = "https://…?" + result` would
 /// send a tool's result out. It does limit where the frames *in* a page go: here nowhere, since
@@ -377,13 +377,22 @@ const RELAY: &str = "<script>addEventListener(\"message\",e=>{const f=window[0];
      if(!f||parent===window)return;if(e.source===f)parent.postMessage(e.data,\"*\");\
      else if(e.source===parent)f.postMessage(e.data,\"*\")})</script>";
 
-/// Reads `entry` of `plugin` and serves it in [`framed_page`].
-async fn sandboxed(plugin: &Plugin, entry: &str, script: &str) -> Result<Response, ApiError> {
+/// The page of a chat scene, whoever wrote it.
+pub(crate) fn scene_page(html: &str) -> Response {
+    framed(html, RELAY)
+}
+
+/// Reads `entry` of `plugin`.
+async fn read_entry(plugin: &Plugin, entry: &str) -> Result<String, ApiError> {
     let path = oort_plugins::confined(&plugin.dir, entry)?;
-    let html = tokio::fs::read_to_string(&path)
+    tokio::fs::read_to_string(&path)
         .await
-        .map_err(|e| ApiError::Internal(format!("{entry}: {e}")))?;
-    let mut res = framed_page(&html, script).into_response();
+        .map_err(|e| ApiError::Internal(format!("{entry}: {e}")))
+}
+
+/// Serves `html` in [`framed_page`].
+fn framed(html: &str, script: &str) -> Response {
+    let mut res = framed_page(html, script).into_response();
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
@@ -394,7 +403,7 @@ async fn sandboxed(plugin: &Plugin, entry: &str, script: &str) -> Result<Respons
         HeaderValue::from_static(RENDERER_CSP),
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(res)
+    res
 }
 
 async fn renderer(
@@ -412,7 +421,7 @@ async fn renderer(
         .find(|r| r.tool == q.tool)
         .map(|r| r.entry.clone())
         .ok_or_else(missing)?;
-    sandboxed(&p.plugin, &entry, "").await
+    Ok(framed(&read_entry(&p.plugin, &entry).await?, ""))
 }
 
 #[derive(Debug, Serialize)]
@@ -453,7 +462,7 @@ async fn scene(
     let p = m.registry().plugins.active(&id).ok_or_else(missing)?;
     let scenes = &p.plugin.manifest.chat_scenes;
     let s = scenes.iter().find(|s| s.id == q.id).ok_or_else(missing)?;
-    sandboxed(&p.plugin, &s.entry, RELAY).await
+    Ok(scene_page(&read_entry(&p.plugin, &s.entry).await?))
 }
 
 #[derive(Debug, Deserialize)]

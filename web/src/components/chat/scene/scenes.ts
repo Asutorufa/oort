@@ -5,13 +5,15 @@ export type BuiltinId = "spring-sakura" | "summer-water" | "autumn-leaves" | "wi
 export type PluginSceneId = `plugin:${string}/${string}`;
 /** `auto`: the scene whose season it is, if any. */
 export type ScenePreference = "off" | "auto" | BuiltinId | PluginSceneId;
+/** In the chats of a bot, also `own`: the scene that is about that bot. */
+export type BotScene = ScenePreference | "own";
 
 export interface Scene {
-  id: BuiltinId | PluginSceneId;
+  id: BuiltinId | PluginSceneId | "own";
   /** `MM-DD..MM-DD`, both days included; it may run over New Year. */
   schedule?: string | null;
-  /** Where the page of a plugin's scene is, and what the plugin calls it. */
-  plugin?: { url: string; name: string };
+  /** Where the server has its page, for one of a plugin or made by a bot, and what it is called. */
+  page?: { url: string; name: string };
 }
 
 /** One for each season of the northern half of the world, so that `auto` always has one. */
@@ -57,13 +59,16 @@ export function parsePreference(value: string | null): ScenePreference {
   return value !== null && (value === "auto" || isPluginScene(value) || SCENES.some((s) => s.id === value)) ? (value as ScenePreference) : "off";
 }
 
-/** What shows in a chat: the choice of its bot, if it made one, else that of the user. */
-export const sceneFor = (own: string | null | undefined, preference: ScenePreference): ScenePreference => (own ? parsePreference(own) : preference);
+/** What is saved with a bot; `null` when it follows the app. */
+export const parseBotScene = (value: string | null | undefined): BotScene | null => (value ? (value === "own" ? value : parsePreference(value)) : null);
+
+/** What shows in a chat: what was chosen for its bot, else what the user chose for the app. */
+export const sceneFor = (ofBot: string | null | undefined, preference: ScenePreference): BotScene => parseBotScene(ofBot) ?? preference;
 
 /**
  * All scenes there are. Those of plugins come first: somebody installed them, and `auto` would
  * never get to them behind the built-in ones, which cover the whole year.
  */
 export function allScenes(fromPlugins: readonly { plugin_id: string; id: string; name: string; schedule?: string | null }[], url: (pluginId: string, id: string) => string): readonly Scene[] {
-  return [...fromPlugins.map((s): Scene => ({ id: `plugin:${s.plugin_id}/${s.id}`, schedule: s.schedule, plugin: { url: url(s.plugin_id, s.id), name: s.name } })), ...SCENES];
+  return [...fromPlugins.map((s): Scene => ({ id: `plugin:${s.plugin_id}/${s.id}`, schedule: s.schedule, page: { url: url(s.plugin_id, s.id), name: s.name } })), ...SCENES];
 }

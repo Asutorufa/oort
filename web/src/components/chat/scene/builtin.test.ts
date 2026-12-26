@@ -12,7 +12,7 @@ const EXAMPLE = "rain";
 const example = () => readFileSync(new URL("../../../../../examples/plugins/oort-rainy-day/scenes/rain.html", import.meta.url), "utf8");
 const page = (name: string) => name === EXAMPLE ? example() : scenePage(...["kit", ...(name === "spring" || name === "autumn" ? ["litter"] : []), name].map(source));
 const SEED = 309;
-const NAMES = ["spring", "summer", "autumn", "winter"];
+const NAMES = ["spring", "summer", "autumn", "winter", "own"];
 
 const layout = (over: object = {}) => ({
   type: "layout",
@@ -131,12 +131,12 @@ for (const name of NAMES) {
         s.seconds(0.1);
         s.rush(1.4);
       }
-      const lists = { spring: "falling.length + resting.length + hearts.length", autumn: "falling.length + resting.length", summer: "floats.length + rockets.length + sparks.length", winter: "flakes.length + balls.length" }[name]!;
+      const lists = { spring: "falling.length + resting.length + hearts.length", autumn: "falling.length + resting.length", summer: "floats.length + rockets.length + sparks.length", winter: "flakes.length + balls.length", own: "floaters.length + bits.length" }[name]!;
       assert.ok(s.read<number>(`${lists} + puffs.length`) < 700, String(s.read(lists)));
     });
 
     it("looks the same at the start of every chat", () => {
-      const first = { spring: "resting", autumn: "resting", summer: "wave", winter: "bank" }[name]!;
+      const first = { spring: "resting", autumn: "resting", summer: "wave", winter: "bank", own: "floaters" }[name]!;
       const [a, b] = [open(name), open(name)].map((s) => (s.tell(layout()), s.read<string>(`JSON.stringify(${first})`)));
       assert.equal(a, b);
     });
@@ -147,6 +147,51 @@ for (const name of NAMES) {
     });
   });
 }
+
+describe("a bot's own scene", () => {
+  const bot = (seed: number, over: object = {}) => layout({ bot: { name: "Mia", face: "🌿", seed, ...over } });
+
+  it("differs from bot to bot", () => {
+    const looks = Array.from({ length: 32 }, (_, seed) => {
+      const s = open("own");
+      s.tell(bot(seed));
+      return s.read<string>("shape() + way()");
+    });
+    assert.equal(new Set(looks).size, 32);
+  });
+
+  it("draws every shape, a picture for a face, and itself walking", () => {
+    for (let seed = 0; seed < 8; seed++) {
+      const s = open("own");
+      s.tell(bot(seed, seed % 2 ? { image: {} } : {}));
+      s.click();
+      s.seconds(0.4);
+      s.rush(16);
+      assert.ok(s.read<boolean>("me.at < 1 || me.rest < 14"), "it went for a walk");
+    }
+  });
+
+  it("thinks from a message to the end of the turn, then waves", () => {
+    const s = open("own");
+    s.tell(bot(3));
+    s.tell({ type: "event", kind: "message_sent" });
+    s.seconds(3);
+    assert.ok(s.read<boolean>("me.think > 0 && me.wave === 0"));
+    s.tell({ type: "event", kind: "turn_done" });
+    assert.ok(s.read<boolean>("me.think === 0 && me.wave > 0 && bits.length === 6"));
+  });
+
+  it("offers no button while it walks", () => {
+    const s = open("own");
+    s.tell(bot(3));
+    assert.equal(s.spots().length, 1);
+    s.seconds(12.5);
+    assert.ok(s.read<boolean>("me.stroll > 0"));
+    assert.equal(s.spots().length, 0);
+    s.seconds(3);
+    assert.equal(s.spots().length, 1);
+  });
+});
 
 describe("the example of a plugin's scene", () => {
   it("rains on the composer until the frog stops it, with room for the frog", () => {
@@ -175,7 +220,7 @@ describe("the example of a plugin's scene", () => {
   });
 });
 
-it("covers every scene", () => assert.deepEqual(SCENES.map((s) => s.id.split("-")[0]), NAMES));
+it("covers every scene", () => assert.deepEqual([...SCENES.map((s) => s.id.split("-")[0]), "own"], NAMES));
 
 for (const name of ["spring", "autumn"]) {
   describe(`${name}: petals and leaves`, () => {

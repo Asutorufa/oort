@@ -5,7 +5,7 @@ import { channels as channelsApi } from "../../api/notifications";
 import { stickers as stickersApi, type StickerPack } from "../../api/stickers";
 import type { BotProposal, MemoryScope, Preset, PresetInput, WorkspaceRootSpec } from "../../api/types";
 import { ArrowLeftIcon, ChatBubbleIcon, CheckIcon } from "../../brand/Icons";
-import { parsePreference } from "../../components/chat/scene/scenes";
+import { parseBotScene } from "../../components/chat/scene/scenes";
 import { ConfirmModal, ErrorBar } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { Select, Switch } from "../../components/ui";
@@ -45,7 +45,6 @@ interface Form {
 }
 
 const themeOf = (v: string | null | undefined) => THEMES.find((x) => x.id === v)?.id ?? null;
-const sceneOf = (v: string | null | undefined) => (v ? parsePreference(v) : null);
 
 function initialForm(bot: Preset | null, data: RosterData): Form {
   const bound = bot ? data.channels.find((c) => c.chat_policy.default_preset_id === bot.id) : undefined;
@@ -62,7 +61,7 @@ function initialForm(bot: Preset | null, data: RosterData): Form {
     folders: bot ? botFolders(bot) : [],
     memory_scope: bot?.memory_scope ?? "global",
     sticker_packs: bot?.sticker_packs ?? null,
-    look: { accent: themeOf(bot?.accent), chat_scene: sceneOf(bot?.chat_scene) },
+    look: { accent: themeOf(bot?.accent), chat_scene: parseBotScene(bot?.chat_scene), scene_html: bot?.scene_html ?? null },
     channel_id: bound?.id ?? "",
   };
 }
@@ -78,7 +77,11 @@ function withProposal(f: Form, p: BotProposal, data: RosterData): Form {
     avatar_ref: p.avatar_ref ?? f.avatar_ref,
     system_prompt: p.system_prompt ?? f.system_prompt,
     sticker_packs: p.sticker_pack_ids !== undefined ? p.sticker_pack_ids : f.sticker_packs,
-    look: { accent: p.accent !== undefined ? themeOf(p.accent) : f.look.accent, chat_scene: p.chat_scene !== undefined ? sceneOf(p.chat_scene) : f.look.chat_scene },
+    look: {
+      accent: p.accent !== undefined ? themeOf(p.accent) : f.look.accent,
+      chat_scene: p.chat_scene !== undefined ? parseBotScene(p.chat_scene) : f.look.chat_scene,
+      scene_html: p.scene_html !== undefined ? p.scene_html : f.look.scene_html,
+    },
     memory_scope: p.memory_scope ?? f.memory_scope,
     tools: p.allowed_tools ?? f.tools,
     apps: ids ?? f.apps,
