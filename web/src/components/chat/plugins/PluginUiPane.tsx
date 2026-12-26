@@ -27,7 +27,8 @@ function ownResult(content: string, appended: string[]): unknown {
 /**
  * A plugin's own view of a tool result. Its page is foreign code: it runs in an opaque origin
  * (`allow-scripts` only, never `allow-same-origin`) under a CSP without network access, and all
- * it gets is the message sent here.
+ * it gets is the message sent here. The server puts it in a frame inside the page it serves, which
+ * keeps it from navigating elsewhere with what it got.
  */
 export function PluginUiPane({ target, onClose }: { target: RenderedCall; onClose: () => void }) {
   const t = useT();
@@ -36,8 +37,11 @@ export function PluginUiPane({ target, onClose }: { target: RenderedCall; onClos
   const { call, result, renderer, appended } = target;
   const send = useCallback(() => {
     const message = { type: "oort:render", tool: rendererName(call), arguments: shownCall(call).arguments, result: ownResult(result.content, appended), theme: themeColors() };
+    const page = frame.current?.contentWindow;
+    // An error page has no frame, and asking another origin for a missing one throws.
+    if (!page?.length) return;
     // An opaque origin can only be addressed as `*`; the window is the frame's own.
-    frame.current?.contentWindow?.postMessage(message, "*");
+    page[0].postMessage(message, "*");
   }, [call, result, appended]);
   // Again after the theme changed, once the new colors are in place.
   useEffect(() => {

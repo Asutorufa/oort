@@ -50,7 +50,7 @@ channels that take webhooks) if the server is reachable from the internet. Featu
 | `POST /api/channels/:id/inbound`, `GET /api/channels/:id/outbox` | Loopback channels only: an inbound `{"type": "message" \| "action" \| "message_edited" \| "message_deleted" \| "reaction", …}` event → `{accepted, reason, session_id, replies}`; what was delivered |
 | `POST /api/webhooks/:id` | Ingress for events, verified per trigger → 202 `{delivery_id, status}` |
 | `GET /api/plugins`, `POST /api/plugins/{install,link,reload}`, `POST /api/plugins/:id/{enable,disable,update}`, `DELETE /api/plugins/:id` | Plugins (#43): `install` takes a Git `url`, `link` a local `path`, `enable` the `digest` of the reviewed commands (409 when it no longer matches) |
-| `GET /api/plugins/renderers`, `GET /api/plugins/:id/renderer?tool=` | Sandboxed renderers of the active plugins, and one renderer's HTML |
+| `GET /api/plugins/renderers`, `GET /api/plugins/:id/renderer?tool=` | Sandboxed renderers of the active plugins, and one renderer's page (its HTML in a frame) |
 | `GET /api/plugins/:id/hook-runs`, `GET /api/sessions/:id/hook-runs` | Latest hook runs of a plugin or a session |
 | `GET /api/sessions/:id/context-providers`, `POST /api/sessions/:id/context/resolve` | `@prefix:` context providers of active plugins (#252), and resolving one mention `{mention, refresh?}` for a preview or a re-fetch (see [plugins](plugins.md#context-providers-252)) |
 | `POST /api/sessions/:id/read` | Clears the unread mark of an unattended run and reads the session's notifications |
