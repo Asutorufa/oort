@@ -127,11 +127,18 @@ fn scanning_reports_broken_plugins() {
             "[[ui_renderers]]\ntool=\"t\"\nentry=\"no.html\"\n",
         ),
     );
+    dir(
+        "no-scene",
+        &manifest(
+            "no-scene",
+            "[[chat_scenes]]\nid=\"s\"\nname=\"S\"\nentry=\"../kit/s.html\"\n",
+        ),
+    );
     std::fs::create_dir(root.0.join("not-a-plugin")).unwrap();
     let (good, broken) = scan(&root.0, &[]);
     assert_eq!(good.iter().map(|p| p.id()).collect::<Vec<_>>(), ["kit"]);
     let ids: Vec<_> = broken.iter().map(|b| b.id.as_str()).collect();
-    assert_eq!(ids, ["missing", "renamed"]);
+    assert_eq!(ids, ["missing", "no-scene", "renamed"]);
 
     std::os::unix::fs::symlink("/etc/hostname", root.0.join("kit/leak")).unwrap();
     assert!(confined(&root.0.join("kit"), "leak").is_err());
@@ -272,6 +279,14 @@ async fn example(id: &str, input: serde_json::Value) -> serde_json::Value {
     run_once(id, &p.dir, command, &input, Duration::from_secs(20))
         .await
         .unwrap()
+}
+
+#[test]
+fn the_scene_example_runs_no_command() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let p = load(&root.join("oort-rainy-day")).unwrap();
+    assert_eq!(p.manifest.chat_scenes[0].id, "rain");
+    assert!(p.manifest.commands().is_empty());
 }
 
 #[tokio::test]

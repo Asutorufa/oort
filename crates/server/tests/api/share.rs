@@ -325,6 +325,8 @@ async fn a_bot_travels_without_secrets_and_asks_for_what_it_gets() {
                 "builtin_groups": ["memory", "workspace"], "workspace_root": ws.to_string_lossy(),
                 "mcp_server_ids": [calendar], "approval_policy": "auto_all",
                 "is_bot": true, "display_name": "Mia", "avatar_kind": "emoji", "avatar_ref": "🍜",
+                "accent": "terracotta", "chat_scene": "plugin:oort-rainy-day/rain",
+                "scene_html": "<script>own-scene()</script>",
             })),
         )
         .await;
@@ -339,6 +341,7 @@ async fn a_bot_travels_without_secrets_and_asks_for_what_it_gets() {
         KEY,
         &*ws.to_string_lossy(),
         "mcp-token",
+        "own-scene",
         claude.as_str(),
         "127.0.0.1",
     ] {
@@ -420,6 +423,8 @@ async fn a_bot_travels_without_secrets_and_asks_for_what_it_gets() {
         (saved["is_bot"].clone(), saved["avatar_ref"].clone()),
         (json!(true), json!("🍜"))
     );
+    assert_eq!(saved["accent"], "terracotta");
+    assert_eq!(saved["chat_scene"], "plugin:oort-rainy-day/rain");
     assert_eq!(import(false, json!({})).await["action"], "skip");
 
     let grants = json!({ "builtin_groups": ["memory"], "mcp_servers": ["calendar", "other"] });

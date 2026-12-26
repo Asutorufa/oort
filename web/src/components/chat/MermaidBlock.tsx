@@ -16,7 +16,7 @@ import { useOpenInCanvas } from "../canvas/context";
 import { modalBackdrop, modalCard, spring, tap } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 import { diagramTheme } from "../../lib/mermaidTheme";
-import { useTheme } from "../../theme/ThemeProvider";
+import { useScopeLook, useTheme } from "../../theme/ThemeProvider";
 import { loadMermaid } from "../../lib/mermaid";
 import { fixSvgContrast, normalizeMermaidSvg, type RenderedSvg } from "../../lib/mermaidSvg";
 import { copyText } from "../common";
@@ -27,6 +27,7 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
   const t = useT();
   const openInCanvas = useOpenInCanvas();
   const { theme, mode } = useTheme();
+  const look = useScopeLook();
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [view, setView] = useState<"diagram" | "source">("diagram");
   const [svg, setSvg] = useState<RenderedSvg | null>(null);
@@ -112,7 +113,7 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
           securityLevel: "strict",
           suppressErrorRendering: true,
           theme: "base",
-          themeVariables: diagramTheme(mode === "dark"),
+          themeVariables: diagramTheme(mode === "dark", mode, theme),
         });
         await mermaid.parse(code);
         const { svg: rendered } = await mermaid.render(renderId, code);
@@ -335,6 +336,7 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
             >
               <motion.div
                 className="mermaid-modal"
+                {...look}
                 ref={fromPress}
                 variants={modalCard}
                 onClick={(e) => e.stopPropagation()}

@@ -78,6 +78,7 @@ import { useSimplified } from "../lib/uiMode";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useGitChangesCount } from "../components/workspace/workbench/useGitChangesCount";
 import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench/workbenchPrefs";
+import { AccentScope } from "../theme/ThemeProvider";
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 export function ChatView({
@@ -613,7 +614,7 @@ function Session({
   return (
     // Keep the outer floating canvas card rock-steady so switching chats never flashes the shell behind it;
     // animate only the inner conversation body gliding in.
-    <div ref={chatRootRef} className={isWorkbenchMaximized ? "chat workbench-maximized" : "chat"}>
+    <AccentScope accent={detail.bot?.accent} ref={chatRootRef} className={isWorkbenchMaximized ? "chat workbench-maximized" : "chat"}>
       <div className="chat-col">
       <motion.div
         className="chat-main" ref={main} initial={false}
@@ -881,7 +882,7 @@ function Session({
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
         {/* After the composer: it finds it in the page, and lies over it. */}
-        <ChatSceneOverlay visible={visible} pending={detail.pending_approvals.length > 0} busy={busy} sent={sent} />
+        <ChatSceneOverlay bot={detail.bot} visible={visible} pending={detail.pending_approvals.length > 0} busy={busy} sent={sent} />
         </motion.div>
       </motion.div>
       {term.dock === "bottom" && term.mounted && (canTerminal || sessionTerminals.length > 0) && (
@@ -957,6 +958,6 @@ function Session({
         side={side} closeSide={closeSide} setSide={setSide} addQuote={addQuote}
         continueSideAsk={(selection, answer) => continueSideAsk(selection, answer).finally(closeSide)} send={send} setError={setError} onRefreshPrefix={refreshPrefix.ask}
       />
-    </div>
+    </AccentScope>
   );
 }

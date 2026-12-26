@@ -2,16 +2,15 @@ import { useCallback, useEffect, useRef } from "react";
 import { plugins } from "../../../api/plugins";
 import { XIcon } from "../../../brand/Icons";
 import { useT } from "../../../i18n";
-import { useTheme } from "../../../theme/ThemeProvider";
+import { token, useTheme, type Mode, type ThemeName } from "../../../theme/ThemeProvider";
 import { shownCall } from "../../../lib/toolCall";
 import { rendererName, type RenderedCall } from "./context";
 
 /** The theme a renderer gets: its own names, so that plugins do not depend on Oort's tokens. */
 const THEME = { "--bg": "--bg-canvas", "--surface": "--bg-surface", "--text": "--text-primary", "--muted": "--text-muted", "--border": "--border-subtle", "--accent": "--accent", "--ok": "--ok", "--warn": "--warn", "--danger": "--danger" };
 
-function themeColors(): Record<string, string> {
-  const style = getComputedStyle(document.documentElement);
-  return Object.fromEntries(Object.entries(THEME).map(([name, token]) => [name, style.getPropertyValue(token).trim()]));
+function themeColors(mode: Mode, theme: ThemeName): Record<string, string> {
+  return Object.fromEntries(Object.entries(THEME).map(([name, from]) => [name, token(from, mode, theme)]));
 }
 
 /** The tool's own result, as JSON when it is, without what hooks put below it. */
@@ -36,18 +35,18 @@ export function PluginUiPane({ target, onClose }: { target: RenderedCall; onClos
   const frame = useRef<HTMLIFrameElement>(null);
   const { call, result, renderer, appended } = target;
   const send = useCallback(() => {
-    const message = { type: "oort:render", tool: rendererName(call), arguments: shownCall(call).arguments, result: ownResult(result.content, appended), theme: themeColors() };
+    const message = { type: "oort:render", tool: rendererName(call), arguments: shownCall(call).arguments, result: ownResult(result.content, appended), theme: themeColors(mode, theme) };
     const page = frame.current?.contentWindow;
     // An error page has no frame, and asking another origin for a missing one throws.
     if (!page?.length) return;
     // An opaque origin can only be addressed as `*`; the window is the frame's own.
     page[0].postMessage(message, "*");
-  }, [call, result, appended]);
+  }, [call, result, appended, mode, theme]);
   // Again after the theme changed, once the new colors are in place.
   useEffect(() => {
     const raf = requestAnimationFrame(send);
     return () => cancelAnimationFrame(raf);
-  }, [mode, theme, send]);
+  }, [send]);
   return (
     <div className="pg-pane">
       <header>

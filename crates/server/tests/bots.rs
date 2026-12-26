@@ -88,11 +88,19 @@ async fn bot_presets_freeze_persona_and_cap_tools() {
         .ok(
             "PUT",
             &format!("/presets/{id}"),
-            Some(json!({ "bio": "calm days", "avatar_kind": "emoji", "avatar_ref": "🌿" })),
+            Some(json!({ "bio": "calm days", "avatar_kind": "emoji", "avatar_ref": "🌿", "accent": "terracotta", "chat_scene": "plugin:oort-rainy-day/rain" })),
         )
         .await;
     assert_eq!(kept["allowed_tools"], json!(["memory"]));
     assert_eq!(kept["display_name"], "Mia · Life Steward");
+    // Only a look there can be; one of a plugin that is off is kept.
+    for bad in [
+        json!({ "accent": "violet" }),
+        json!({ "chat_scene": "plugin:../x" }),
+    ] {
+        let res = s.send("PUT", &format!("/presets/{id}"), Some(bad)).await;
+        assert_eq!(res.status(), 400);
+    }
 
     // The request asks for more than the bot allows: the session gets the bot's cap.
     let sid = s
@@ -100,7 +108,7 @@ async fn bot_presets_freeze_persona_and_cap_tools() {
         .await;
     let d = s.get(&format!("/sessions/{sid}")).await;
     // The session keeps the bot's face and name, in its detail and in the list.
-    let face = json!({ "id": id, "name": "mia", "display_name": "Mia · Life Steward", "avatar_kind": "emoji", "avatar_ref": "🌿" });
+    let face = json!({ "id": id, "name": "mia", "display_name": "Mia · Life Steward", "avatar_kind": "emoji", "avatar_ref": "🌿", "accent": "terracotta", "chat_scene": "plugin:oort-rainy-day/rain" });
     assert_eq!(d["bot"], face);
     let listed = s.get("/sessions").await;
     let row = listed
@@ -110,6 +118,16 @@ async fn bot_presets_freeze_persona_and_cap_tools() {
         .find(|r| r["id"] == sid.as_str())
         .unwrap();
     assert_eq!(row["bot"], face);
+    // A new look reaches a running chat; `null` is that of the app again.
+    s.ok(
+        "PUT",
+        &format!("/presets/{id}"),
+        Some(json!({ "accent": null, "chat_scene": "winter-snow" })),
+    )
+    .await;
+    let bot = s.get(&format!("/sessions/{sid}")).await["bot"].clone();
+    assert!(bot.get("accent").is_none(), "{bot}");
+    assert_eq!(bot["chat_scene"], "winter-snow");
     let tools = tool_names(&d);
     assert!(tools.iter().any(|t| t == "memory_save"), "{tools:?}");
     assert!(!tools.iter().any(|t| t == "create_session"), "{tools:?}");
@@ -217,6 +235,7 @@ async fn save_bot_previews_diffs_and_stages_bridge_proposals() {
     let args = json!({
         "bot_id": id, "system_prompt": "Be warm.\nUse lists.",
         "allowed_tools": ["memory", "utilities"], "memory_scope": "global",
+        "accent": "lunar",
     });
     let view = tools::preview(reg, "save_bot", &args).await.unwrap();
     assert_eq!(view["kind"], "bot");
@@ -257,6 +276,65 @@ async fn save_bot_previews_diffs_and_stages_bridge_proposals() {
         );
     }
 
+    // Its look can be set, too, and goes back to that of the app with `default`.
+    let args_look = json!({ "bot_id": id, "accent": "terracotta", "chat_scene": "autumn-leaves" });
+    let view = tools::preview(reg, "save_bot", &args_look).await.unwrap();
+    assert_eq!(view["accent"], "terracotta");
+    assert_eq!(view["chat_scene"], "autumn-leaves");
+    assert!(view["old_accent"].is_null() && view["old_chat_scene"].is_null());
+    assert_eq!(view["widened"], json!([]));
+    let native = tools::executor(reg);
+    execute(&native, "save_bot", args_look).await;
+    let back = json!({ "bot_id": id, "accent": "default" });
+    let view = tools::preview(reg, "save_bot", &back).await.unwrap();
+    assert_eq!(view["old_accent"], "terracotta");
+    assert!(view["accent"].is_null(), "{view}");
+    execute(&native, "save_bot", back).await;
+    let got = execute(&native, "get_bot", json!({ "bot_id": id })).await;
+    assert!(got["accent"].is_null(), "{got}");
+    assert_eq!(got["chat_scene"], "autumn-leaves");
+    // The model hears of a color or scene that is not there.
+    for bad in [
+        json!({ "bot_id": id, "accent": "violet" }),
+        json!({ "bot_id": id, "chat_scene": "plugin:gone/rain" }),
+        json!({ "bot_id": id, "chat_scene": 3 }),
+        json!({ "bot_id": id, "scene_html": "rain" }),
+    ] {
+        assert!(
+            tools::preview(reg, "save_bot", &bad).await.is_none(),
+            "{bad}"
+        );
+    }
+
+    // A bot can make its own scene. The user sees the page first; saving it also turns it on.
+    let url = format!("{}/presets/{id}/scene", s.base);
+    assert_eq!(reqwest::get(&url).await.unwrap().status(), 404);
+    let html = "<script>parent.postMessage({type:\"ready\"},\"*\")</script>";
+    let own = json!({ "bot_id": id, "scene_html": html });
+    let view = tools::preview(reg, "save_bot", &own).await.unwrap();
+    assert_eq!(view["scene_html"], html);
+    assert_eq!(view["chat_scene"], "own");
+    execute(&native, "save_bot", own).await;
+    let page = reqwest::get(&url).await.unwrap();
+    let csp = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.starts_with("sandbox allow-scripts; default-src 'none'"));
+    // In a frame of its own, so that it cannot navigate away.
+    let page = page.text().await.unwrap();
+    assert!(page.contains("&lt;script&gt;parent.postMessage"), "{page}");
+    let sid = s.create(json!({ "preset_id": id })).await;
+    let shown = s.get(&format!("/sessions/{sid}")).await["bot"].clone();
+    assert!(shown["scene_page"].is_i64() && shown.get("scene_html").is_none());
+    let got = execute(&native, "get_bot", json!({ "bot_id": id })).await;
+    assert!(got["scene_html"].as_str().unwrap().contains("bytes"));
+    let whole = json!({ "bot_id": id, "include_scene": true });
+    let got = execute(&native, "get_bot", whole).await;
+    assert_eq!(got["scene_html"], html);
+    let gone = json!({ "bot_id": id, "scene_html": "" });
+    let view = tools::preview(reg, "save_bot", &gone).await.unwrap();
+    assert!(view["scene_html"].is_null() && view["scene_removed"] == true);
+    execute(&native, "save_bot", gone).await;
+    assert_eq!(reqwest::get(&url).await.unwrap().status(), 404);
+
     // Through the internal MCP bridge the change is only staged.
     let bridge = tools::add_unreviewed(oort_agent::LocalToolExecutor::new(), reg);
     let out = execute(&bridge, "save_bot", args.clone()).await;
@@ -265,6 +343,8 @@ async fn save_bot_previews_diffs_and_stages_bridge_proposals() {
     assert_eq!(p["allowed_tools"], json!(["memory"]));
     assert_eq!(p["system_prompt"], "Be brief.\nUse lists.");
     assert_eq!(p["pending_review"]["system_prompt"], "Be warm.\nUse lists.");
+    assert_eq!(p["pending_review"]["accent"], "lunar");
+    assert!(p["accent"].is_null(), "{p}");
     let listed = execute(&bridge, "list_bots", json!({})).await;
     assert_eq!(listed["bots"][0]["status"], "pending_review");
     // A new bot from the bridge starts with nothing granted.
@@ -298,7 +378,6 @@ async fn save_bot_previews_diffs_and_stages_bridge_proposals() {
     assert!(s.get(&format!("/presets/{id}")).await["pending_review"].is_null());
 
     // Behind the native card it is applied at once.
-    let native = tools::executor(reg);
     let out = execute(&native, "save_bot", args).await;
     assert_eq!(out["saved"], id.as_str());
     let p = s.get(&format!("/presets/{id}")).await;

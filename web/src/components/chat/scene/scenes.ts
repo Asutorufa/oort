@@ -1,17 +1,23 @@
 /** Which chat scene (#309) shows, and when. Kept in this browser, like the theme. */
 
-export type SceneId = "spring-sakura" | "summer-water" | "autumn-leaves" | "winter-snow";
+export type BuiltinId = "spring-sakura" | "summer-water" | "autumn-leaves" | "winter-snow";
+/** A scene of the plugin before the slash. */
+export type PluginSceneId = `plugin:${string}/${string}`;
 /** `auto`: the scene whose season it is, if any. */
-export type ScenePreference = "off" | "auto" | SceneId;
+export type ScenePreference = "off" | "auto" | BuiltinId | PluginSceneId;
+/** In the chats of a bot, also `own`: the scene that is about that bot. */
+export type BotScene = ScenePreference | "own";
 
 export interface Scene {
-  id: SceneId;
+  id: BuiltinId | PluginSceneId | "own";
   /** `MM-DD..MM-DD`, both days included; it may run over New Year. */
-  schedule?: string;
+  schedule?: string | null;
+  /** Where the server has its page, for one of a plugin or made by a bot, and what it is called. */
+  page?: { url: string; name: string };
 }
 
 /** One for each season of the northern half of the world, so that `auto` always has one. */
-export const SCENES: readonly Scene[] = [
+export const SCENES: readonly (Scene & { id: BuiltinId })[] = [
   { id: "spring-sakura", schedule: "03-01..05-31" },
   { id: "summer-water", schedule: "06-01..08-31" },
   { id: "autumn-leaves", schedule: "09-01..11-30" },
@@ -44,7 +50,25 @@ export function pickScene(preference: ScenePreference, now: Date, scenes: readon
   return scenes.find((s) => s.id === preference) ?? null;
 }
 
-/** A saved value; anything unknown is off. */
+const PLUGIN_SCENE = /^plugin:[a-z0-9-]{1,64}\/[a-z0-9-]{1,64}$/;
+
+export const isPluginScene = (id: string): id is PluginSceneId => PLUGIN_SCENE.test(id);
+
+/** A saved value; anything unknown is off. A plugin's scene stays chosen while its plugin is off. */
 export function parsePreference(value: string | null): ScenePreference {
-  return value === "auto" || SCENES.some((s) => s.id === value) ? (value as ScenePreference) : "off";
+  return value !== null && (value === "auto" || isPluginScene(value) || SCENES.some((s) => s.id === value)) ? (value as ScenePreference) : "off";
+}
+
+/** What is saved with a bot; `null` when it follows the app. */
+export const parseBotScene = (value: string | null | undefined): BotScene | null => (value ? (value === "own" ? value : parsePreference(value)) : null);
+
+/** What shows in a chat: what was chosen for its bot, else what the user chose for the app. */
+export const sceneFor = (ofBot: string | null | undefined, preference: ScenePreference): BotScene => parseBotScene(ofBot) ?? preference;
+
+/**
+ * All scenes there are. Those of plugins come first: somebody installed them, and `auto` would
+ * never get to them behind the built-in ones, which cover the whole year.
+ */
+export function allScenes(fromPlugins: readonly { plugin_id: string; id: string; name: string; schedule?: string | null }[], url: (pluginId: string, id: string) => string): readonly Scene[] {
+  return [...fromPlugins.map((s): Scene => ({ id: `plugin:${s.plugin_id}/${s.id}`, schedule: s.schedule, page: { url: url(s.plugin_id, s.id), name: s.name } })), ...SCENES];
 }

@@ -403,4 +403,6 @@ export const presets = {
   create: (input: PresetInput) => request<Preset>("POST", "/presets", input),
   update: (id: string, input: PresetInput) => request<Preset>("PUT", `/presets/${id}`, input),
   remove: (id: string) => request<void>("DELETE", `/presets/${id}`),
+  /** The scene the bot made for itself; `version` only makes browsers load a new one. */
+  sceneUrl: (id: string, version: number) => `/api/presets/${id}/scene?v=${version}`,
 };

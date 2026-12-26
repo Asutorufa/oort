@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::AppState;
 use crate::api::ApiError;
+use crate::bots::look;
 use crate::config_api::{BotInput, PresetInput, SkillInput};
 use crate::manager::SessionManager;
 
@@ -321,6 +322,13 @@ async fn import_agent(
                         .collect()
                 })),
                 allowed_mcp_servers: Some(p.allowed_mcp_servers.as_deref().map(ids)),
+                // One this version does not know is left out.
+                accent: Some(p.accent.clone().filter(|a| look::check_accent(a).is_ok())),
+                chat_scene: Some(
+                    p.chat_scene
+                        .clone()
+                        .filter(|s| look::check_scene(s).is_ok()),
+                ),
                 ..BotInput::default()
             }
         }

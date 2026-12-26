@@ -4,6 +4,8 @@
  * coordinates are CSS pixels from the top left of the stage, all speeds pixels per second.
  */
 
+import type { Cast } from "./cast";
+
 export interface Rect {
   x: number;
   y: number;
@@ -19,6 +21,8 @@ export type ToScene =
       dock: Rect & { radius: number };
       theme: { mode: "light" | "dark"; accent: string; bgCanvas: string; bgElevated: string };
       lang: string;
+      /** Only to a bot's own scene. */
+      bot?: Cast;
     }
   | { type: "pointer"; x: number; y: number; vx: number; vy: number; down: boolean }
   | { type: "hotspot_click"; id: string; x: number; y: number }

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { attachmentUrl } from "../../api";
 import { CopyIcon, DownloadIcon, EyeIcon, LayersIcon, PauseIcon, PlayIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { useScopeLook } from "../../theme/ThemeProvider";
 import { modalBackdrop, modalCard } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 import { useToast } from "../common/Toast";
@@ -215,6 +216,7 @@ function AudioCard({ file }: { file: Delivered }) {
 }
 
 function PdfViewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
+  const look = useScopeLook();
   const t = useT();
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -234,7 +236,7 @@ function PdfViewer({ file, onClose }: { file: Delivered; onClose: () => void }) 
   }, [onClose]);
   return createPortal(
     <motion.div className="modal-backdrop pdf-backdrop" variants={modalBackdrop} initial="hidden" animate="shown" exit="exit" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <motion.div className="modal pdf-modal" ref={fromPress} variants={modalCard} role="dialog" aria-modal="true" aria-label={file.filename}>
+      <motion.div className="modal pdf-modal" {...look} ref={fromPress} variants={modalCard} role="dialog" aria-modal="true" aria-label={file.filename}>
         <div className="modal-head">
           <h3>{file.filename}</h3>
           <button ref={close} type="button" className="msg-action-btn" onClick={onClose} aria-label={t("image.close")} title={t("image.close")}>

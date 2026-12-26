@@ -112,6 +112,8 @@ async fn agent(
                 memory_scope: p.bot.memory_scope.as_str().into(),
                 allowed_tools: p.bot.allowed_tools.clone(),
                 allowed_mcp_servers: p.bot.allowed_mcp_servers.as_deref().map(names),
+                accent: p.bot.accent.clone(),
+                chat_scene: p.bot.chat_scene.clone(),
             }),
         },
     })

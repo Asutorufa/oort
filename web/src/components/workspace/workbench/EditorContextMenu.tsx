@@ -2,6 +2,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { useEffect, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { grow } from "../../../lib/motion";
+import { useScopeLook } from "../../../theme/ThemeProvider";
 
 export interface EditorMenuItem {
   id: string;
@@ -30,6 +31,7 @@ export function EditorContextMenu({
   onClose: () => void;
 }) {
   const reduced = useReducedMotion();
+  const look = useScopeLook();
 
   useEffect(() => {
     menuRef.current?.focus({ preventScroll: true });
@@ -47,6 +49,7 @@ export function EditorContextMenu({
     <motion.div
       ref={menuRef}
       className="wb-ctx-menu wb-editor-menu"
+      {...look}
       role="menu"
       tabIndex={-1}
       style={{ top: y, left: x, transformOrigin: "0 0" }}

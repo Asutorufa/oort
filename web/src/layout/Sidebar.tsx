@@ -751,7 +751,7 @@ export function Sidebar({
                 {t("sidebar.regenerateTitle")}
               </button>
             )}
-            {menuItem.message_count > 0 && <ShareMenuItem sessionId={menuItem.id} title={menuItem.title} onPick={() => setMenu(null)} />}
+            {menuItem.message_count > 0 && <ShareMenuItem sessionId={menuItem.id} title={menuItem.title} accent={menuItem.bot?.accent} onPick={() => setMenu(null)} />}
             <a role="menuitem" className="menu-item" href={sessions.exportUrl(menuItem.id, { format: "md" })} download={`${exportFileStem(menuItem.title)}.md`} onClick={() => setMenu(null)}>
               {t("sidebar.exportMd")}
             </a>

@@ -89,6 +89,9 @@ fn bot_json(p: &PresetRecord, servers: &[McpServerRecord]) -> Value {
         "memory_scope": p.bot.memory_scope,
         "allowed_tools": p.bot.allowed_tools,
         "allowed_mcp_servers": p.bot.allowed_mcp_servers.as_ref().map(|ids| ids.iter().map(name_of).collect::<Vec<_>>()),
+        "accent": p.bot.accent,
+        "chat_scene": p.bot.chat_scene,
+        "scene_html": p.bot.scene_html,
         "status": status(p),
     })
 }
@@ -145,10 +148,14 @@ impl Tool for GetBot {
         ToolDefinition::new(
             GET_BOT,
             "Read one Named Bot's full configuration (system_prompt, sticker packs, memory scope, \
-             allowed tools and apps) before proposing a targeted change with save_bot.",
+             allowed tools and apps, accent colors and chat scene; null follows the user's own \
+             setting) before proposing a targeted change with save_bot.",
             json!({
                 "type": "object",
-                "properties": { "bot_id": { "type": "string" } },
+                "properties": {
+                    "bot_id": { "type": "string" },
+                    "include_scene": { "type": "boolean", "description": "Give the whole scene_html, not only its size" },
+                },
                 "required": ["bot_id"],
             }),
         )
@@ -195,9 +202,16 @@ impl LocalTool for GetBot {
         let servers = reg.config.list_mcp_servers().await.map_err(failed)?;
         let mut out = bot_json(&p, &servers);
         summarize_image_avatar(&mut out, &p.id);
+        let whole = args.get("include_scene").and_then(Value::as_bool) == Some(true);
+        if !whole {
+            super::look::summarize_page(&mut out);
+        }
         if let Some(r) = &p.bot.pending_review {
             let mut pr = r.clone();
             summarize_image_avatar(&mut pr, &p.id);
+            if !whole {
+                super::look::summarize_page(&mut pr);
+            }
             out["pending_review"] = pr;
         }
         Ok(ToolOutput::ok(out.to_string()))
@@ -420,6 +434,7 @@ pub(crate) async fn propose(reg: &Registry, args: &Value) -> Result<Proposal, St
         new.mcp_server_ids = ids.clone();
         new.bot.allowed_mcp_servers = Some(ids);
     }
+    super::look::apply(reg, args, &mut new.bot)?;
     if old.is_none() {
         let taken: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
         new.name = unique_name(new.bot.display_name.as_deref().unwrap_or("bot"), &taken);
@@ -509,6 +524,26 @@ struct SaveBot {
 
 impl Tool for SaveBot {
     fn definition(&self) -> ToolDefinition {
+        let mut parameters = json!({
+            "type": "object",
+            "properties": {
+                "bot_id": { "type": "string" },
+                "display_name": { "type": "string" },
+                "bio": { "type": "string", "description": "One short line" },
+                "avatar_emoji": { "type": "string", "description": "One emoji as the avatar" },
+                "avatar_icon": { "type": "string", "enum": AVATAR_ICONS, "description": "A built-in icon as the avatar" },
+                "avatar_url": { "type": "string", "description": "An http(s) address of a PNG, JPEG, WebP or GIF picture as the avatar" },
+                "avatar_attachment_id": { "type": "string", "description": "An attachment_id of an image sent in chat (PNG, JPEG, WebP or GIF) to use as the avatar" },
+                "system_prompt": { "type": "string" },
+                "sticker_pack_ids": { "type": ["array", "null"], "items": { "type": "string" } },
+                "memory_scope": { "type": "string", "enum": ["global", "bot_only", "custom"] },
+                "allowed_tools": { "type": "array", "items": { "type": "string" } },
+                "allowed_mcp_servers": { "type": "array", "items": { "type": "string" } },
+            },
+        });
+        for (name, schema) in super::look::properties() {
+            parameters["properties"][name] = schema;
+        }
         ToolDefinition::new(
             SAVE_BOT,
             "Create a Named Bot (omit bot_id) or update one (give bot_id; only the fields you \
@@ -519,24 +554,9 @@ impl Tool for SaveBot {
              session_control); allowed_mcp_servers are MCP server names or ids; both are hard \
              caps. memory_scope: global (shared notebook), bot_only (private), custom (reads \
              shared, writes private). The avatar is one of avatar_emoji, avatar_icon, avatar_url \
-             or avatar_attachment_id (pass only one).",
-            json!({
-                "type": "object",
-                "properties": {
-                    "bot_id": { "type": "string" },
-                    "display_name": { "type": "string" },
-                    "bio": { "type": "string", "description": "One short line" },
-                    "avatar_emoji": { "type": "string", "description": "One emoji as the avatar" },
-                    "avatar_icon": { "type": "string", "enum": AVATAR_ICONS, "description": "A built-in icon as the avatar" },
-                    "avatar_url": { "type": "string", "description": "An http(s) address of a PNG, JPEG, WebP or GIF picture as the avatar" },
-                    "avatar_attachment_id": { "type": "string", "description": "An attachment_id of an image sent in chat (PNG, JPEG, WebP or GIF) to use as the avatar" },
-                    "system_prompt": { "type": "string" },
-                    "sticker_pack_ids": { "type": ["array", "null"], "items": { "type": "string" } },
-                    "memory_scope": { "type": "string", "enum": ["global", "bot_only", "custom"] },
-                    "allowed_tools": { "type": "array", "items": { "type": "string" } },
-                    "allowed_mcp_servers": { "type": "array", "items": { "type": "string" } },
-                },
-            }),
+             or avatar_attachment_id (pass only one). accent and chat_scene are how its chats look \
+             to the user, running ones too.",
+            parameters,
         )
     }
 }
@@ -649,6 +669,16 @@ pub async fn preview(reg: &Registry, tool: &str, args: &Value) -> Option<Value> 
         "memory_scope": p.new.bot.memory_scope,
         "allowed_tools": p.new.bot.allowed_tools,
         "allowed_mcp_servers": names(&p.new.bot.allowed_mcp_servers),
+        "accent": p.new.bot.accent,
+        "old_accent": p.old.as_ref().and_then(|o| o.bot.accent.as_ref()),
+        "chat_scene": p.new.bot.chat_scene,
+        // Only a page that changes: the user can read what would run.
+        "scene_html": p.new.bot.scene_html.as_ref().filter(|html| {
+            p.old.as_ref().and_then(|o| o.bot.scene_html.as_ref()) != Some(*html)
+        }),
+        "scene_removed": p.new.bot.scene_html.is_none()
+            && p.old.as_ref().is_some_and(|o| o.bot.scene_html.is_some()),
+        "old_chat_scene": p.old.as_ref().and_then(|o| o.bot.chat_scene.as_ref()),
         "widened": widened(&p),
     }))
 }

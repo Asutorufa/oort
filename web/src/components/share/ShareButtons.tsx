@@ -26,7 +26,7 @@ export function ShareBundleButton({ kind, id, name, className = "btn small", ico
 }
 
 /** The entry of a chat's menu that opens the share dialog. */
-export function ShareMenuItem({ sessionId, title, icon, onPick }: { sessionId: string; title: string; icon?: boolean; onPick: () => void }) {
+export function ShareMenuItem({ sessionId, title, accent, icon, onPick }: { sessionId: string; title: string; accent?: string; icon?: boolean; onPick: () => void }) {
   const t = useT();
   return (
     <button
@@ -35,7 +35,7 @@ export function ShareMenuItem({ sessionId, title, icon, onPick }: { sessionId: s
       className="menu-item"
       onClick={() => {
         onPick();
-        openShare({ type: "conversation", sessionId, title });
+        openShare({ type: "conversation", sessionId, title, accent });
       }}
     >
       {icon && <ShareIcon size={14} />}

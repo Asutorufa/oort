@@ -17,10 +17,10 @@ import {
 import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from "../../lib/ttsPrefs";
 import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../../components/common/Toast";
-import { setScenePreference, useScenePreference } from "../../components/chat/scene/preference";
-import { SCENES, type ScenePreference } from "../../components/chat/scene/scenes";
-import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
+import { AccentCards } from "../../components/common/AccentCards";
+import { SURFACES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 import { BackupSettings } from "./BackupSettings";
+import { ChatSceneRow } from "./ChatSceneRow";
 import { SharedLinks } from "./SharedLinks";
 import { Row } from "./Row";
 import { WebSearchSettingsSection } from "./WebSearchSettings";
@@ -510,26 +510,6 @@ function InterfaceModeRow() {
   );
 }
 
-const CHOICES: ScenePreference[] = ["off", "auto", ...SCENES.map((s) => s.id)];
-
-/** The animated scene over the chat (#309). */
-function ChatSceneRow() {
-  const { t } = useI18n();
-  const preference = useScenePreference();
-  return (
-    <Row title={t("scene.title")} hint={t("scene.desc")}>
-      <div className="accent-cards" role="radiogroup" aria-label={t("scene.title")}>
-        {CHOICES.map((id) => (
-          <button key={id} type="button" role="radio" aria-checked={preference === id} className={`accent-card ${preference === id ? "on" : ""}`} onClick={() => setScenePreference(id)}>
-            <span className={`scene-swatch ${id}`} />
-            {t(`scene.${id}`)}
-          </button>
-        ))}
-      </div>
-    </Row>
-  );
-}
-
 /** Language, light/dark, accent theme, chat scene, notifications, and voice I/O. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
@@ -565,14 +545,7 @@ export function GeneralSettings() {
         />
       </Row>
       <Row title={t("settings.accent")} hint={t("settings.accent.desc")}>
-        <div className="accent-cards" role="radiogroup" aria-label={t("settings.accent")}>
-          {THEMES.map((th) => (
-            <button key={th.id} type="button" role="radio" aria-checked={theme === th.id} className={`accent-card ${theme === th.id ? "on" : ""}`} onClick={() => setTheme(th.id)}>
-              <span className={`accent-swatch ${th.id}`} />
-              {t(th.label)}
-            </button>
-          ))}
-        </div>
+        <AccentCards value={theme} onChange={setTheme} />
       </Row>
       <Row title={t("settings.surface")} hint={t("settings.surface.desc")}>
         <div className="accent-cards" role="radiogroup" aria-label={t("settings.surface")}>

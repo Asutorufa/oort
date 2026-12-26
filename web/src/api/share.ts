@@ -91,6 +91,8 @@ export interface AgentPayload {
     memory_scope: string;
     allowed_tools?: string[];
     allowed_mcp_servers?: string[];
+    accent?: string;
+    chat_scene?: string;
   };
 }
 

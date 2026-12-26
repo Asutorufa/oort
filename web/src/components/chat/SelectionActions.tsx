@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../../i18n";
 import { popover } from "../../lib/motion";
 import type { Selected } from "../../lib/selectionMarkdown";
+import { useScopeLook } from "../../theme/ThemeProvider";
 
 export interface SelectionHandlers {
   /** Absent when the chat takes no more input. */
@@ -45,6 +46,7 @@ const HALF_WIDTH = 130;
 /** The floating pill above a selection (mouse and trackpad). */
 export function SelectionPopover({ selected, ...handlers }: SelectionHandlers & { selected: Selected | null }) {
   const t = useT();
+  const look = useScopeLook();
   let style = {};
   let below = false;
   if (selected) {
@@ -57,7 +59,7 @@ export function SelectionPopover({ selected, ...handlers }: SelectionHandlers & 
     <AnimatePresence>
       {selected && (
         <div className="selection-anchor" style={style}>
-          <motion.div className="selection-pop" role="toolbar" aria-label={t("quote.actions")} variants={popover(below ? "top" : "bottom")} initial="hidden" animate="shown" exit="exit" {...keepSelection}>
+          <motion.div className="selection-pop" {...look} role="toolbar" aria-label={t("quote.actions")} variants={popover(below ? "top" : "bottom")} initial="hidden" animate="shown" exit="exit" {...keepSelection}>
             <Buttons selected={selected} quoteLabel={t("quote.quote")} {...handlers} />
           </motion.div>
         </div>

@@ -170,6 +170,61 @@ async fn a_renderer_is_served_in_a_sandbox_and_only_when_on() {
     assert_eq!(rest, "></iframe></body></html>");
 }
 
+#[tokio::test]
+async fn a_chat_scene_is_listed_and_served_in_a_sandbox_only_when_on() {
+    let (srv, dir) = server("plugin-scene").await;
+    let toml = manifest(
+        "weather",
+        "[[chat_scenes]]\nid = \"rain\"\nname = \"Rain\"\nentry = \"scenes/rain.html\"\n\
+         schedule = \"06-07..07-20\"\n",
+    );
+    write(
+        &dir,
+        "weather",
+        &[
+            ("oort-plugin.toml", &toml),
+            ("scenes/rain.html", "<canvas id=\"c\"></canvas></iframe>"),
+        ],
+    );
+    srv.ok("POST", "/plugins/reload", None).await;
+    let path = "/plugins/weather/scene?id=rain";
+    assert_eq!(srv.send("GET", path, None).await.status(), 404);
+    assert_eq!(srv.ok("GET", "/plugins/scenes", None).await, json!([]));
+    enable(&srv, "weather").await;
+    assert_eq!(
+        srv.ok("GET", "/plugins/scenes", None).await,
+        json!([{"plugin_id": "weather", "id": "rain", "name": "Rain", "schedule": "06-07..07-20"}])
+    );
+    let listed = srv.ok("GET", "/plugins", None).await;
+    assert_eq!(listed["plugins"][0]["chat_scenes"][0]["id"], "rain");
+
+    let r = srv.send("GET", path, None).await;
+    assert!(r.status().is_success());
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let csp = r.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("sandbox allow-scripts;"), "{csp}");
+    assert!(csp.contains("default-src 'none'"), "{csp}");
+    let page = r.text().await.unwrap();
+    // Only the relay is outside of the frame that cannot navigate away.
+    let (ours, frame) = page
+        .split_once("<iframe sandbox=\"allow-scripts\" srcdoc=\"")
+        .unwrap();
+    assert_eq!(ours.matches("<script>").count(), 1);
+    assert!(!ours.contains("canvas"), "{ours}");
+    let (srcdoc, rest) = frame.split_once('"').unwrap();
+    assert!(
+        srcdoc.ends_with("&lt;canvas id=&quot;c&quot;&gt;&lt;/canvas&gt;&lt;/iframe&gt;"),
+        "{srcdoc}"
+    );
+    assert_eq!(rest, "></iframe></body></html>");
+    for missing in [
+        "/plugins/weather/scene?id=snow",
+        "/plugins/none/scene?id=rain",
+    ] {
+        assert_eq!(srv.send("GET", missing, None).await.status(), 404);
+    }
+}
+
 const TRIGGER: &str = r#"
 import json, sys
 r = json.load(sys.stdin)

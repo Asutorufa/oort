@@ -3,7 +3,7 @@
 [← Developer guide](../DEVELOPMENT.md)
 
 A plugin is a folder with an `oort-plugin.toml` that brings skills, MCP servers, presets, sticker
-packs, hooks around tool calls and turns, schedules, triggers, UI renderers and IM channel kinds.
+packs, hooks around tool calls and turns, schedules, triggers, UI renderers, chat scenes and IM channel kinds.
 An installed plugin is off until the user switches it on, and switching it on means accepting
 the digest of the commands it runs. What a plugin declares becomes ordinary records
 (`plugin:<id>:<name>`), so the rest of Oort does not need to know where they came from. Working
@@ -39,6 +39,7 @@ examples are in [`examples/plugins`](../../examples/plugins).
           hooks ◄── gate around every native agent's tools and approval
           channels ◄── channel runtime reconciles its processes
           renderers ◄── /api/plugins/renderers
+          chat scenes ◄── /api/plugins/scenes
 ```
 
 Nothing a plugin brings runs inside the server process. Every command is a child process that
@@ -48,7 +49,7 @@ something came from a plugin, apart from the id prefix.
 
 ## Plugins (#43)
 
-A plugin is a directory `~/.oort/plugins/<id>/` with an `oort-plugin.toml`. Unknown keys are errors. [`examples/plugins`](../../examples/plugins) has two working ones.
+A plugin is a directory `~/.oort/plugins/<id>/` with an `oort-plugin.toml`. Unknown keys are errors. [`examples/plugins`](../../examples/plugins) has working ones.
 
 ```toml
 skills = ["skills/rust-review/SKILL.md"]   # registered as rust-dev-kit:rust-review
@@ -76,6 +77,12 @@ on_failure = "block"                  # before_tool_call only: what a crash or t
 [[ui_renderers]]
 tool = "cargo-tools:test_report"      # <server>:<tool>, or a builtin tool's name
 entry = "ui/test_report.html"
+
+[[chat_scenes]]                       # see "Chat scenes"
+id = "rain"                           # [a-z0-9-], unique in the plugin
+name = "Rainy day"
+entry = "scenes/rain.html"
+schedule = "06-07..07-20"             # optional: MM-DD..MM-DD, both days included, may run over New Year
 
 [[language_servers]]                  # for the workspace editor, see "Language servers"
 id = "rust-analyzer"
@@ -124,6 +131,8 @@ command = "./gh-context-provider"
 
 `result` is the tool's own result, parsed when it is JSON.
 
+**Chat scenes** (#309) are animated pages over the chat, like the built-in seasons. One HTML file with inline script and no network is served in the same two frames as a renderer; Oort's page around it hands messages on, so a scene talks to its `parent` as the built-in ones do. The messages and what the app allows are under [Chat scenes](ui.md#chat-scenes-309). Once the plugin is on, the scene can be chosen in Settings → General & appearance, and Auto shows it on the days of its `schedule`, before the built-in scenes. When several are in season, the first one by plugin id and order in the manifest wins; one without a `schedule` only shows when it is chosen. A scene is not a command, so a changed one needs no new review. [`oort-rainy-day`](../../examples/plugins/oort-rainy-day) is a commented example to copy.
+
 ## Loading and validation
 
 `oort_plugins::scan(root, links)` lists one directory per plugin below the plugin directory, plus
@@ -136,7 +145,7 @@ dot are installs in progress and are skipped. Each candidate goes through `load(
    once, channel capabilities are `send`, `edit`, `inbound`, `stickers` or `stream`.
 2. Every path the manifest names goes through `confined(dir, path)`: only plain components (no
    `..`, no absolute paths), and after resolving symlinks the file must still be inside the
-   plugin. Skills, presets and renderer entries must be files; sticker packs a directory or a
+   plugin. Skills, presets, renderer and scene entries must be files; sticker packs a directory or a
    `.zip`; a channel's `config_schema` must be an object schema whose `properties` are schemas.
 3. Preset files are parsed too (their `name` is an id, unique in the plugin).
 
@@ -161,7 +170,7 @@ into place only when the result loads, and removed otherwise.
 behave differently: MCP servers (`command` and quoted `args`, or the `url`; the names of their
 `env` and `headers` values), hooks (with their events), triggers (with their kind) and channels
 (with their kind). `command_digest()` is SHA-256 over that list, sorted, each part
-length-prefixed. Text, skills, presets or renderers do not change it; a new or changed command
+length-prefixed. Text, skills, presets, renderers or chat scenes do not change it; a new or changed command
 does.
 
 `Installed::active()` is `record.enabled && record.approved_digest == digest`. Switching a plugin
@@ -333,6 +342,7 @@ system prompt or frozen tools.
 | `POST /api/plugins/{id}/update` | `git pull` a cloned plugin |
 | `DELETE /api/plugins/{id}` | Uninstall, with everything it provided |
 | `GET /api/plugins/renderers`, `GET /api/plugins/{id}/renderer` | Which tools have renderers; a renderer's page (its HTML in a frame, with the CSP) |
+| `GET /api/plugins/scenes`, `GET /api/plugins/{id}/scene?id=` | Chat scenes of the active plugins; a scene's page (likewise, and with the relay) |
 | `GET /api/plugins/{id}/hook-runs`, `GET /api/sessions/{id}/hook-runs` | Recent hook runs |
 | `GET /api/sessions/{id}/context-providers` | `@prefix:` context providers of active plugins: `{prefix, label, description, icon?, plugin_id, provider_id}` |
 | `POST /api/sessions/{id}/context/resolve` | `{mention, refresh?}` → the resolved snapshot (`title`, `content`, `fetched_at`, `token_estimate`, `truncated`, `redacted`, `cached`, …) |

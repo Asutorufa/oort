@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import type { ShareTable } from "../../api/share";
 import { blobToDataUrl, captureElement, shownTable } from "../../lib/share/capture";
 import type { WidgetBlock } from "../../lib/share/sources";
-import { ThemeScope, token, type Mode } from "../../theme/ThemeProvider";
+import { ThemeScope, token, useTheme, type Mode } from "../../theme/ThemeProvider";
 import { asWidget, type WidgetActions } from "../../widgets/protocol";
 import { Widget } from "../../widgets/WidgetRegistry";
 import { StaticContext } from "../../widgets/WidgetCard";
@@ -31,6 +31,7 @@ const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 /** Draws widgets out of sight and takes their pictures. */
 export function WidgetStage({ widgets, mode, done }: Stage) {
+  const { theme } = useTheme();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let gone = false;
@@ -46,7 +47,7 @@ export function WidgetStage({ widgets, mode, done }: Stage) {
       for (const el of box.current?.querySelectorAll<HTMLElement>("[data-call]") ?? []) {
         if (gone) return;
         try {
-          const { blob } = await captureElement(el, token("--bg-canvas", mode));
+          const { blob } = await captureElement(el, token("--bg-canvas", mode, theme));
           out[el.dataset.call ?? ""] = { picture: await blobToDataUrl(blob), table: shownTable(el) };
         } catch {
           // Its title stands in for it.
@@ -57,7 +58,7 @@ export function WidgetStage({ widgets, mode, done }: Stage) {
     return () => {
       gone = true;
     };
-  }, [widgets, mode, done]);
+  }, [widgets, mode, theme, done]);
 
   return createPortal(
     <div className="share-stage" ref={box} aria-hidden="true" inert>
