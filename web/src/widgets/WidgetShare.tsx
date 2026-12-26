@@ -27,7 +27,7 @@ function markup(spec: WidgetSpec): { kind: "html" | "svg"; content: string } | n
 /** Copy as PNG / download as HTML, in the corner of a card. */
 export function WidgetShare() {
   const t = useT();
-  const { mode } = useTheme();
+  const { mode, theme } = useTheme();
   const sessionId = useContext(WidgetShareContext);
   const spec = useContext(WidgetSpecContext);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -43,10 +43,10 @@ export function WidgetShare() {
     if (!el) throw new Error("card");
     return el;
   };
-  const inline = (kind: "html" | "svg", content: string) => ({ type: "inline" as const, session_id: sessionId, title, kind, content, look: currentLook(mode) });
+  const inline = (kind: "html" | "svg", content: string) => ({ type: "inline" as const, session_id: sessionId, title, kind, content, look: currentLook(mode, theme) });
   const draw = async () => {
-    if (!page) return captureElement(card(), token("--bg-canvas"));
-    return drawCanvas(inline(page.kind, page.content), mode, Math.round(card().getBoundingClientRect().width));
+    if (!page) return captureElement(card(), token("--bg-canvas", mode, theme));
+    return drawCanvas(inline(page.kind, page.content), mode, Math.round(card().getBoundingClientRect().width), theme);
   };
   const saveHtml = () =>
     run("html", async () => {

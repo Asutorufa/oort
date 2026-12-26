@@ -57,6 +57,9 @@ export function parsePreference(value: string | null): ScenePreference {
   return value !== null && (value === "auto" || isPluginScene(value) || SCENES.some((s) => s.id === value)) ? (value as ScenePreference) : "off";
 }
 
+/** What shows in a chat: the choice of its bot, if it made one, else that of the user. */
+export const sceneFor = (own: string | null | undefined, preference: ScenePreference): ScenePreference => (own ? parsePreference(own) : preference);
+
 /**
  * All scenes there are. Those of plugins come first: somebody installed them, and `auto` would
  * never get to them behind the built-in ones, which cover the whole year.

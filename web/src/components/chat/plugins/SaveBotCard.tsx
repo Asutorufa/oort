@@ -6,8 +6,10 @@ import { AlertIcon, ShieldIcon } from "../../../brand/Icons";
 import { useT, type Key } from "../../../i18n";
 import { chatWith } from "../../../views/bots/chatWith";
 import { DiffView } from "../../../widgets/ApprovalDiff";
+import { THEMES } from "../../../theme/ThemeProvider";
 import { BotAvatar } from "../../everyday/BotAvatar";
 import { DecisionFooter } from "../Decision";
+import { useSceneChoices } from "../scene/SceneCards";
 
 type BotPreview = Extract<ApprovalPreview, { kind: "bot" }>;
 
@@ -72,6 +74,7 @@ export function SaveBotCard({ pending, preview, onApprove, onDeny }: { pending: 
         <span>{t("bots.card.tools")}: {preview.allowed_tools ? preview.allowed_tools.join(", ") || "—" : t("bots.card.uncapped")}</span>
         <span>{t("bots.card.apps")}: {preview.allowed_mcp_servers ? preview.allowed_mcp_servers.join(", ") || "—" : t("bots.card.uncapped")}</span>
         <span>{t("bots.memory")}: {t(`bots.memory.${preview.memory_scope}` as Key)}</span>
+        <LookLines preview={preview} />
       </div>
       {preview.prompt_diff != null ? (
         preview.prompt_diff.trim() ? <DiffView diff={preview.prompt_diff} /> : <p className="au-muted">{t("bots.card.promptSame")}</p>
@@ -94,6 +97,31 @@ export function SaveBotCard({ pending, preview, onApprove, onDeny }: { pending: 
         />
       </footer>
     </motion.section>
+  );
+}
+
+/** The look of the bot's chats (#309), where the bot has one or loses the one it had. */
+function LookLines({ preview }: { preview: BotPreview }) {
+  const t = useT();
+  const { accent, old_accent, chat_scene, old_chat_scene } = preview;
+  const scenes = useSceneChoices(null);
+  const accentName = (id: string | null) => {
+    const theme = THEMES.find((x) => x.id === id);
+    return theme ? t(theme.label) : (id ?? t("bots.lookDefault"));
+  };
+  const sceneName = (id: string | null) => (id ? (scenes.find((c) => c.id === id)?.label ?? id) : t("bots.lookDefault"));
+  const line = (label: string, now: string | null, before: string | null, name: (id: string | null) => string) =>
+    (now || before) && (
+      <span>
+        {label}: {preview.exists && now !== before ? `${name(before)} → ` : ""}
+        {name(now)}
+      </span>
+    );
+  return (
+    <>
+      {line(t("settings.accent"), accent, old_accent, accentName)}
+      {line(t("scene.title"), chat_scene, old_chat_scene, sceneName)}
+    </>
   );
 }
 

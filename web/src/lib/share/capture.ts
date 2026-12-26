@@ -1,7 +1,7 @@
 /** Pictures of pages, elements and diagrams (#305). Everything is drawn in this browser. */
 import type { ShareTable } from "../../api/share";
 import type { CanvasThemeTokens } from "../../components/canvas/srcdoc";
-import { token, type Mode } from "../../theme/ThemeProvider";
+import { token, type Mode, type ThemeName } from "../../theme/ThemeProvider";
 import { CAPTURE_REQUEST, CAPTURE_RESULT, withCaptureScript } from "./captureScript";
 import { portablePicture } from "./pictures";
 import { encodePng } from "./png";
@@ -300,8 +300,8 @@ export function shownTable(el: HTMLElement): ShareTable | null {
 }
 
 /** What canvases and shared pages are colored with. */
-export function shareTokens(mode: Mode): CanvasThemeTokens {
-  const v = (name: string) => token(name, mode);
+export function shareTokens(mode: Mode, theme?: ThemeName): CanvasThemeTokens {
+  const v = (name: string) => token(name, mode, theme);
   return {
     bg: v("--bg-canvas"),
     surface: v("--bg-surface"),

@@ -175,6 +175,10 @@ pub struct BotProfile {
     pub allowed_tools: Option<Vec<String>>,
     /// Position in the roster (ascending).
     pub sort_order: i64,
+    /// The accent theme of its chats (#309); unset, that of the app.
+    pub accent: Option<String>,
+    /// The chat scene of its chats (`off`, `auto` or a scene); unset, that of the app.
+    pub chat_scene: Option<String>,
     /// A change an external agent proposed with `save_bot` (#256), not applied until the person
     /// reviews it: the fields above stay in force meanwhile.
     pub pending_review: Option<serde_json::Value>,

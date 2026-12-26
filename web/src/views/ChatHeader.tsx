@@ -488,7 +488,7 @@ export function ChatHeader({
                   </button>
                   <Popover anchor={headerMoreRef} open={headerMoreOpen} onClose={() => setHeaderMoreOpen(false)} placement="bottom" align="end" className="menu-pop" role="menu">
                     <div className="menu-list">
-                      {canShare && <ShareMenuItem icon sessionId={detail.id} title={shownTitle} onPick={() => setHeaderMoreOpen(false)} />}
+                      {canShare && <ShareMenuItem icon sessionId={detail.id} title={shownTitle} accent={detail.bot?.accent} onPick={() => setHeaderMoreOpen(false)} />}
                       {canRoutine && (
                         <button
                           type="button"
@@ -666,7 +666,7 @@ export function ChatHeader({
               </button>
             )}
             {canShare && (
-              <button type="button" className="sheet-tile" onClick={() => sheetAction(() => openShare({ type: "conversation", sessionId: detail.id, title: shownTitle }))}>
+              <button type="button" className="sheet-tile" onClick={() => sheetAction(() => openShare({ type: "conversation", sessionId: detail.id, title: shownTitle, accent: detail.bot?.accent }))}>
                 <ShareIcon size={16} />
                 <span>{t("share.action")}</span>
               </button>

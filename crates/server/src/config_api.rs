@@ -612,6 +612,10 @@ pub struct BotInput {
     #[serde(default, deserialize_with = "double_option")]
     pub allowed_tools: Option<Option<Vec<String>>>,
     pub sort_order: Option<i64>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub accent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub chat_scene: Option<Option<String>>,
     /// Only `null`: drops (or, with the other fields, settles) a staged `save_bot` proposal.
     /// Proposals themselves come only from the `save_bot` tool.
     #[serde(default, deserialize_with = "double_option")]
@@ -637,6 +641,10 @@ impl BotInput {
         let avatar_ref = text(self.avatar_ref, &cur.avatar_ref);
         crate::bots::check_avatar(avatar_kind.as_deref(), avatar_ref.as_deref())
             .map_err(ApiError::BadRequest)?;
+        let accent = text(self.accent, &cur.accent);
+        let chat_scene = text(self.chat_scene, &cur.chat_scene);
+        crate::bots::look::check(accent.as_deref(), chat_scene.as_deref())
+            .map_err(ApiError::BadRequest)?;
         let allowed_tools = match self.allowed_tools {
             Some(v) => v,
             None => cur.allowed_tools.clone(),
@@ -660,6 +668,8 @@ impl BotInput {
             },
             allowed_tools,
             sort_order: self.sort_order.unwrap_or(cur.sort_order),
+            accent,
+            chat_scene,
             pending_review: match self.pending_review {
                 None => cur.pending_review.clone(),
                 Some(None) => None,

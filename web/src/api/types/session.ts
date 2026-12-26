@@ -387,6 +387,11 @@ export type ApprovalPreview =
       memory_scope: "global" | "bot_only" | "custom";
       allowed_tools: string[] | null;
       allowed_mcp_servers: string[] | null;
+      /** How its chats look (#309), now and before; `null`: as the app. */
+      accent: string | null;
+      old_accent: string | null;
+      chat_scene: string | null;
+      old_chat_scene: string | null;
       /** `tool:<group>`, `app:<server>`, `memory:<scope>`; `*` lifts a cap. */
       widened: string[];
     }

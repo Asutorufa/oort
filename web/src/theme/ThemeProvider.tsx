@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 
 export type ThemeName = "forest" | "observatory" | "terracotta" | "lunar";
 export type Mode = "light" | "dark";
@@ -25,7 +25,10 @@ const MODE_KEY = "oort.mode";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 interface ThemeCtx {
+  /** In an `AccentScope`, that of the scope. */
   theme: ThemeName;
+  /** This part of the app has a theme of its own. */
+  scoped?: boolean;
   /** The mode in effect (`system` resolved). */
   mode: Mode;
   modePreference: ModePreference;
@@ -132,18 +135,54 @@ export function ThemeScope({ mode, className, children }: { mode: Mode; classNam
   );
 }
 
-/** What <html> says about the appearance now, but in `mode`: for pages made outside of the app. */
-export function currentLook(mode: Mode) {
-  const { dataset, lang } = document.documentElement;
-  return { mode, theme: dataset.theme ?? "forest", surface: dataset.surface ?? "tinted", lang: lang || "en" };
+/** Tells its children that they are in the theme `accent` (#309); without one, in that of the app. */
+export function AccentProvider({ accent, children }: { accent?: string | null; children: ReactNode }) {
+  const outer = useTheme();
+  const theme = THEMES.find((t) => t.id === accent)?.id;
+  const value = useMemo(() => (theme ? { ...outer, theme, scoped: true } : outer), [outer, theme]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** Reads a token's value (for charts that need concrete colors), of the app's mode or of `mode`. */
-export function token(name: string, mode?: Mode): string {
+/**
+ * The attributes that color an element like the scope it belongs to: for the root of a scope, and
+ * for layers opened in one, which portals put on the body. None where the app's theme holds.
+ */
+export function useScopeLook(): { "data-theme"?: ThemeName; "data-mode"?: Mode; "data-surface"?: SurfaceName } {
+  const { scoped, theme, mode, surface } = useTheme();
+  return scoped ? { "data-theme": theme, "data-mode": mode, "data-surface": surface } : {};
+}
+
+function ScopeRoot(props: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
+  return <div {...props} {...useScopeLook()} />;
+}
+
+/** A part of the app in a theme of its own, such as the chat with a bot. */
+export function AccentScope({ accent, ...props }: { accent?: string | null } & HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
+  return (
+    <AccentProvider accent={accent}>
+      <ScopeRoot {...props} />
+    </AccentProvider>
+  );
+}
+
+/**
+ * What <html> says about the appearance now, but in `mode` (and `theme`, in an `AccentScope`): for
+ * pages made outside of the app.
+ */
+export function currentLook(mode: Mode, theme?: ThemeName) {
+  const { dataset, lang } = document.documentElement;
+  return { mode, theme: theme ?? dataset.theme ?? "forest", surface: dataset.surface ?? "tinted", lang: lang || "en" };
+}
+
+/**
+ * Reads a token's value (for charts that need concrete colors), of the app's mode and theme or of
+ * `mode` and `theme`. What can stand in an `AccentScope` has to name the theme it is in.
+ */
+export function token(name: string, mode?: Mode, theme?: ThemeName): string {
   const root = document.documentElement;
-  if (!mode || mode === root.dataset.mode) return getComputedStyle(root).getPropertyValue(name).trim();
+  if ((!mode || mode === root.dataset.mode) && (!theme || theme === root.dataset.theme)) return getComputedStyle(root).getPropertyValue(name).trim();
   const probe = document.createElement("div");
-  Object.assign(probe.dataset, { theme: root.dataset.theme, surface: root.dataset.surface, mode });
+  Object.assign(probe.dataset, { theme: theme ?? root.dataset.theme, surface: root.dataset.surface, mode: mode ?? root.dataset.mode });
   root.appendChild(probe);
   const value = getComputedStyle(probe).getPropertyValue(name).trim();
   probe.remove();

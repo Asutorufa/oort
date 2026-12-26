@@ -5,6 +5,7 @@ import { channels as channelsApi } from "../../api/notifications";
 import { stickers as stickersApi, type StickerPack } from "../../api/stickers";
 import type { BotProposal, MemoryScope, Preset, PresetInput, WorkspaceRootSpec } from "../../api/types";
 import { ArrowLeftIcon, ChatBubbleIcon, CheckIcon } from "../../brand/Icons";
+import { parsePreference } from "../../components/chat/scene/scenes";
 import { ConfirmModal, ErrorBar } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { Select, Switch } from "../../components/ui";
@@ -12,7 +13,9 @@ import { useT, type Key } from "../../i18n";
 import { modelList } from "../../lib/modelList";
 import { collapse, instantCollapse, tap } from "../../lib/motion";
 import { BOT_GROUPS, botFolders, botName, withPrimary, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
+import { THEMES } from "../../theme/ThemeProvider";
 import { BotAvatarPicker, EMOJIS } from "./BotAvatarPicker";
+import { BotLook, type Look } from "./BotLook";
 import { BotFolders } from "./BotFolders";
 import { BotOutreach } from "./BotOutreach";
 import type { RosterData } from "./BotRosterView";
@@ -37,8 +40,12 @@ interface Form {
   memory_scope: MemoryScope;
   /** `null`: every pack switched on for the AI; `[]`: no stickers. */
   sticker_packs: string[] | null;
+  look: Look;
   channel_id: string;
 }
+
+const themeOf = (v: string | null | undefined) => THEMES.find((x) => x.id === v)?.id ?? null;
+const sceneOf = (v: string | null | undefined) => (v ? parsePreference(v) : null);
 
 function initialForm(bot: Preset | null, data: RosterData): Form {
   const bound = bot ? data.channels.find((c) => c.chat_policy.default_preset_id === bot.id) : undefined;
@@ -55,6 +62,7 @@ function initialForm(bot: Preset | null, data: RosterData): Form {
     folders: bot ? botFolders(bot) : [],
     memory_scope: bot?.memory_scope ?? "global",
     sticker_packs: bot?.sticker_packs ?? null,
+    look: { accent: themeOf(bot?.accent), chat_scene: sceneOf(bot?.chat_scene) },
     channel_id: bound?.id ?? "",
   };
 }
@@ -70,6 +78,7 @@ function withProposal(f: Form, p: BotProposal, data: RosterData): Form {
     avatar_ref: p.avatar_ref ?? f.avatar_ref,
     system_prompt: p.system_prompt ?? f.system_prompt,
     sticker_packs: p.sticker_pack_ids !== undefined ? p.sticker_pack_ids : f.sticker_packs,
+    look: { accent: p.accent !== undefined ? themeOf(p.accent) : f.look.accent, chat_scene: p.chat_scene !== undefined ? sceneOf(p.chat_scene) : f.look.chat_scene },
     memory_scope: p.memory_scope ?? f.memory_scope,
     tools: p.allowed_tools ?? f.tools,
     apps: ids ?? f.apps,
@@ -77,7 +86,7 @@ function withProposal(f: Form, p: BotProposal, data: RosterData): Form {
 }
 
 /**
- * The Bot editor (#256): identity, personality, sticker pack, the apps and tools it may use
+ * The Bot editor (#256): identity, personality, sticker pack, the look of its chats, the apps and tools it may use
  * (a hard cap the server enforces on every session of the bot) and its memory access.
  */
 export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null; data: RosterData; onSaved: (p: Preset | null) => Promise<void>; onClose: () => void }) {
@@ -321,6 +330,8 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
             </div>
           </section>
 
+          <BotLook value={form.look} onChange={(look) => set("look", look)} />
+
           <section className="ev-card">
             <h4>{t("bots.model")}</h4>
             <Select<string>
@@ -468,5 +479,6 @@ function bodyOf(form: Form): PresetInput {
     workspace_roots: withPrimary(form.folders.filter((f) => f.path.trim()).map((f) => ({ ...f, path: f.path.trim() }))),
     memory_scope: form.memory_scope,
     sticker_packs: form.sticker_packs,
+    ...form.look,
   };
 }

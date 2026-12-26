@@ -5,13 +5,15 @@ import { token, useTheme } from "../../../theme/ThemeProvider";
 import { checkHotspots, velocity, type Hotspot, type PointerAt, type ToScene } from "./bridge";
 import { loadScene } from "./page";
 import { useScenePreference } from "./preference";
-import { pickScene, type BuiltinId, type Scene, type ScenePreference } from "./scenes";
+import { pickScene, sceneFor, type BuiltinId, type Scene, type ScenePreference } from "./scenes";
 import { useScenes } from "./usePluginScenes";
 
 /** A scene nobody saw for this long is taken down; until then it only pauses and keeps its state. */
 const UNLOAD_MS = 60_000;
 
 interface Props {
+  /** The scene of the bot the chat is with, if it has its own. */
+  own?: string;
   /** The chat is on screen, not behind the settings or another view. */
   visible: boolean;
   /** Something waits for the user's decision. */
@@ -26,9 +28,9 @@ interface Props {
  * what lies below it is what a click reaches. That is why it goes away while something waits for
  * approval: nothing may be drawn over that. The app decides all of this; `pause` is only a hint.
  */
-export function ChatSceneOverlay({ visible, pending, busy, sent }: Props) {
+export function ChatSceneOverlay({ own, visible, pending, busy, sent }: Props) {
   const reduced = useReducedMotion();
-  const preference = useScenePreference();
+  const preference = sceneFor(own, useScenePreference());
   const [hidden, setHidden] = useState(document.hidden);
   useEffect(() => {
     const update = () => setHidden(document.hidden);
@@ -101,7 +103,7 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
         type: "layout",
         stage: stage.current,
         dock: { x: box.left - at.left, y: top - at.top, w: box.width, h: box.bottom - top, radius: parseFloat(getComputedStyle(dock).borderTopLeftRadius) || 0 },
-        theme: { mode, accent: token("--accent"), bgCanvas: token("--bg-canvas"), bgElevated: token("--bg-elevated") },
+        theme: { mode, accent: token("--accent", mode, theme), bgCanvas: token("--bg-canvas", mode, theme), bgElevated: token("--bg-elevated", mode, theme) },
         lang: locale,
       });
     };

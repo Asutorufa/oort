@@ -17,7 +17,8 @@ import {
 import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from "../../lib/ttsPrefs";
 import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../../components/common/Toast";
-import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
+import { AccentCards } from "../../components/common/AccentCards";
+import { SURFACES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 import { BackupSettings } from "./BackupSettings";
 import { ChatSceneRow } from "./ChatSceneRow";
 import { SharedLinks } from "./SharedLinks";
@@ -544,14 +545,7 @@ export function GeneralSettings() {
         />
       </Row>
       <Row title={t("settings.accent")} hint={t("settings.accent.desc")}>
-        <div className="accent-cards" role="radiogroup" aria-label={t("settings.accent")}>
-          {THEMES.map((th) => (
-            <button key={th.id} type="button" role="radio" aria-checked={theme === th.id} className={`accent-card ${theme === th.id ? "on" : ""}`} onClick={() => setTheme(th.id)}>
-              <span className={`accent-swatch ${th.id}`} />
-              {t(th.label)}
-            </button>
-          ))}
-        </div>
+        <AccentCards value={theme} onChange={setTheme} />
       </Row>
       <Row title={t("settings.surface")} hint={t("settings.surface.desc")}>
         <div className="accent-cards" role="radiogroup" aria-label={t("settings.surface")}>

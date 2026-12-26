@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { checkHotspots, MAX_HOTSPOT_SIDE, MAX_HOTSPOTS, velocity } from "./bridge.ts";
-import { allScenes, inSeason, parsePreference, pickScene, SCENES, type Scene } from "./scenes.ts";
+import { allScenes, inSeason, parsePreference, pickScene, sceneFor, SCENES, type Scene } from "./scenes.ts";
 
 const on = (month: number, date: number) => new Date(2026, month - 1, date, 12);
 
@@ -24,6 +24,19 @@ describe("seasons", () => {
   it("never come when malformed", () => {
     for (const s of ["", "12-15", "12-15..", "13-01..01-10", "02-30..03-01", "1-1..2-2", "12-15..01-10..02-01", "always"])
       assert.equal(inSeason(s, on(1, 1)), false, s);
+  });
+});
+
+describe("sceneFor", () => {
+  it("lets a bot have its own scene, or none", () => {
+    assert.equal(sceneFor("winter-snow", "off"), "winter-snow");
+    assert.equal(sceneFor("off", "auto"), "off");
+    assert.equal(sceneFor("plugin:oort-rainy-day/rain", "auto"), "plugin:oort-rainy-day/rain");
+  });
+
+  it("follows the user where the bot has none", () => {
+    for (const none of [undefined, null, ""]) assert.equal(sceneFor(none, "auto"), "auto");
+    assert.equal(sceneFor("gone-scene", "auto"), "off");
   });
 });
 

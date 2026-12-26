@@ -107,6 +107,8 @@ pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError>
             )?,
             allowed_tools: from_json_opt(r.get("allowed_tools_json"), "allowed_tools_json")?,
             sort_order: r.get("sort_order"),
+            accent: r.get("accent"),
+            chat_scene: r.get("chat_scene"),
             pending_review: from_json_opt(r.get("pending_review_json"), "pending_review_json")?,
         },
         created_at: r.get("created_at"),
@@ -289,8 +291,9 @@ where
          workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
          sticker_packs_json, session_mode, is_bot, display_name, avatar_kind, avatar_ref, bio, \
          memory_scope, allowed_mcp_servers_json, allowed_tools_json, sort_order, pending_review_json, \
-         workspace_roots_json) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         workspace_roots_json, accent, chat_scene) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+         ?, ?)",
     )
     .bind(&p.id)
     .bind(&p.name)
@@ -322,6 +325,8 @@ where
     .bind(p.bot.sort_order)
     .bind(p.bot.pending_review.as_ref().map(to_json))
     .bind((!p.workspace_roots.is_empty()).then(|| to_json(&p.workspace_roots)))
+    .bind(&p.bot.accent)
+    .bind(&p.bot.chat_scene)
     .execute(e)
     .await
     .map_err(classify)?;
@@ -339,7 +344,8 @@ where
          enabled_server_tools_json = ?, updated_at = ?, visuals = ?, sticker_packs_json = ?, \
          session_mode = ?, is_bot = ?, display_name = ?, avatar_kind = ?, avatar_ref = ?, \
          bio = ?, memory_scope = ?, allowed_mcp_servers_json = ?, allowed_tools_json = ?, \
-         sort_order = ?, pending_review_json = ?, workspace_roots_json = ? WHERE id = ?",
+         sort_order = ?, pending_review_json = ?, workspace_roots_json = ?, accent = ?, \
+         chat_scene = ? WHERE id = ?",
     )
     .bind(&p.name)
     .bind(&p.description)
@@ -369,6 +375,8 @@ where
     .bind(p.bot.sort_order)
     .bind(p.bot.pending_review.as_ref().map(to_json))
     .bind((!p.workspace_roots.is_empty()).then(|| to_json(&p.workspace_roots)))
+    .bind(&p.bot.accent)
+    .bind(&p.bot.chat_scene)
     .bind(&p.id)
     .execute(e)
     .await

@@ -9,6 +9,7 @@ import { useT } from "../../i18n";
 import { grow, sheet as sheetMotion } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 import type { Selected } from "../../lib/selectionMarkdown";
+import { useScopeLook } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { Markdown } from "./LazyMarkdown";
 import { lightboxOpen } from "./Lightbox";
@@ -33,6 +34,7 @@ export function SideAskCard({
   onContinue: (selection: string, answer: string) => Promise<void>;
 }) {
   const t = useT();
+  const look = useScopeLook();
   const sheet = useMediaQuery("(pointer: coarse), (max-width: 600px)");
   const [answer, setAnswer] = useState("");
   const [state, setState] = useState<"streaming" | "done" | "failed">("streaming");
@@ -106,6 +108,7 @@ export function SideAskCard({
     <motion.div
       ref={card}
       className={`side-ask ${sheet ? "sheet" : ""}`}
+      {...look}
       style={sheet ? undefined : anchor}
       role="dialog"
       aria-label={t("side.title")}
