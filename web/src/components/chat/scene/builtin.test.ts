@@ -8,6 +8,7 @@ import { SCENES } from "./scenes.ts";
 
 const source = (name: string) => readFileSync(new URL(`./builtin/${name}.js`, import.meta.url), "utf8");
 const page = (name: string) => scenePage(...["kit", ...(name === "spring" || name === "autumn" ? ["litter"] : []), name].map(source));
+const SEED = 309;
 const NAMES = ["spring", "summer", "autumn", "winter"];
 
 const layout = (over: object = {}) => ({
@@ -43,6 +44,8 @@ function open(name: string) {
     addEventListener: (_: string, f: (e: object) => void) => (onMessage = f),
     parent,
   });
+  // Always the same petals: a test must not depend on luck.
+  runInContext(`{ let seed = ${SEED}; Math.random = () => (seed = (seed * 48271) % 2147483647) / 2147483647; }`, world);
   runInContext(/<script>([\s\S]*)<\/script>/.exec(page(name))![1], world);
   const read = <V>(code: string) => runInContext(code, world) as V;
   const tell = (data: object, from: object = parent) => onMessage({ source: from, data });
@@ -169,8 +172,9 @@ for (const name of ["spring", "autumn"]) {
       assert.equal(lying(140, 220), 0);
       assert.equal(lying(400, 700), far);
       assert.ok(s.read<number>("falling.length") > air);
-      const all = s.read<number>("resting.length");
+      // On its way down it may still touch some.
       s.pointer(350, 540);
+      const all = s.read<number>("resting.length");
       s.pointer(700, 540, 900);
       assert.equal(s.read<number>("resting.length"), all, "not from on the composer");
     });
