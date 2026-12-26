@@ -28,22 +28,23 @@ describe("seasons", () => {
 });
 
 describe("pickScene", () => {
-  const scene = (id: string, schedule?: string) => ({ id, schedule, load: async () => "" }) as unknown as Scene;
+  const scene = (id: string, schedule?: string) => ({ id, schedule }) as unknown as Scene;
 
   it("follows the preference", () => {
     assert.equal(pickScene("off", on(1, 1)), null);
     assert.equal(pickScene("winter-snow", on(7, 1))?.id, "winter-snow");
-    assert.equal(pickScene("auto", on(1, 1))?.id, "winter-snow");
-    assert.equal(pickScene("auto", on(7, 1)), null);
+    assert.equal(pickScene("auto", on(7, 1), [scene("a", "12-01..02-29")]), null);
+  });
+
+  it("changes with the seasons, and has exactly one for every day", () => {
+    const seen = [[2, 29], [3, 1], [5, 31], [6, 1], [8, 31], [9, 1], [11, 30], [12, 1], [1, 1]].map(([m, d]) => pickScene("auto", new Date(2028, m - 1, d))?.id);
+    assert.deepEqual(seen, ["winter-snow", "spring-sakura", "spring-sakura", "summer-water", "summer-water", "autumn-leaves", "autumn-leaves", "winter-snow", "winter-snow"]);
+    for (let i = 1; i <= 366; i++) assert.equal(SCENES.filter((s) => inSeason(s.schedule!, new Date(2028, 0, i))).length, 1, `day ${i}`);
   });
 
   it("takes the first when seasons overlap, and none without a season", () => {
     const list = [scene("always"), scene("a", "01-01..12-31"), scene("b", "06-01..06-30")];
     assert.equal(pickScene("auto", on(6, 2), list)?.id, "a");
-  });
-
-  it("has a readable schedule on every built-in scene", () => {
-    for (const s of SCENES) if (s.schedule) assert.ok(Array.from({ length: 366 }, (_, i) => new Date(2028, 0, i + 1)).some((d) => inSeason(s.schedule!, d)), s.id);
   });
 
   it("reads an unknown saved value as off", () => {

@@ -1,6 +1,6 @@
 /** Which chat scene (#309) shows, and when. Kept in this browser, like the theme. */
 
-export type SceneId = "winter-snow";
+export type SceneId = "spring-sakura" | "summer-water" | "autumn-leaves" | "winter-snow";
 /** `auto`: the scene whose season it is, if any. */
 export type ScenePreference = "off" | "auto" | SceneId;
 
@@ -8,16 +8,14 @@ export interface Scene {
   id: SceneId;
   /** `MM-DD..MM-DD`, both days included; it may run over New Year. */
   schedule?: string;
-  /** The page of the scene, loaded when it is shown. */
-  load: () => Promise<string>;
 }
 
+/** One for each season of the northern half of the world, so that `auto` always has one. */
 export const SCENES: readonly Scene[] = [
-  {
-    id: "winter-snow",
-    schedule: "12-15..01-10",
-    load: () => import("./winter-snow.html?raw").then((m) => m.default),
-  },
+  { id: "spring-sakura", schedule: "03-01..05-31" },
+  { id: "summer-water", schedule: "06-01..08-31" },
+  { id: "autumn-leaves", schedule: "09-01..11-30" },
+  { id: "winter-snow", schedule: "12-01..02-29" },
 ];
 
 const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];

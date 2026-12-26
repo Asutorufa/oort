@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { token, useTheme } from "../../../theme/ThemeProvider";
 import { checkHotspots, velocity, type Hotspot, type PointerAt, type ToScene } from "./bridge";
+import { loadScene } from "./page";
 import { useScenePreference } from "./preference";
 import { pickScene, type Scene } from "./scenes";
 
@@ -59,7 +60,7 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
   useEffect(() => {
     let active = true;
     // Decoration: without it the chat is as before.
-    scene.load().then((page) => active && setHtml(page), () => {});
+    loadScene(scene.id).then((page) => active && setHtml(page), () => {});
     return () => {
       active = false;
     };

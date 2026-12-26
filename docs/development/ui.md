@@ -54,7 +54,7 @@ Everything is made locally: the server reads and cleans, the browser draws. Noth
 
 An animated, interactive scene over the thread and the composer, chosen in Settings → General & appearance: Off (the default), Auto (the scene whose season it is) or one scene. The choice stays in the browser (`oort.chatScene`). `scenes.ts` lists the scenes with their `schedule` (`MM-DD..MM-DD`, both days included, by the calendar of the device; the first one wins when two overlap). There are only built-in scenes so far; the start page of a new chat has none.
 
-- **Isolation.** A scene is one HTML file in `<iframe sandbox="allow-scripts">` that says itself, with a CSP, that it loads nothing. Foreign scenes would need more than that: a page can navigate itself away in spite of its CSP.
+- **Isolation.** A scene is one HTML page in `<iframe sandbox="allow-scripts">` that says itself, with a CSP, that it loads nothing (`page.ts`). Foreign scenes would need more than that: a page can navigate itself away in spite of its CSP.
 - **It never takes the pointer** (`pointer-events: none`), so scrolling, selecting and clicking reach the chat. That also means a scene could draw something else over a button. `ChatSceneOverlay` therefore removes it while the chat has pending approvals or questions, and does not leave that to the scene.
 - **When it is gone.** Also under `prefers-reduced-motion`. When the tab is hidden or the settings or another view cover the chat, it pauses, and after a minute it is removed, too.
 - **Hotspots.** For what can be clicked, the app puts transparent buttons where the scene asks: at most 4, each at most 96px wide and high and with a label (`checkHotspots`).
@@ -69,7 +69,16 @@ Messages (`bridge.ts`), in CSS pixels from the top left of the stage and pixels 
 | | `{type: "hotspot_click", id, x, y}`, `{type: "event", kind: "message_sent" \| "turn_done"}`, `{type: "pause", paused}` |
 | scene → app | `{type: "ready"}`, then `{type: "hotspots", items: [{id, x, y, w, h, label, cursor?: "pointer" \| "grab"}]}`, which replaces the last ones |
 
-**Winter snow** (`winter-snow.html`, December 15 to January 10): snow falls, settles on the composer and is swept away by the mouse; a click on the snowman throws a snowball. `winterSnow.test.ts` runs its script without a browser.
+The built-in scenes, one per season of the northern half of the world, so Auto always has one:
+
+| Scene | Auto | On the composer | The pointer | A click on the mascot |
+|---|---|---|---|---|
+| Spring petals (`spring.js`) | March to May | Cherry petals heap up | Whirls them up | The cat wakes up |
+| Summer water (`summer.js`) | June to August | Water; bubbles rise in light mode, fireflies wander in dark mode | Makes waves, pops bubbles | The duck sends up fireworks |
+| Autumn leaves (`autumn.js`) | September to November | Leaves heap up | Whirls them up | The hedgehog rolls through them |
+| Winter snow (`winter.js`) | December to February | Snow piles up | Sweeps it away | The snowman throws a snowball |
+
+Each is a plain script in `builtin/` that calls `scene({start, resize, step, back, front, sweep, spot, click, said})`. `page.ts` puts it behind `kit.js` (canvas, clock, pausing, messages, the mascot's hotspot) and, for petals and leaves, `litter.js` (what tumbles down, heaps up and is swept). They are loaded as text when the scene is shown. A new scene needs its script, an entry in `scenes.ts` and `page.ts`, a name in `i18n/chatScene.ts` and a swatch in `chat-scene.css`. `builtin.test.ts` runs every scene without a browser and fails on a drawing call with a number that is not finite.
 
 ## Stickers (#45)
 

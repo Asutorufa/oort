@@ -510,18 +510,22 @@ function InterfaceModeRow() {
   );
 }
 
+const CHOICES: ScenePreference[] = ["off", "auto", ...SCENES.map((s) => s.id)];
+
 /** The animated scene over the chat (#309). */
 function ChatSceneRow() {
   const { t } = useI18n();
   const preference = useScenePreference();
   return (
     <Row title={t("scene.title")} hint={t("scene.desc")}>
-      <SegmentedControl<ScenePreference>
-        ariaLabel={t("scene.title")}
-        value={preference}
-        onChange={setScenePreference}
-        options={(["off", "auto", ...SCENES.map((s) => s.id)] as const).map((id) => ({ value: id, label: t(`scene.${id}`) }))}
-      />
+      <div className="accent-cards" role="radiogroup" aria-label={t("scene.title")}>
+        {CHOICES.map((id) => (
+          <button key={id} type="button" role="radio" aria-checked={preference === id} className={`accent-card ${preference === id ? "on" : ""}`} onClick={() => setScenePreference(id)}>
+            <span className={`scene-swatch ${id}`} />
+            {t(`scene.${id}`)}
+          </button>
+        ))}
+      </div>
     </Row>
   );
 }
