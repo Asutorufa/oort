@@ -1,0 +1,459 @@
+<!doctype html>
+<!--
+  The built-in chat scene "Winter snow" (#309), one file on its own: it runs in a sandboxed frame
+  without network access and knows only what the app posts to it (see bridge.ts).
+  No `color-scheme` here: a frame is see-through only while its scheme is that of the app's frame.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Winter snow</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const canvas = document.getElementById("c");
+const g = canvas.getContext("2d");
+const TAU = Math.PI * 2;
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const THROW = { en: "Throw a snowball", ja: "雪玉を投げる", ko: "눈덩이 던지기" };
+/* White snow does not show on a white page: in light mode it has the blue of its shadows. */
+const PALETTE = {
+  light: { flake: "138,168,204", bank: ["#FFFFFF", "#DCE7F3"], edge: "rgba(128,158,194,.75)", ball: ["#FFFFFF", "#D3E0EE"], coal: "#2B2F36", hat: "#2B2F36", twig: "#8A6A4F" },
+  dark: { flake: "222,233,246", bank: ["#E9F0F8", "#A9B9CB"], edge: "rgba(255,255,255,.35)", ball: ["#F3F7FB", "#A7B6C8"], coal: "#1B1E24", hat: "#4A5261", twig: "#A5825F" },
+};
+
+let layout = null;
+let colors = PALETTE.light;
+let paused = false;
+let raf = 0;
+let lastTime = 0;
+let time = 0;
+
+/* ----- the snow on the composer: one height for every COL pixels ----- */
+const COL = 3;
+const MAX_HEIGHT = 20;
+/** What one flake adds, in square pixels. */
+const FLAKE_AREA = 26;
+let bank = [];
+
+const colAt = (x) => Math.floor((x - layout.dock.x) / COL);
+
+/** How far the rounded corner of the composer lies below its top edge. */
+function drop(x) {
+  const { dock } = layout;
+  const r = Math.min(dock.radius, dock.w / 2);
+  const into = Math.min(x - dock.x, dock.x + dock.w - x);
+  if (into >= r) return 0;
+  return r - Math.sqrt(Math.max(0, r * r - (r - Math.max(0, into)) ** 2));
+}
+const groundAt = (x) => layout.dock.y + drop(x);
+/** Snow slides off towards the ends. */
+function limitAt(i) {
+  const end = Math.min(i, bank.length - 1 - i) * COL;
+  return MAX_HEIGHT * Math.min(1, Math.sqrt(end / 60));
+}
+const surfaceAt = (x) => groundAt(x) - (bank[clamp(colAt(x), 0, bank.length - 1)] || 0);
+
+/** A thin, uneven layer that is always the same, so that changing chats does not reshuffle it. */
+function firstSnow(n) {
+  return Array.from({ length: n }, (_, i) => {
+    const x = i * COL;
+    const wave = 3.2 + 1.6 * Math.sin(x / 47) + 1.1 * Math.sin(x / 19 + 2) + 0.5 * Math.sin(x / 7);
+    return Math.min(wave, MAX_HEIGHT * Math.min(1, Math.sqrt((Math.min(i, n - 1 - i) * COL) / 60)));
+  });
+}
+
+function addSnow(x, area) {
+  const c = colAt(x);
+  const spread = [0.04, 0.09, 0.15, 0.2, 0.2, 0.15, 0.1, 0.07];
+  for (let k = -4; k < 4; k++) {
+    const i = c + k;
+    if (i < 0 || i >= bank.length) continue;
+    bank[i] = Math.min(Math.max(bank[i], limitAt(i)), bank[i] + (area * spread[k + 4]) / COL);
+  }
+}
+
+/** Steep sides slip until they rest, and the wind rounds off what sticks out. */
+function settle() {
+  const steepest = 1.1;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < bank.length - 1; i++) {
+      const d = bank[i] - bank[i + 1];
+      const move = d * 0.004 + Math.max(0, Math.abs(d) - steepest) * 0.25 * Math.sign(d);
+      bank[i] -= move;
+      bank[i + 1] += move;
+    }
+  }
+}
+
+/* ----- what flies ----- */
+let flakes = [];
+let puffs = [];
+let balls = [];
+
+function newFlake(anywhere) {
+  const depth = Math.random();
+  return {
+    x: rand(-20, layout.stage.w + 20),
+    y: anywhere ? rand(-10, layout.stage.h) : rand(-30, -4),
+    r: 0.9 + depth * 1.9,
+    fall: 22 + depth * 38,
+    sway: rand(6, 18),
+    rate: rand(0.4, 1.1),
+    phase: rand(0, TAU),
+    alpha: 0.3 + depth * 0.5,
+  };
+}
+
+function puff(x, y, n, vx, vy, spread) {
+  for (let i = 0; i < n && puffs.length < 180; i++) {
+    puffs.push({ x, y, vx: vx + rand(-spread, spread), vy: vy + rand(-spread, spread * 0.3), r: rand(0.8, 2.6), age: 0, life: rand(0.45, 1) });
+  }
+}
+
+/* ----- the pointer as a broom ----- */
+const BROOM = 13;
+let hand = null;
+
+function sweep(from, to) {
+  const { dock } = layout;
+  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 6));
+  let swept = 0;
+  for (let s = 1; s <= steps; s++) {
+    const x = from.x + ((to.x - from.x) * s) / steps;
+    const y = from.y + ((to.y - from.y) * s) / steps;
+    if (x < dock.x - BROOM || x > dock.x + dock.w + BROOM) continue;
+    if (y < surfaceAt(x) - BROOM || y > groundAt(x) + BROOM * 0.6) continue;
+    const c = colAt(x);
+    const reach = Math.ceil(BROOM / COL);
+    let taken = 0;
+    for (let i = Math.max(0, c - reach); i <= Math.min(bank.length - 1, c + reach); i++) {
+      const near = 1 - Math.abs(i - c) / (reach + 1);
+      const take = bank[i] * Math.min(1, near * 1.3);
+      bank[i] -= take;
+      taken += take * COL;
+    }
+    // Some of it is pushed ahead, the rest flies up.
+    if (taken > 1 && Math.abs(to.vx) > 40) addSnow(x + Math.sign(to.vx) * (BROOM + 6), taken * 0.35);
+    swept += taken;
+    if (taken > 2) puff(x, surfaceAt(x) - 1, Math.min(5, 1 + taken / 14), clamp(to.vx * 0.22, -160, 160), -38 - Math.min(60, Math.abs(to.vx) * 0.05), 34);
+  }
+  return swept;
+}
+
+/* ----- the snowman ----- */
+const man = { hop: 0, wave: 0, toss: 0, look: { x: 0, y: 0 }, blink: 3 };
+const MAN = { w: 46, h: 62 };
+let spot = "";
+
+const hasMan = () => layout.dock.w >= 280 && layout.dock.y >= MAN.h + 30;
+function manAt() {
+  const x = layout.dock.x + layout.dock.w - 58;
+  return { x, y: groundAt(x) - Math.min(6, bank[clamp(colAt(x), 0, bank.length - 1)] || 0) * 0.5 };
+}
+
+/** Where it can be clicked; told only when that changed. */
+function tellHotspots() {
+  const { x, y } = hasMan() ? manAt() : { x: 0, y: 0 };
+  const items = hasMan() ? [{ id: "snowman", x: Math.round(x - MAN.w / 2), y: Math.round(y - MAN.h), w: MAN.w, h: MAN.h - 4, cursor: "pointer", label: THROW[layout.lang] || THROW.en }] : [];
+  const next = JSON.stringify(items);
+  if (next === spot) return;
+  spot = next;
+  parent.postMessage({ type: "hotspots", items }, "*");
+}
+
+function throwBall() {
+  if (!hasMan() || balls.length >= 6) return;
+  const from = manAt();
+  man.toss = 0.45;
+  const x = from.x - 17;
+  const y = from.y - 40;
+  const to = layout.dock.x + layout.dock.w * rand(0.06, 0.55);
+  const gravity = 620;
+  const rise = Math.min(rand(110, 230), y - 20);
+  const up = Math.sqrt(2 * gravity * Math.max(20, rise));
+  // Up to the top and down again to where it lands.
+  const flight = up / gravity + Math.sqrt((2 * (rise + groundAt(to) - y)) / gravity);
+  balls.push({ x, y, vx: (to - x) / flight, vy: -up, gravity, r: 5 });
+}
+
+/* ----- one step ----- */
+function step(dt) {
+  const { stage, dock } = layout;
+  time += dt;
+  const wind = 7 * Math.sin(time * 0.13) + 4 * Math.sin(time * 0.37 + 1);
+  for (let i = 0; i < flakes.length; i++) {
+    const f = flakes[i];
+    const before = f.y;
+    f.y += f.fall * dt;
+    f.x += (wind + Math.cos(time * f.rate + f.phase) * f.sway) * dt;
+    if (f.x > dock.x && f.x < dock.x + dock.w) {
+      const top = surfaceAt(f.x);
+      if (f.y >= top) {
+        // One blown in from the side is behind the composer and is not seen again.
+        if (before <= top + 4) addSnow(f.x, FLAKE_AREA);
+        flakes[i] = newFlake(false);
+        continue;
+      }
+    }
+    if (f.y > stage.h + 6 || f.x < -40 || f.x > stage.w + 40) flakes[i] = newFlake(false);
+  }
+  settle();
+
+  for (const p of puffs) {
+    p.age += dt;
+    p.vy += 190 * dt;
+    p.vx *= 1 - 1.6 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+  puffs = puffs.filter((p) => p.age < p.life && !(p.x > dock.x && p.x < dock.x + dock.w && p.y > groundAt(p.x)));
+
+  for (const b of balls) {
+    b.vy += b.gravity * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    if (Math.random() < 0.5) puff(b.x, b.y, 1, b.vx * 0.15, 0, 8);
+    if (b.vy > 0 && b.y >= surfaceAt(b.x) - 2) {
+      b.done = true;
+      puff(b.x, b.y, 22, b.vx * 0.12, -80, 95);
+      for (const off of [-9, -3, 3, 9]) addSnow(b.x + off, 34);
+    }
+  }
+  balls = balls.filter((b) => !b.done && b.y < stage.h + 20);
+
+  man.hop = Math.max(0, man.hop - dt);
+  man.wave = Math.max(0, man.wave - dt);
+  man.toss = Math.max(0, man.toss - dt);
+  man.blink -= dt;
+  if (man.blink < -0.12) man.blink = rand(2.5, 6);
+}
+
+/* ----- drawing ----- */
+function drawBank() {
+  const { dock } = layout;
+  const right = dock.x + dock.w;
+  g.beginPath();
+  g.moveTo(dock.x, groundAt(dock.x));
+  for (let i = 0; i < bank.length; i++) {
+    const x = Math.min(right, dock.x + (i + 0.5) * COL);
+    g.lineTo(x, groundAt(x) - bank[i]);
+  }
+  g.lineTo(right, groundAt(right));
+  const outline = new Path2D();
+  for (let i = 0; i < bank.length; i++) {
+    const x = Math.min(right, dock.x + (i + 0.5) * COL);
+    if (bank[i] > 0.6) outline.lineTo(x, groundAt(x) - bank[i]);
+    else outline.moveTo(x, groundAt(x));
+  }
+  for (let x = right; x >= dock.x; x -= COL) g.lineTo(x, groundAt(x) + 0.5);
+  g.closePath();
+  const fill = g.createLinearGradient(0, dock.y - MAX_HEIGHT, 0, dock.y + 4);
+  fill.addColorStop(0, colors.bank[0]);
+  fill.addColorStop(1, colors.bank[1]);
+  g.fillStyle = fill;
+  g.fill();
+  g.strokeStyle = colors.edge;
+  g.lineWidth = 1;
+  g.lineJoin = "round";
+  g.stroke(outline);
+}
+
+function ballOfSnow(x, y, r) {
+  const fill = g.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.2, x, y, r * 1.1);
+  fill.addColorStop(0, colors.ball[0]);
+  fill.addColorStop(1, colors.ball[1]);
+  g.beginPath();
+  g.arc(x, y, r, 0, TAU);
+  g.fillStyle = fill;
+  g.fill();
+  g.strokeStyle = colors.edge;
+  g.lineWidth = 1;
+  g.stroke();
+}
+
+function dot(x, y, r) {
+  g.beginPath();
+  g.arc(x, y, r, 0, TAU);
+  g.fill();
+}
+
+function twig(x1, y1, x2, y2) {
+  const [dx, dy] = [x2 - x1, y2 - y1];
+  g.beginPath();
+  g.moveTo(x1, y1);
+  g.lineTo(x2, y2);
+  g.moveTo(x1 + dx * 0.68, y1 + dy * 0.68);
+  g.lineTo(x1 + dx * 0.9 - dy * 0.22, y1 + dy * 0.9 + dx * 0.22);
+  g.stroke();
+}
+
+function drawMan() {
+  const at = manAt();
+  const hop = man.hop > 0 ? Math.abs(Math.sin((man.hop / 0.7) * TAU)) * 7 : 0;
+  g.save();
+  g.translate(at.x, at.y - hop);
+  g.strokeStyle = colors.twig;
+  g.lineWidth = 2;
+  g.lineCap = "round";
+  // The arm on the left throws, the one on the right waves.
+  const toss = man.toss > 0 ? Math.sin((man.toss / 0.45) * Math.PI) : 0;
+  twig(-11, -25, -21 + toss * 4, -30 - toss * 15);
+  twig(11, -25, 21, -30 - (man.wave > 0 ? 9 + 5 * Math.sin(man.wave * 16) : 0));
+
+  ballOfSnow(0, -12, 14);
+  ballOfSnow(0, -28, 11);
+  g.fillStyle = colors.coal;
+  dot(0, -26, 1.2);
+  dot(0, -21, 1.2);
+  ballOfSnow(0, -44, 9);
+
+  // The scarf has the accent color of the app.
+  g.fillStyle = layout.theme.accent;
+  g.beginPath();
+  g.roundRect(-8.5, -38.5, 17, 4.5, 2.2);
+  g.fill();
+  g.beginPath();
+  g.roundRect(3, -36, 4.5, 11, 1.8);
+  g.fill();
+
+  g.fillStyle = colors.coal;
+  const { x: lx, y: ly } = man.look;
+  if (man.blink > 0) {
+    dot(-3.2 + lx, -46 + ly, 1.3);
+    dot(3.2 + lx, -46 + ly, 1.3);
+  } else {
+    g.fillRect(-4.6 + lx, -46.3 + ly, 2.8, 0.9);
+    g.fillRect(1.8 + lx, -46.3 + ly, 2.8, 0.9);
+  }
+  g.fillStyle = "#E8833A";
+  g.beginPath();
+  g.moveTo(lx, -44.6 + ly);
+  g.lineTo(-7 + lx * 1.5, -42.6 + ly);
+  g.lineTo(lx, -41.8 + ly);
+  g.closePath();
+  g.fill();
+
+  // The hat.
+  g.fillStyle = colors.hat;
+  g.beginPath();
+  g.roundRect(-8.5, -53.5, 17, 2.4, 1.2);
+  g.fill();
+  g.beginPath();
+  g.roundRect(-5.5, -61, 11, 8.5, 1.5);
+  g.fill();
+  g.fillStyle = layout.theme.accent;
+  g.fillRect(-5.5, -55.6, 11, 2);
+  g.restore();
+}
+
+function draw() {
+  const { stage, dock } = layout;
+  g.clearRect(0, 0, stage.w, stage.h);
+  // Nothing falls in front of the composer.
+  g.save();
+  g.beginPath();
+  g.rect(0, 0, stage.w, stage.h);
+  g.roundRect(dock.x, dock.y, dock.w, dock.h, dock.radius);
+  g.clip("evenodd");
+  for (const f of flakes) {
+    // A soft edge, for less than a gradient costs.
+    g.fillStyle = `rgba(${colors.flake},${f.alpha * 0.4})`;
+    dot(f.x, f.y, f.r * 1.35);
+    g.fillStyle = `rgba(${colors.flake},${f.alpha})`;
+    dot(f.x, f.y, f.r * 0.8);
+  }
+  g.restore();
+  drawBank();
+  if (hasMan()) drawMan();
+  for (const b of balls) ballOfSnow(b.x, b.y, b.r);
+  for (const p of puffs) {
+    g.fillStyle = `rgba(${colors.flake},${0.8 * (1 - p.age / p.life)})`;
+    dot(p.x, p.y, p.r);
+  }
+}
+
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  const dt = (now - lastTime) / 1000;
+  // Not more than 60 times a second on a faster screen.
+  if (dt < 1 / 62) return;
+  lastTime = now;
+  step(Math.min(dt, 0.05));
+  draw();
+  tellHotspots();
+}
+
+function run() {
+  cancelAnimationFrame(raf);
+  if (paused || !layout) return;
+  lastTime = performance.now();
+  raf = requestAnimationFrame(frame);
+}
+
+/* ----- what the app says ----- */
+function onLayout(next) {
+  const first = !layout;
+  const old = layout;
+  layout = next;
+  colors = PALETTE[next.theme.mode] || PALETTE.light;
+  const { stage, dock } = next;
+  const scale = Math.min(2, devicePixelRatio || 1);
+  const [w, h] = [Math.round(stage.w * scale), Math.round(stage.h * scale)];
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+
+  const cols = Math.max(1, Math.ceil(dock.w / COL));
+  if (first) bank = firstSnow(cols);
+  // The same snow on a wider or narrower composer.
+  else if (cols !== bank.length) bank = Array.from({ length: cols }, (_, i) => bank[Math.floor((i / cols) * bank.length)]);
+
+  const wanted = Math.round(clamp((stage.w * stage.h) / 9000, 24, 120));
+  if (old && old.stage.w !== stage.w) for (const f of flakes) f.x *= stage.w / old.stage.w;
+  while (flakes.length < wanted) flakes.push(newFlake(true));
+  flakes.length = wanted;
+  hand = null;
+  draw();
+  tellHotspots();
+  if (first) run();
+}
+
+addEventListener("message", (e) => {
+  if (e.source !== parent) return;
+  const m = e.data;
+  if (m.type === "layout") return onLayout(m);
+  if (m.type === "pause") {
+    paused = m.paused;
+    return run();
+  }
+  if (!layout) return;
+  if (m.type === "pointer") {
+    if (hand) sweep(hand, m);
+    hand = m;
+    const at = manAt();
+    const [dx, dy] = [m.x - at.x, m.y - (at.y - 46)];
+    const far = Math.hypot(dx, dy) || 1;
+    man.look = { x: (dx / far) * 1.4, y: (dy / far) * 1.1 };
+  } else if (m.type === "hotspot_click") {
+    if (m.id === "snowman") throwBall();
+  } else if (m.type === "event") {
+    if (m.kind === "message_sent") man.hop = 0.7;
+    else if (m.kind === "turn_done") man.wave = 1.4;
+  }
+});
+parent.postMessage({ type: "ready" }, "*");
+</script>
+</body>
+</html>

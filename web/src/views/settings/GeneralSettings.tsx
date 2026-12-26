@@ -17,6 +17,8 @@ import {
 import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from "../../lib/ttsPrefs";
 import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../../components/common/Toast";
+import { setScenePreference, useScenePreference } from "../../components/chat/scene/preference";
+import { SCENES, type ScenePreference } from "../../components/chat/scene/scenes";
 import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 import { BackupSettings } from "./BackupSettings";
 import { SharedLinks } from "./SharedLinks";
@@ -508,7 +510,23 @@ function InterfaceModeRow() {
   );
 }
 
-/** Language, light/dark, accent theme, notifications, and voice I/O. */
+/** The animated scene over the chat (#309). */
+function ChatSceneRow() {
+  const { t } = useI18n();
+  const preference = useScenePreference();
+  return (
+    <Row title={t("scene.title")} hint={t("scene.desc")}>
+      <SegmentedControl<ScenePreference>
+        ariaLabel={t("scene.title")}
+        value={preference}
+        onChange={setScenePreference}
+        options={(["off", "auto", ...SCENES.map((s) => s.id)] as const).map((id) => ({ value: id, label: t(`scene.${id}`) }))}
+      />
+    </Row>
+  );
+}
+
+/** Language, light/dark, accent theme, chat scene, notifications, and voice I/O. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
   const { theme, modePreference, surface, setTheme, setModePreference, setSurface } = useTheme();
@@ -562,6 +580,7 @@ export function GeneralSettings() {
           ))}
         </div>
       </Row>
+      <ChatSceneRow />
       <NotificationRows />
       <VoiceSettingsRows />
       <TtsSettingsRows />

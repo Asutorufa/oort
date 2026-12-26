@@ -2,7 +2,7 @@
 
 [← Developer guide](../DEVELOPMENT.md)
 
-Features that change what the chat shows: Intelligent UI widgets and canvases, sharing, stickers, the
+Features that change what the chat shows: Intelligent UI widgets and canvases, sharing, chat scenes, stickers, the
 languages of the UI, the usage and budget pages, Mission Control, and code navigation in the workspace editor.
 
 ## Where the code lives
@@ -17,6 +17,7 @@ languages of the UI, the usage and budget pages, Mission Control, and code navig
 | `crates/server/src/metering.rs, analytics_api.rs` | Usage ledger, budget and prices |
 | `crates/server/src/mission_control/` | Mission Control board and batch approvals |
 | `web/src/components/workspace/workbench/`, `crates/workbench`, `crates/server/src/workspace_wb.rs`, `crates/lsp` | The workspace pane, its API and the language server client |
+| `web/src/components/chat/scene/` | Chat scenes: which one shows, the overlay, what it and the scene tell each other, the built-in scenes |
 | `web/src/i18n/` | UI strings (en, ja, ko) |
 
 ## Intelligent UI widgets
@@ -48,6 +49,27 @@ Everything is made locally: the server reads and cleans, the browser draws. Noth
 - **PNG.** `capturePage` (`lib/share/capture.ts`) loads a page into a hidden sandboxed frame with `captureScript.ts`, which answers with the page as one SVG (`foreignObject`, canvases as pictures, animations stopped); the app only draws that as an image, at 2x. A page larger than a browser canvas is drawn in strips that `lib/share/png.ts` encodes one after the other, so long conversations stay at 2x; only above 240M pixels (`scale.ts`) does the scale go down. Pictures above 100M pixels are downloaded instead of copied, because the clipboard unpacks them and the tab can crash. Cards of the app (widgets, share cards) are drawn with `modern-screenshot`, loaded on first use. Pictures and fonts a page loads from other sites may be missing.
 - **Share files.** `.oort-share.json` is `{schema_version: 1, kind, meta, payload, dependencies}` (`crates/share/src/schema.rs`). Skills and MCP servers are named, never included. Importing always shows a dry run first: what is missing, which tools reach beyond the chat, the provider and model here, and what happens to an existing name. Only what is ticked is granted; the approval policy starts at Auto read-only, whatever the file asks for.
 - **Links.** A link is a frozen snapshot in `shared_snapshots`, opened by a random 256-bit token; later messages and edits do not reach it. Settings → General → Shared links copies, extends, revokes and deletes them. `/s/<token>` is read-only and has an opaque origin, so its scripts cannot reach the app or its API. Anyone who can reach the server and has the link can open it; Oort does not make the server public. The service worker leaves `/s/` alone, so a revoked page is not served from a cache.
+
+## Chat scenes (#309)
+
+An animated, interactive scene over the thread and the composer, chosen in Settings → General & appearance: Off (the default), Auto (the scene whose season it is) or one scene. The choice stays in the browser (`oort.chatScene`). `scenes.ts` lists the scenes with their `schedule` (`MM-DD..MM-DD`, both days included, by the calendar of the device; the first one wins when two overlap). There are only built-in scenes so far; the start page of a new chat has none.
+
+- **Isolation.** A scene is one HTML file in `<iframe sandbox="allow-scripts">` that says itself, with a CSP, that it loads nothing. Foreign scenes would need more than that: a page can navigate itself away in spite of its CSP.
+- **It never takes the pointer** (`pointer-events: none`), so scrolling, selecting and clicking reach the chat. That also means a scene could draw something else over a button. `ChatSceneOverlay` therefore removes it while the chat has pending approvals or questions, and does not leave that to the scene.
+- **When it is gone.** Also under `prefers-reduced-motion`. When the tab is hidden or the settings or another view cover the chat, it pauses, and after a minute it is removed, too.
+- **Hotspots.** For what can be clicked, the app puts transparent buttons where the scene asks: at most 4, each at most 96px wide and high and with a label (`checkHotspots`).
+- **See-through frames.** A browser gives a frame an opaque background when its color scheme differs from that of its page. The app keeps `color-scheme: light` on the frame in both modes, and a scene must not declare one.
+
+Messages (`bridge.ts`), in CSS pixels from the top left of the stage and pixels per second. Nothing of the conversation is in them:
+
+| Direction | Message |
+|---|---|
+| app → scene | `{type: "layout", stage: {w, h}, dock: {x, y, w, h, radius}, theme: {mode, accent, bgCanvas, bgElevated}, lang}`: at the start and after every change; `dock` includes the bars above the composer |
+| | `{type: "pointer", x, y, vx, vy, down}`: at most once per frame, not for touch |
+| | `{type: "hotspot_click", id, x, y}`, `{type: "event", kind: "message_sent" \| "turn_done"}`, `{type: "pause", paused}` |
+| scene → app | `{type: "ready"}`, then `{type: "hotspots", items: [{id, x, y, w, h, label, cursor?: "pointer" \| "grab"}]}`, which replaces the last ones |
+
+**Winter snow** (`winter-snow.html`, December 15 to January 10): snow falls, settles on the composer and is swept away by the mouse; a click on the snowman throws a snowball. `winterSnow.test.ts` runs its script without a browser.
 
 ## Stickers (#45)
 
