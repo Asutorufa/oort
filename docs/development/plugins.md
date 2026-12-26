@@ -116,7 +116,7 @@ command = "./gh-context-provider"
 
 `before_tool_call` runs ahead of the approval, so the user approves the modified arguments; it covers subagents. External agents (ACP, Codex) run their own tools: only the session events reach plugins from them. Runs are kept in `plugin_hook_runs` and shown in Settings, in the Inspector's Logs tab and as cards in the chat.
 
-**Sandboxed UI.** A renderer is one static HTML file, opened next to the chat in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) and served with a CSP that allows inline scripts and styles but no network. It gets one message, again after a theme change:
+**Sandboxed UI.** A renderer is one static HTML file, opened next to the chat in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) and served with a CSP that allows inline scripts and styles but loads nothing. A CSP does not stop a page from navigating itself to another site with what it knows, so the server puts the renderer in a second frame (`srcdoc`) inside the page it serves: the frame inherits the CSP, and `default-src 'none'` keeps it from going anywhere. `#id` links still work. What browsers do not put under a CSP stays open, WebRTC above all, so a renderer is not a place for code you distrust. It gets one message, again after a theme change:
 
 ```js
 { type: "oort:render", tool, arguments, result, theme: { "--bg", "--surface", "--text", "--muted", "--border", "--accent", "--ok", "--warn", "--danger" } }
@@ -332,7 +332,7 @@ system prompt or frozen tools.
 | `POST /api/plugins/{id}/enable` `{digest}`, `POST /api/plugins/{id}/disable` | Switch on (agreeing to `digest`) or off |
 | `POST /api/plugins/{id}/update` | `git pull` a cloned plugin |
 | `DELETE /api/plugins/{id}` | Uninstall, with everything it provided |
-| `GET /api/plugins/renderers`, `GET /api/plugins/{id}/renderer` | Which tools have renderers; a renderer's HTML (with its CSP) |
+| `GET /api/plugins/renderers`, `GET /api/plugins/{id}/renderer` | Which tools have renderers; a renderer's page (its HTML in a frame, with the CSP) |
 | `GET /api/plugins/{id}/hook-runs`, `GET /api/sessions/{id}/hook-runs` | Recent hook runs |
 | `GET /api/sessions/{id}/context-providers` | `@prefix:` context providers of active plugins: `{prefix, label, description, icon?, plugin_id, provider_id}` |
 | `POST /api/sessions/{id}/context/resolve` | `{mention, refresh?}` → the resolved snapshot (`title`, `content`, `fetched_at`, `token_estimate`, `truncated`, `redacted`, `cached`, …) |

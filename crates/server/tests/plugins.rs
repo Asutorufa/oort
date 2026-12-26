@@ -141,7 +141,10 @@ async fn a_renderer_is_served_in_a_sandbox_and_only_when_on() {
     write(
         &dir,
         "viz",
-        &[("oort-plugin.toml", &toml), ("ui/time.html", "<p>time</p>")],
+        &[
+            ("oort-plugin.toml", &toml),
+            ("ui/time.html", "<p title=\"a&amp;b\">time</p></iframe>"),
+        ],
     );
     srv.ok("POST", "/plugins/reload", None).await;
     let path = "/plugins/viz/renderer?tool=current_time";
@@ -152,6 +155,19 @@ async fn a_renderer_is_served_in_a_sandbox_and_only_when_on() {
     let csp = r.headers()["content-security-policy"].to_str().unwrap();
     assert!(csp.contains("sandbox allow-scripts"), "{csp}");
     assert!(!csp.contains("allow-same-origin"), "{csp}");
+    // The plugin's page is in a frame that this policy keeps from navigating away.
+    assert!(csp.contains("default-src 'none'"), "{csp}");
+    assert!(!csp.contains("frame-src"), "{csp}");
+    let page = r.text().await.unwrap();
+    let (_, frame) = page
+        .split_once("<iframe sandbox=\"allow-scripts\" srcdoc=\"")
+        .unwrap();
+    let (srcdoc, rest) = frame.split_once('"').unwrap();
+    assert!(
+        srcdoc.ends_with("&lt;p title=&quot;a&amp;amp;b&quot;&gt;time&lt;/p&gt;&lt;/iframe&gt;"),
+        "{srcdoc}"
+    );
+    assert_eq!(rest, "></iframe></body></html>");
 }
 
 const TRIGGER: &str = r#"
