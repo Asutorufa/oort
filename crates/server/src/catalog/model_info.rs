@@ -37,6 +37,7 @@ pub(super) struct Params {
 pub(super) struct ModelInfo {
     context_window: Option<u64>,
     max_output_tokens: Option<u64>,
+    supports_vision: Option<bool>,
     thinking: Thinking,
 }
 
@@ -80,11 +81,14 @@ impl Thinking {
 
 fn info(rec: &ProviderRecord, model: &str) -> Result<Json<ModelInfo>, ApiError> {
     let id = provider_id(rec.vendor_id(), rec.base_url.as_deref());
-    let limit = oort_catalog::current().limit(id, model).unwrap_or_default();
+    let catalog = oort_catalog::current();
+    let limit = catalog.limit(id, model).unwrap_or_default();
+    let supports_vision = catalog.supports_vision(id, model);
     let known = |n: Option<u64>| n.filter(|n| *n > 0);
     Ok(Json(ModelInfo {
         context_window: known(limit.context),
         max_output_tokens: known(limit.output),
+        supports_vision,
         thinking: Thinking::new(Registry::thinking_options(rec, model)?.as_ref()),
     }))
 }

@@ -23,6 +23,8 @@ pub struct StickerPack {
     pub builtin: bool,
     /// The plugin the pack came with: it decides what is in it.
     pub plugin_id: Option<String>,
+    /// The Telegram sticker set name when imported from Telegram, used for one-click sync.
+    pub telegram_set: Option<String>,
     /// False while that plugin is off; the pack then counts as switched off.
     pub available: bool,
     /// Shown in the composer's picker.
@@ -84,6 +86,7 @@ pub struct NewStickerPack {
     pub name: String,
     pub version: String,
     pub builtin: bool,
+    pub telegram_set: Option<String>,
     pub stickers: Vec<NewSticker>,
 }
 
@@ -181,7 +184,7 @@ pub trait StickerStore: Send + Sync {
     async fn set_telegram_bot_token(&self, token: Option<&str>) -> Result<(), StoreError>;
 }
 
-const PACK_SELECT: &str = "SELECT p.id, p.name, p.version, p.builtin, p.plugin_id, p.available, \
+const PACK_SELECT: &str = "SELECT p.id, p.name, p.version, p.builtin, p.plugin_id, p.telegram_set, p.available, \
      (p.enabled AND p.available) AS enabled, p.ai_enabled, p.position, p.created_at, p.updated_at, \
      (SELECT COUNT(*) FROM stickers s WHERE s.pack_id = p.id) AS sticker_count, \
      (SELECT COUNT(*) FROM stickers s WHERE s.pack_id = p.id AND s.tagged = 1) AS tagged_count \
@@ -296,11 +299,12 @@ impl SqliteSessionStore {
                 .map_err(backend)?;
         sqlx::query(
             "INSERT INTO sticker_packs (id, name, version, builtin, enabled, ai_enabled, position, \
-             created_at, updated_at, plugin_id, plugin_path, plugin_fingerprint) \
-             VALUES (?, ?, ?, 0, 1, 0, ?, ?, ?, ?, ?, ?) \
+             created_at, updated_at, plugin_id, plugin_path, plugin_fingerprint, telegram_set) \
+             VALUES (?, ?, ?, 0, 1, 0, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (id) DO UPDATE SET name = excluded.name, version = excluded.version, \
              updated_at = excluded.updated_at, plugin_path = excluded.plugin_path, \
-             plugin_fingerprint = excluded.plugin_fingerprint",
+             plugin_fingerprint = excluded.plugin_fingerprint, \
+             telegram_set = COALESCE(excluded.telegram_set, sticker_packs.telegram_set)",
         )
         .bind(&pack.id)
         .bind(&pack.name)
@@ -311,6 +315,7 @@ impl SqliteSessionStore {
         .bind(source.map(|s| &s.plugin_id))
         .bind(source.map(|s| &s.path))
         .bind(source.map(|s| &s.fingerprint))
+        .bind(&pack.telegram_set)
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -458,7 +463,7 @@ impl StickerStore for SqliteSessionStore {
 
     async fn put_sticker_pack(
         &self,
-        pack: NewStickerPack,
+        mut pack: NewStickerPack,
         replace: bool,
     ) -> Result<StickerPack, StoreError> {
         let taken = match self.pack_owner(&pack.id).await? {
@@ -476,6 +481,21 @@ impl StickerStore for SqliteSessionStore {
             return Err(StoreError::Conflict(m));
         }
         let id = pack.id.clone();
+        if replace {
+            for cur in self.list_stickers(Some(&id)).await? {
+                if cur.tagged
+                    && let Some(s) = pack.stickers.iter_mut().find(|s| s.id == cur.id)
+                    && !s.tagged
+                {
+                    s.label = cur.label;
+                    s.emoji = cur.emoji;
+                    s.text = cur.text;
+                    s.mood = cur.mood;
+                    s.when = cur.when;
+                    s.tagged = true;
+                }
+            }
+        }
         self.store_pack(pack, None).await?;
         self.get_sticker_pack(&id).await
     }

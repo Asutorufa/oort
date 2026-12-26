@@ -532,8 +532,11 @@ async fn merge(
         name: name
             .or_else(|| current.as_ref().map(|p| p.name.clone()))
             .unwrap_or_else(|| pack_id.to_string()),
-        version: current.map_or_else(|| "1".to_string(), |p| p.version),
+        version: current
+            .as_ref()
+            .map_or_else(|| "1".to_string(), |p| p.version.clone()),
         builtin: false,
+        telegram_set: current.and_then(|p| p.telegram_set),
         stickers,
     };
     service

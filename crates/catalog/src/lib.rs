@@ -68,12 +68,22 @@ pub struct Model {
     pub cost: Option<Cost>,
     #[serde(default)]
     pub tool_call: bool,
+    #[serde(default)]
+    pub modalities: Option<Modalities>,
     /// `alpha`, `beta` or `deprecated`.
     #[serde(default)]
     pub status: Option<String>,
     /// `YYYY-MM-DD`, or a part of it.
     #[serde(default)]
     pub release_date: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Modalities {
+    #[serde(default)]
+    pub input: Vec<String>,
+    #[serde(default)]
+    pub output: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
