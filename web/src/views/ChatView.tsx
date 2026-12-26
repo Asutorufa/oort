@@ -14,6 +14,7 @@ import { PROPOSE_PLAN } from "../lib/plan";
 import { lastPlan } from "../components/chat/PlanTracker";
 import { AcpDockControls } from "../components/chat/AcpConfig";
 import { QueuedBar } from "../components/chat/QueuedBar";
+import { ChatSceneOverlay } from "../components/chat/scene/ChatSceneOverlay";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
 import { Thread, type ThreadHandle } from "../components/chat/Thread";
 import { Welcome } from "../components/chat/Welcome";
@@ -22,12 +23,11 @@ import { useChatSlide } from "../hooks/useChatSlide";
 import { paneSliding } from "../lib/paneSlide";
 import { useQuoteSelection } from "../hooks/useQuoteSelection";
 import { useViewport } from "../hooks/useViewport";
-import { LayersIcon, MenuIcon, Spinner, XIcon } from "../brand/Icons";
 import type { TerminalRoot } from "../components/terminal/TerminalDrawer";
 import { TERM_RESIZE_HANDLE_PX, TerminalPortalSlot, useTerminalLayout } from "../components/terminal/terminalDock";
 import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
-import { Empty, ErrorBar } from "../components/common";
+import { ErrorBar } from "../components/common";
 import { CLOSE_POPOVERS } from "../components/ui/Popover";
 import { navigate } from "../hooks/useHashRoute";
 import { useOnReturn } from "../hooks/useOnReturn";
@@ -37,6 +37,7 @@ import { forgetModelInfo } from "../hooks/useModelInfo";
 import { clearModelLists, modelList } from "../lib/modelList";
 import { deleteDraft, updateDraft, useDraft } from "../lib/drafts";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
+import { CanvasStreamPill } from "../components/canvas/CanvasStreamPill";
 import { CanvasOpenContext } from "../components/canvas/context";
 import { OfficePreviewContext, type OfficePreview } from "../components/attachments/office/context";
 import type { Delivered } from "../components/attachments/deliverables";
@@ -57,6 +58,7 @@ import {
 } from "./chatViewHelpers";
 import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
 import { ChatHeader } from "./ChatHeader";
+import { ChatLoading } from "./ChatLoading";
 import { useSessionWork } from "./useSessionWork";
 import { useRefreshPrefix } from "../components/chat/RefreshPrefix";
 import { PlanReviewContext } from "../components/chat/plan/context";
@@ -276,6 +278,7 @@ function Session({
   }, [savedTitle, onListChanged]);
 
   const [pendingAction, setPendingAction] = useState<"sending" | "approving" | null>(null);
+  const [sent, setSent] = useState(0);
   const send = useCallback(
     async (input: InputRequest) => {
       // The composer holds its draft itself; this covers widgets and selection actions.
@@ -287,6 +290,7 @@ function Session({
       const timer = kind ? window.setTimeout(() => setPendingAction(kind), 150) : undefined;
       try {
         await sessions.input(id, input);
+        if (kind === "sending") setSent((n) => n + 1);
         setError(null);
       } catch (e) {
         setError(errorText(e));
@@ -568,27 +572,7 @@ function Session({
     return () => window.clearTimeout(timer);
   }, [detail, loadError]);
 
-  if (!detail)
-    return (
-      <div className="chat-loading">
-        <header className="chat-top">
-          <div className="chat-top-left">
-            {onOpenMenu && (
-              <button
-                type="button"
-                className="insp-icon mobile-menu-btn"
-                onClick={onOpenMenu}
-                aria-label={t("sidebar.openMenu")}
-                title={t("sidebar.openMenu")}
-              >
-                <MenuIcon size={17} />
-              </button>
-            )}
-          </div>
-        </header>
-        {(loadError || showLoading) && <Empty>{loadError ?? t("common.loading")}</Empty>}
-      </div>
-    );
+  if (!detail) return <ChatLoading message={loadError ?? (showLoading ? t("common.loading") : null)} onOpenMenu={onOpenMenu} />;
   const statusKey = failed ? (detail.last_error?.retry_at ? "status.retryPending" : "status.error") : STATUS[detail.status];
   const status = statusKey ? t(statusKey) : "";
   // A chat driven by an external ACP agent (#118): the agent's slash commands are sent to it as
@@ -887,36 +871,17 @@ function Session({
                 // An external agent takes messages on its own terms; a native loop holds them for the answer.
                 onShowApproval={!detail.acp && detail.pending_approvals.some((a) => a.kind === "approval" || a.call.name === PROPOSE_PLAN) ? () => thread.current?.toPending() : undefined}
               />
-              {isPhone && canvasHintDocId && !canvasOpen && (() => {
-                const hintDoc = canvases.find((c) => c.id === canvasHintDocId);
-                const hintStreaming = !!hintDoc?.versions[hintDoc.versions.length - 1]?.streaming;
-                return (
-                  <div className="canvas-stream-pill" role="status">
-                    <button
-                      type="button"
-                      className="canvas-stream-pill-btn"
-                      onClick={() => openCanvasDoc(canvasHintDocId)}
-                    >
-                      {hintStreaming ? <Spinner size={12} /> : <LayersIcon size={13} />}
-                      <span>{t(hintStreaming ? "canvas.generatingPill" : "canvas.readyPill")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="canvas-stream-pill-close"
-                      aria-label={t("common.close")}
-                      onClick={() => setCanvasHintDocId(null)}
-                    >
-                      <XIcon size={12} />
-                    </button>
-                  </div>
-                );
-              })()}
+              {isPhone && canvasHintDocId && !canvasOpen && (
+                <CanvasStreamPill doc={canvases.find((c) => c.id === canvasHintDocId)} onOpen={() => openCanvasDoc(canvasHintDocId)} onClose={() => setCanvasHintDocId(null)} />
+              )}
               {touch && <SelectionBar selected={selected} {...selectionHandlers} />}
             </>
           }
           onCommand={composerCommand}
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
+        {/* After the composer: it finds it in the page, and lies over it. */}
+        <ChatSceneOverlay visible={visible} pending={detail.pending_approvals.length > 0} busy={busy} sent={sent} />
         </motion.div>
       </motion.div>
       {term.dock === "bottom" && term.mounted && (canTerminal || sessionTerminals.length > 0) && (
