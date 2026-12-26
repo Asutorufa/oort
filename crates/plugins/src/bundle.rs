@@ -101,6 +101,9 @@ pub fn load(dir: &Path) -> Result<Plugin, PluginError> {
     for r in &manifest.ui_renderers {
         file(&r.entry)?;
     }
+    for s in &manifest.chat_scenes {
+        file(&s.entry)?;
+    }
     let sticker_packs = manifest
         .sticker_packs
         .iter()

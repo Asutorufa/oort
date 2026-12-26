@@ -38,6 +38,9 @@ pub struct Manifest {
     /// `@prefix:` mention sources for the Composer (#252).
     #[serde(default)]
     pub context_providers: Vec<crate::context::ContextProviderDecl>,
+    /// Animated scenes over the chat (#309).
+    #[serde(default)]
+    pub chat_scenes: Vec<crate::scenes::ChatSceneDecl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -609,6 +612,7 @@ impl Manifest {
             }
         }
         crate::context::validate(&self.context_providers)?;
+        crate::scenes::validate(&self.chat_scenes)?;
         Ok(())
     }
 

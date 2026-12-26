@@ -6,6 +6,8 @@
 //! - `POST /api/plugins/reload`             — read the plugin directory again
 //! - `GET  /api/plugins/renderers`          — sandboxed UI renderers of the active plugins
 //! - `GET  /api/plugins/{id}/renderer?tool=`— one renderer's page (always in a CSP sandbox)
+//! - `GET  /api/plugins/scenes`             — chat scenes of the active plugins (#309)
+//! - `GET  /api/plugins/{id}/scene?id=`     — one scene's page, sandboxed like a renderer's
 //! - `POST /api/plugins/{id}/enable`        — `{digest}` of the reviewed commands
 //! - `POST /api/plugins/{id}/disable`
 //! - `POST /api/plugins/{id}/update`        — `git pull`
@@ -39,8 +41,10 @@ pub fn routes() -> Router<AppState> {
         .route("/plugins/link", post(link))
         .route("/plugins/reload", post(reload))
         .route("/plugins/renderers", get(renderers))
+        .route("/plugins/scenes", get(scenes))
         .route("/plugins/{id}", delete(uninstall))
         .route("/plugins/{id}/renderer", get(renderer))
+        .route("/plugins/{id}/scene", get(scene))
         .route("/plugins/{id}/enable", post(enable))
         .route("/plugins/{id}/disable", post(disable))
         .route("/plugins/{id}/update", post(update))
@@ -71,6 +75,7 @@ pub struct PluginView {
     pub mcp_servers: Vec<McpView>,
     pub hooks: Vec<HookDecl>,
     pub ui_renderers: Vec<oort_plugins::UiRendererDecl>,
+    pub chat_scenes: Vec<oort_plugins::ChatSceneDecl>,
     pub channels: Vec<ChannelDecl>,
     pub triggers: Vec<TriggerView>,
     pub language_servers: Vec<oort_plugins::LanguageServerDecl>,
@@ -139,6 +144,7 @@ impl PluginView {
                 .collect(),
             hooks: m.hooks.clone(),
             ui_renderers: m.ui_renderers.clone(),
+            chat_scenes: m.chat_scenes.clone(),
             channels: m.channels.clone(),
             triggers: m
                 .triggers
@@ -345,22 +351,50 @@ struct RendererQuery {
 const RENDERER_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; \
      style-src 'unsafe-inline'; img-src data: blob:; font-src data:";
 
-/// The page of a renderer: the plugin's HTML in a frame of its own.
+/// The page of a renderer or a chat scene: the plugin's HTML in a frame of its own.
 ///
 /// A CSP does not keep a page from navigating itself, so `location = "https://…?" + result` would
 /// send a tool's result out. It does limit where the frames *in* a page go: here nowhere, since
 /// `default-src 'none'` covers `frame-src`. The inner page inherits [`RENDERER_CSP`]. This is not
 /// a policy of the web UI, because canvases inherit that one and may embed other sites.
-fn renderer_page(html: &str) -> String {
+///
+/// `script` is Oort's own and runs around that frame.
+fn framed_page(html: &str, script: &str) -> String {
     // Without the `<base>`, `#id` links would resolve against Oort's URL and be blocked, too. A
     // `srcdoc` page is in standards mode whatever comes before its doctype.
     let inner = crate::canvas_preview::escape_html(html);
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{{margin:0;height:100%}}\
-         iframe{{display:block;width:100%;height:100%;border:0}}</style></head><body>\
+         iframe{{display:block;width:100%;height:100%;border:0}}</style>{script}</head><body>\
          <iframe sandbox=\"allow-scripts\" srcdoc=\"&lt;base href=&quot;about:srcdoc&quot;&gt;{inner}\"></iframe>\
          </body></html>"
     )
+}
+
+/// Hands messages on between the app and the frame, so that a scene talks to its `parent` whether
+/// it is built in or a plugin's.
+const RELAY: &str = "<script>addEventListener(\"message\",e=>{const f=window[0];\
+     if(!f||parent===window)return;if(e.source===f)parent.postMessage(e.data,\"*\");\
+     else if(e.source===parent)f.postMessage(e.data,\"*\")})</script>";
+
+/// Reads `entry` of `plugin` and serves it in [`framed_page`].
+async fn sandboxed(plugin: &Plugin, entry: &str, script: &str) -> Result<Response, ApiError> {
+    let path = oort_plugins::confined(&plugin.dir, entry)?;
+    let html = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| ApiError::Internal(format!("{entry}: {e}")))?;
+    let mut res = framed_page(&html, script).into_response();
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(RENDERER_CSP),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(res)
 }
 
 async fn renderer(
@@ -378,22 +412,48 @@ async fn renderer(
         .find(|r| r.tool == q.tool)
         .map(|r| r.entry.clone())
         .ok_or_else(missing)?;
-    let path = oort_plugins::confined(&p.plugin.dir, &entry)?;
-    let html = tokio::fs::read_to_string(&path)
-        .await
-        .map_err(|e| ApiError::Internal(format!("{entry}: {e}")))?;
-    let mut res = renderer_page(&html).into_response();
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(RENDERER_CSP),
-    );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(res)
+    sandboxed(&p.plugin, &entry, "").await
+}
+
+#[derive(Debug, Serialize)]
+struct SceneView {
+    plugin_id: String,
+    id: String,
+    name: String,
+    schedule: Option<String>,
+}
+
+async fn scenes(State(m): State<AppState>) -> Json<Vec<SceneView>> {
+    Json(
+        m.registry()
+            .plugins
+            .chat_scenes()
+            .into_iter()
+            .map(|(plugin_id, s)| SceneView {
+                plugin_id,
+                id: s.id,
+                name: s.name,
+                schedule: s.schedule,
+            })
+            .collect(),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct SceneQuery {
+    id: String,
+}
+
+async fn scene(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<SceneQuery>,
+) -> Result<Response, ApiError> {
+    let missing = || ApiError::NotFound(format!("chat scene `{}`", q.id));
+    let p = m.registry().plugins.active(&id).ok_or_else(missing)?;
+    let scenes = &p.plugin.manifest.chat_scenes;
+    let s = scenes.iter().find(|s| s.id == q.id).ok_or_else(missing)?;
+    sandboxed(&p.plugin, &s.entry, RELAY).await
 }
 
 #[derive(Debug, Deserialize)]

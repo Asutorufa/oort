@@ -17,10 +17,9 @@ import {
 import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from "../../lib/ttsPrefs";
 import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../../components/common/Toast";
-import { setScenePreference, useScenePreference } from "../../components/chat/scene/preference";
-import { SCENES, type ScenePreference } from "../../components/chat/scene/scenes";
 import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 import { BackupSettings } from "./BackupSettings";
+import { ChatSceneRow } from "./ChatSceneRow";
 import { SharedLinks } from "./SharedLinks";
 import { Row } from "./Row";
 import { WebSearchSettingsSection } from "./WebSearchSettings";
@@ -506,26 +505,6 @@ function InterfaceModeRow() {
           { value: "workbench", label: t("everyday.mode.workbench") },
         ]}
       />
-    </Row>
-  );
-}
-
-const CHOICES: ScenePreference[] = ["off", "auto", ...SCENES.map((s) => s.id)];
-
-/** The animated scene over the chat (#309). */
-function ChatSceneRow() {
-  const { t } = useI18n();
-  const preference = useScenePreference();
-  return (
-    <Row title={t("scene.title")} hint={t("scene.desc")}>
-      <div className="accent-cards" role="radiogroup" aria-label={t("scene.title")}>
-        {CHOICES.map((id) => (
-          <button key={id} type="button" role="radio" aria-checked={preference === id} className={`accent-card ${preference === id ? "on" : ""}`} onClick={() => setScenePreference(id)}>
-            <span className={`scene-swatch ${id}`} />
-            {t(`scene.${id}`)}
-          </button>
-        ))}
-      </div>
     </Row>
   );
 }

@@ -7,7 +7,10 @@ import { scenePage } from "./page.ts";
 import { SCENES } from "./scenes.ts";
 
 const source = (name: string) => readFileSync(new URL(`./builtin/${name}.js`, import.meta.url), "utf8");
-const page = (name: string) => scenePage(...["kit", ...(name === "spring" || name === "autumn" ? ["litter"] : []), name].map(source));
+/** `examples/plugins/oort-rainy-day` has to keep the same promises. */
+const EXAMPLE = "rain";
+const example = () => readFileSync(new URL("../../../../../examples/plugins/oort-rainy-day/scenes/rain.html", import.meta.url), "utf8");
+const page = (name: string) => name === EXAMPLE ? example() : scenePage(...["kit", ...(name === "spring" || name === "autumn" ? ["litter"] : []), name].map(source));
 const SEED = 309;
 const NAMES = ["spring", "summer", "autumn", "winter"];
 
@@ -144,6 +147,33 @@ for (const name of NAMES) {
     });
   });
 }
+
+describe("the example of a plugin's scene", () => {
+  it("rains on the composer until the frog stops it, with room for the frog", () => {
+    const s = open(EXAMPLE);
+    assert.deepEqual(s.posted, [{ type: "ready" }]);
+    s.tell(layout(), {});
+    assert.equal(s.running(), false, "listens to the app only");
+    s.tell(layout({ lang: "ja" }));
+    assert.deepEqual(checkHotspots(s.spots(), stage).map((h) => h.label), ["雨を止める"]);
+    s.seconds(2);
+    assert.ok(s.read<boolean>("drops.length > 20 && rings.length > 0"));
+    s.pointer(300, 478, 800);
+    s.click();
+    s.seconds(4);
+    assert.equal(s.read("drops.length"), 0);
+    s.seconds(11);
+    assert.ok(s.read<boolean>("drops.length > 20 && splashes.length <= 204 && rings.length <= 81"));
+    s.tell({ type: "pause", paused: true });
+    assert.equal(s.running(), false);
+    s.tell(layout({ dock: { x: 10, y: 480, w: 200, h: 100, radius: 14 } }));
+    assert.deepEqual(s.spots(), []);
+  });
+
+  it("needs no network and leaves the chat visible", () => {
+    assert.doesNotMatch(example().replace(/<!--.*?-->/gs, ""), /https?:|\bsrc=|color-scheme/);
+  });
+});
 
 it("covers every scene", () => assert.deepEqual(SCENES.map((s) => s.id.split("-")[0]), NAMES));
 

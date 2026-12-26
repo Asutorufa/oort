@@ -5,7 +5,8 @@ import { token, useTheme } from "../../../theme/ThemeProvider";
 import { checkHotspots, velocity, type Hotspot, type PointerAt, type ToScene } from "./bridge";
 import { loadScene } from "./page";
 import { useScenePreference } from "./preference";
-import { pickScene, type Scene } from "./scenes";
+import { pickScene, type BuiltinId, type Scene, type ScenePreference } from "./scenes";
+import { useScenes } from "./usePluginScenes";
 
 /** A scene nobody saw for this long is taken down; until then it only pauses and keeps its state. */
 const UNLOAD_MS = 60_000;
@@ -42,9 +43,14 @@ export function ChatSceneOverlay({ visible, pending, busy, sent }: Props) {
     return () => window.clearTimeout(timer);
   }, [paused]);
 
-  const scene = pickScene(preference, new Date());
-  if (!scene || reduced || pending || away) return null;
-  return <Stage key={scene.id} scene={scene} paused={paused} busy={busy} sent={sent} />;
+  if (preference === "off" || reduced || pending || away) return null;
+  return <Chosen preference={preference} paused={paused} busy={busy} sent={sent} />;
+}
+
+function Chosen({ preference, ...stage }: { preference: ScenePreference; paused: boolean; busy: boolean; sent: number }) {
+  const { scenes, version } = useScenes();
+  const scene = scenes && pickScene(preference, new Date(), scenes);
+  return scene && <Stage key={scene.plugin ? `${scene.id} ${version}` : scene.id} scene={scene} {...stage} />;
 }
 
 function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; busy: boolean; sent: number }) {
@@ -58,9 +64,10 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
   const [hotspots, setHotspots] = useState<Hotspot[]>([]);
 
   useEffect(() => {
+    if (scene.plugin) return;
     let active = true;
     // Decoration: without it the chat is as before.
-    loadScene(scene.id).then((page) => active && setHtml(page), () => {});
+    loadScene(scene.id as BuiltinId).then((page) => active && setHtml(page), () => {});
     return () => {
       active = false;
     };
@@ -151,7 +158,10 @@ function Stage({ scene, paused, busy, sent }: { scene: Scene; paused: boolean; b
 
   return (
     <div ref={root} className="chat-scene">
-      {html !== null && <iframe ref={frame} className={ready ? "ready" : undefined} title={scene.id} aria-hidden="true" tabIndex={-1} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={html} />}
+      {/* `inert`: a page in a frame can take the focus, and would then get what is typed. */}
+      {(scene.plugin || html !== null) && (
+        <iframe ref={frame} inert className={ready ? "ready" : undefined} title={scene.plugin?.name ?? scene.id} aria-hidden="true" tabIndex={-1} sandbox="allow-scripts" referrerPolicy="no-referrer" {...(scene.plugin ? { src: scene.plugin.url } : { srcDoc: html! })} />
+      )}
       {hotspots.map((h) => (
         <button
           key={h.id}
