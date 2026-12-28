@@ -252,6 +252,7 @@ pub fn check_avatar(kind: Option<&str>, avatar_ref: Option<&str>) -> Result<(), 
     Err("an image avatar must be an http(s) URL, an /api/ path or a PNG, JPEG, WebP or GIF data URL".into())
 }
 
+pub mod look;
 pub mod tools;
 
 #[cfg(test)]

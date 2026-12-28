@@ -10,7 +10,7 @@ import { useT } from "../../i18n";
 import { applyNoAutofill } from "../../lib/noAutofill";
 import { clipboardKeyAction, isMacPlatform } from "./clipboardKeys";
 import { cursorColor } from "./cursorColor";
-import { token, useTheme } from "../../theme/ThemeProvider";
+import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
 
 export interface TerminalPaneHandle {
   /** The selected text, if any. */
@@ -25,8 +25,8 @@ export interface TerminalPaneHandle {
 export type ConnState = "connecting" | "open" | "closed" | "exited";
 
 /** The viewport always stays dark (as in the design); accents follow the app theme. */
-function xtermTheme(): ITheme {
-  const css = (name: string, fallback: string) => token(name) || fallback;
+function xtermTheme(theme: ThemeName): ITheme {
+  const css = (name: string, fallback: string) => token(name, undefined, theme) || fallback;
   const background = "#141416";
   const foreground = "#f4f4f5";
   return {
@@ -92,6 +92,8 @@ export const TerminalPane = forwardRef<
 >(function TerminalPane({ info, active, onState, onSize, onLockChange }, ref) {
   const t = useT();
   const { theme, mode } = useTheme();
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -164,7 +166,7 @@ export const TerminalPane = forwardRef<
       cursorWidth: 2,
       scrollback: 5000,
       allowTransparency: false,
-      theme: xtermTheme(),
+      theme: xtermTheme(themeRef.current),
     });
     const f = new FitAddon();
     x.loadAddon(f);
@@ -244,7 +246,7 @@ export const TerminalPane = forwardRef<
   // Live theme & cursor blink sync with app & lock state.
   useEffect(() => {
     if (term.current) {
-      term.current.options.theme = xtermTheme();
+      term.current.options.theme = xtermTheme(theme);
       term.current.options.cursorBlink = !info.interactive_lock;
     }
   }, [theme, mode, info.interactive_lock]);

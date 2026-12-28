@@ -1,4 +1,5 @@
 import { useT } from "../../i18n";
+import { AccentProvider } from "../../theme/ThemeProvider";
 import { Modal } from "../common";
 import { BundleShare } from "./BundleShare";
 import { ConversationShare } from "./ConversationShare";
@@ -10,7 +11,11 @@ export default function ShareDialogs({ target, onClose }: { target: ShareTarget;
   const t = useT();
   switch (target.type) {
     case "conversation":
-      return <ConversationShare sessionId={target.sessionId} title={target.title} onClose={onClose} />;
+      return (
+        <AccentProvider accent={target.accent}>
+          <ConversationShare sessionId={target.sessionId} title={target.title} onClose={onClose} />
+        </AccentProvider>
+      );
     case "bundle":
       return <BundleShare kind={target.kind} id={target.id} name={target.name} onClose={onClose} />;
     case "import":

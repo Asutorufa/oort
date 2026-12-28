@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { buildCanvasSrcdoc, type CanvasThemeTokens } from "../components/canvas/srcdoc";
 import { useOpenInCanvas } from "../components/canvas/context";
 import { useT } from "../i18n";
-import { token, useTheme } from "../theme/ThemeProvider";
+import { token, useTheme, type ThemeName } from "../theme/ThemeProvider";
 import type { WidgetProps } from "./protocol";
 import { WidgetCard } from "./WidgetCard";
 
@@ -10,19 +10,19 @@ const MIN_HEIGHT = 80;
 const MAX_HEIGHT = 900;
 const DEFAULT_HEIGHT = 240;
 
-function readThemeTokens(mode: "light" | "dark"): CanvasThemeTokens {
+function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
   const dark = mode === "dark";
   return {
-    bg: token("--bg-canvas") || (dark ? "#141416" : "#FFFFFF"),
-    surface: token("--bg-surface") || (dark ? "#1A1A1D" : "#FAFAFB"),
-    text: token("--text-primary") || (dark ? "#F4F4F5" : "#18181B"),
-    textSecondary: token("--text-secondary") || (dark ? "#B4B4BC" : "#52525B"),
-    textMuted: token("--text-muted") || (dark ? "#7A7A82" : "#8E8E93"),
-    border: token("--border-default") || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
-    accent: token("--accent") || (dark ? "#5FA987" : "#2F6B52"),
-    ok: token("--ok") || (dark ? "#6FCF97" : "#1F7A4C"),
-    warn: token("--warn") || (dark ? "#F2C94C" : "#B45309"),
-    danger: token("--danger") || (dark ? "#F87171" : "#DC2626"),
+    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
+    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
+    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
+    textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
+    textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
+    border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+    accent: token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52"),
+    ok: token("--ok", mode, theme) || (dark ? "#6FCF97" : "#1F7A4C"),
+    warn: token("--warn", mode, theme) || (dark ? "#F2C94C" : "#B45309"),
+    danger: token("--danger", mode, theme) || (dark ? "#F87171" : "#DC2626"),
   };
 }
 
@@ -81,6 +81,8 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
   const stateId = spec.id ?? id;
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   const srcdoc = useMemo(() => {
     if (streaming || !markup.trim()) return "";
@@ -88,7 +90,7 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
       kind,
       content: markup,
       mode: modeRef.current,
-      tokens: readThemeTokens(modeRef.current),
+      tokens: readThemeTokens(modeRef.current, themeRef.current),
       initialState: loadWidgetState(stateId),
       autoResize: true,
     });
@@ -96,9 +98,8 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
 
   // Live theme sync without reloading the iframe (runs after ThemeProvider's useLayoutEffect).
   useEffect(() => {
-    void theme;
     iframeRef.current?.contentWindow?.postMessage(
-      { type: "oort:canvas:theme", mode, tokens: readThemeTokens(mode) },
+      { type: "oort:canvas:theme", mode, tokens: readThemeTokens(mode, theme) },
       "*",
     );
   }, [mode, theme]);
@@ -156,7 +157,7 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
             style={{ height: `${height}px` }}
             onLoad={() => {
               iframeRef.current?.contentWindow?.postMessage(
-                { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current) },
+                { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current, themeRef.current) },
                 "*",
               );
             }}

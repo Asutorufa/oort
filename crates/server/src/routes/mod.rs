@@ -121,6 +121,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
             "/presets/{id}",
             get(get_preset).put(update_preset).delete(delete_preset),
         )
+        .route("/presets/{id}/scene", get(crate::bots::look::scene))
         .route("/mcp-servers/{id}/oauth", get(oauth_status))
         .route("/mcp-servers/{id}/oauth/start", post(oauth_start))
         .route("/mcp-servers/{id}/oauth/disconnect", post(oauth_disconnect))

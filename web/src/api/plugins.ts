@@ -39,6 +39,7 @@ export interface Plugin {
   mcp_servers: { name: string; command: string }[];
   hooks: PluginHook[];
   ui_renderers: { tool: string; entry: string }[];
+  chat_scenes?: { id: string; name: string; entry: string; schedule?: string }[];
   channels: { kind: string; command: string; capabilities: string[] }[];
   triggers: { id: string; kind: string; command: string }[];
   /** `@prefix:` mention sources (#252). */
@@ -72,6 +73,14 @@ export interface UiRenderer {
   entry: string;
 }
 
+/** A chat scene of an active plugin (#309). */
+export interface PluginScene {
+  plugin_id: string;
+  id: string;
+  name: string;
+  schedule?: string | null;
+}
+
 /** Dispatched on `window` when plugins were added, removed, switched or reloaded. */
 export const PLUGINS_CHANGED = "oort:plugins-changed";
 
@@ -95,5 +104,7 @@ export const plugins = {
   hookRuns: (id: string) => request<HookRun[]>("GET", `${at(id)}/hook-runs`),
   sessionHookRuns: (id: string) => request<HookRun[]>("GET", `/sessions/${encodeURIComponent(id)}/hook-runs`),
   renderers: () => request<UiRenderer[]>("GET", "/plugins/renderers"),
+  scenes: () => request<PluginScene[]>("GET", "/plugins/scenes"),
+  sceneUrl: (pluginId: string, id: string) => `/api${at(pluginId)}/scene?id=${encodeURIComponent(id)}`,
   rendererUrl: (r: UiRenderer) => `/api${at(r.plugin_id)}/renderer?tool=${encodeURIComponent(r.tool)}`,
 };

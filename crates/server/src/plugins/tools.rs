@@ -109,6 +109,7 @@ impl LocalTool for ListPlugins {
                     "hooks": m.hooks.len(),
                     "triggers": m.triggers.iter().map(|t| &t.id).collect::<Vec<_>>(),
                     "ui_renderers": m.ui_renderers.iter().map(|r| &r.tool).collect::<Vec<_>>(),
+                    "chat_scenes": m.chat_scenes.iter().map(|s| &s.id).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -213,7 +214,7 @@ impl Tool for SavePlugin {
         ToolDefinition::new(
             SAVE_PLUGIN,
             "Create or update an Oort plugin (a directory with an oort-plugin.toml that bundles \
-             skills, presets, MCP servers, hooks, event triggers and UI renderers). Writes only \
+             skills, presets, MCP servers, hooks, event triggers, UI renderers and chat scenes). Writes only \
              the given files, inside the plugin's own directory, and always asks the user first. \
              The plugin is checked and reloaded at once: use `load_skill` for its skills and \
              `search_mcp_tools` for its tools. Commands run in the plugin directory and speak \
@@ -228,7 +229,8 @@ impl Tool for SavePlugin {
              mode = \"oneshot\"|\"persistent\", command, timeout_ms; [[triggers]] id, kind = \
              \"webhook\"|\"poll\", command, verify = \"hmac-sha256\"|\"bearer\"|\"plugin\", \
              secret_ref, interval_secs; [[ui_renderers]] tool = \"server:tool\", entry = \
-             \"ui/x.html\".\n\
+             \"ui/x.html\"; [[chat_scenes]] id, name, entry = \"scenes/x.html\", schedule = \
+             \"MM-DD..MM-DD\" (optional: when the Auto setting shows it).\n\
              Each command gets one JSON object on stdin and prints one JSON object (print \
              nothing to do nothing; other output belongs on stderr).\n\
              Hooks get event, session_id, workspace and for tools call_id, tool, args, output. \
@@ -247,7 +249,18 @@ impl Tool for SavePlugin {
              A UI renderer is one HTML file with inline script and no network. It receives \
              window `message` events with data {\"type\": \"oort:render\", \"tool\", \
              \"arguments\", \"result\", \"theme\": {\"--bg\", \"--surface\", \"--text\", \
-             \"--muted\", \"--border\", \"--accent\", \"--ok\", \"--warn\", \"--danger\"}}.",
+             \"--muted\", \"--border\", \"--accent\", \"--ok\", \"--warn\", \"--danger\"}}.\n\
+             A chat scene is one HTML file with inline script and no network, drawn see-through \
+             over the chat (transparent background, no `color-scheme`). It never gets the \
+             pointer itself. It sends its `parent` {\"type\": \"ready\"} and then gets `message` \
+             events, in CSS pixels: {\"type\": \"layout\", \"stage\": {w, h}, \"dock\": {x, y, w, \
+             h, radius} (the composer, for things to land on), \"theme\": {\"mode\": \
+             \"light\"|\"dark\", accent, bgCanvas, bgElevated}, \"lang\"} at the start and after \
+             each change, {\"type\": \"pointer\", x, y, vx, vy, down}, {\"type\": \"event\", \
+             \"kind\": \"message_sent\"|\"turn_done\"}, {\"type\": \"pause\", \"paused\"} (stop \
+             animating) and {\"type\": \"hotspot_click\", id, x, y}. For something to click it \
+             sends {\"type\": \"hotspots\", \"items\": [{id, x, y, w, h, label}]}, at most 4 of \
+             at most 96x96, replacing the last ones.",
             json!({
                 "type": "object",
                 "properties": {

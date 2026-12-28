@@ -6,6 +6,10 @@
 .surface-swatch.mist { background: #DCE7F4; }
 .surface-swatch.tinted { background: color-mix(in srgb, var(--accent) 28%, #FFFFFF); }
 
+/* A scope with a theme of its own, and its layers on the body: text is inherited as a color, not as
+   the token it came from. */
+:where([data-theme]:not(html)) { color: var(--text-primary); }
+
 /* Light mode: the track sits on the shell's muted plane (tinted by the shell & surface tone). */
 [data-mode="light"] .segmented { background: var(--bg-muted); }
 [data-mode="light"] .segmented button:not(.on) { color: var(--text-on-muted); }

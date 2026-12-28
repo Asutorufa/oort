@@ -27,14 +27,14 @@ interface Page {
 
 export function ConversationShare({ sessionId, title, onClose }: { sessionId: string; title: string; onClose: () => void }) {
   const t = useT();
-  const { mode } = useTheme();
+  const { mode, theme } = useTheme();
   const [turns, setTurns] = useState<ShareTurn[] | null>(null);
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   const [opts, setOpts] = useState<Omit<ShareOptions, "turns">>({
     include_thinking: false,
     tools: "hide",
     redact_paths: true,
-    look: currentLook(mode),
+    look: currentLook(mode, theme),
     show_model: true,
     show_header: true,
     show_footer: true,
@@ -72,7 +72,7 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
       for (const source of diagramsIn(s.turns)) {
         const key = `d:${s.look.mode}:${source}`;
         if (!known.has(key)) {
-          const svg = await drawDiagram(source, s.look.mode);
+          const svg = await drawDiagram(source, s.look.mode, theme);
           known.set(key, svg ? svgBase64Url(svg) : "");
         }
         if (known.get(key)) diagrams[source] = known.get(key) ?? "";
@@ -96,7 +96,7 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
       }
       return { diagrams, widgets, tables };
     },
-    [drawWidgets],
+    [drawWidgets, theme],
   );
 
   useEffect(() => {
@@ -203,7 +203,7 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
               size="sm"
               ariaLabel={t("share.theme")}
               value={opts.look.mode}
-              onChange={(v) => set("look", currentLook(v))}
+              onChange={(v) => set("look", currentLook(v, theme))}
               options={[
                 { value: "light", label: t("share.theme.light") },
                 { value: "dark", label: t("share.theme.dark") },

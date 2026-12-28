@@ -2,7 +2,7 @@ import type { ShareKind, ShareSource } from "../../api/share";
 
 /** What a share dialog is opened for. */
 export type ShareTarget =
-  | { type: "conversation"; sessionId: string; title: string }
+  | { type: "conversation"; sessionId: string; title: string; /** The theme of the chat (#309), if it has its own. */ accent?: string }
   | { type: "bundle"; kind: ShareKind; id: string; name: string }
   | { type: "link"; title: string; source: ShareSource }
   | { type: "import"; file?: Blob };

@@ -21,6 +21,7 @@ function summary(p: Plugin, t: T): string {
     p.triggers.length > 0 && `[[triggers]] ${p.triggers[0].kind}`,
     p.mcp_servers.length > 0 && (p.ui_renderers.length ? "MCP + Sandboxed UI" : "MCP"),
     p.channels.length > 0 && "[[channels]]",
+    !!p.chat_scenes?.length && t("plug.scenes", { count: p.chat_scenes.length }),
     p.context_providers?.[0] && `@${p.context_providers[0].prefix}:`,
   ].filter((x): x is string => !!x);
   if (p.needs_review && p.enabled) return [t("plug.needsReview"), parts[0]].filter(Boolean).join(" · ");
@@ -145,6 +146,9 @@ function PluginDetail({ plugin: p, reload }: { plugin: Plugin; reload: () => Pro
             {p.ui_renderers.map((r) => (
               <span key={r.tool}>{`${r.entry} (Sandboxed UI)`}</span>
             ))}
+            {p.chat_scenes?.map((s) => (
+              <span key={s.id}>{`${s.name} (Chat scene)`}</span>
+            ))}
             {adapters.map((a) => (
               <span key={a}>{a}</span>
             ))}
@@ -157,7 +161,7 @@ function PluginDetail({ plugin: p, reload }: { plugin: Plugin; reload: () => Pro
               title={t(p.sticker_packs.length ? "plug.mcpPresetsStickers" : "plug.mcpPresets")}
               rows={[...p.mcp_servers.map((s) => `${s.name} (${s.command})`), ...p.presets.map((s) => `${p.id}:${s}`), ...p.sticker_packs.map((s) => `${s} (Stickers)`)]}
             />
-            <Primitive title={t("plug.renderers")} note="allow-scripts" rows={p.ui_renderers.map((r) => `${r.tool} → ${r.entry}`)} />
+            <Primitive title={t("plug.renderers")} note="allow-scripts" rows={[...p.ui_renderers.map((r) => `${r.tool} → ${r.entry}`), ...(p.chat_scenes ?? []).map((s) => `${s.name} (Chat scene${s.schedule ? `, ${s.schedule}` : ""}) → ${s.entry}`)]} />
             <Primitive title={t("plug.adapters")} note="[[triggers]] / [[channels]]" rows={adapters} />
           </div>
         )}

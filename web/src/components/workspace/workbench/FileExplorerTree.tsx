@@ -6,6 +6,7 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { MoreIcon, RefreshIcon, Spinner } from "../../../brand/Icons";
 import { collapse, grow, instantCollapse } from "../../../lib/motion";
+import { useScopeLook } from "../../../theme/ThemeProvider";
 import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
 import { useContextMenu } from "./useContextMenu";
@@ -63,6 +64,7 @@ export function FileExplorerTree({
 }: FileExplorerTreeProps) {
   const t = useT();
   const reduced = useReducedMotion();
+  const look = useScopeLook();
   const treeCollapse = reduced ? instantCollapse : collapse;
   const [filter, setFilter] = useState("");
   const [showHidden, setShowHidden] = useState(loadShowHidden);
@@ -727,6 +729,7 @@ export function FileExplorerTree({
               ref={ctxMenuRef}
               key="ctx-menu"
               className="wb-ctx-menu"
+              {...look}
               role="menu"
               style={{ top: ctxMenu.y, left: ctxMenu.x, transformOrigin: "0 0" }}
               variants={reduced ? undefined : grow}

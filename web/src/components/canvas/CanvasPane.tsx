@@ -24,7 +24,7 @@ import { fade } from "../../lib/motion";
 import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 import type { Side } from "../../lib/pager";
 import { slidePane } from "../../lib/paneSlide";
-import { token, useTheme } from "../../theme/ThemeProvider";
+import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
 import { loadMermaid } from "../../lib/mermaid";
@@ -81,19 +81,19 @@ function hastNodesToHtml(nodes: HastNode[]): string {
   return out;
 }
 
-function readThemeTokens(mode: "light" | "dark"): CanvasThemeTokens {
+function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
   const dark = mode === "dark";
   return {
-    bg: token("--bg-canvas") || (dark ? "#141416" : "#FFFFFF"),
-    surface: token("--bg-surface") || (dark ? "#1A1A1D" : "#FAFAFB"),
-    text: token("--text-primary") || (dark ? "#F4F4F5" : "#18181B"),
-    textSecondary: token("--text-secondary") || (dark ? "#B4B4BC" : "#52525B"),
-    textMuted: token("--text-muted") || (dark ? "#7A7A82" : "#8E8E93"),
-    border: token("--border-default") || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
-    accent: token("--accent") || (dark ? "#5FA987" : "#2F6B52"),
-    ok: token("--ok") || (dark ? "#6FCF97" : "#1F7A4C"),
-    warn: token("--warn") || (dark ? "#F2C94C" : "#B45309"),
-    danger: token("--danger") || (dark ? "#F87171" : "#DC2626"),
+    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
+    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
+    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
+    textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
+    textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
+    border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+    accent: token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52"),
+    ok: token("--ok", mode, theme) || (dark ? "#6FCF97" : "#1F7A4C"),
+    warn: token("--warn", mode, theme) || (dark ? "#F2C94C" : "#B45309"),
+    danger: token("--danger", mode, theme) || (dark ? "#F87171" : "#DC2626"),
   };
 }
 
@@ -271,11 +271,10 @@ export function CanvasPane({
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
-  const themeTokens = useMemo(() => {
-    void theme;
-    return readThemeTokens(mode);
-  }, [mode, theme]);
+  const themeTokens = useMemo(() => readThemeTokens(mode, theme), [mode, theme]);
 
   // Compile Mermaid diagrams offline using Oort's bundled mermaid library.
   useEffect(() => {
@@ -347,7 +346,7 @@ export function CanvasPane({
       kind,
       content,
       mode: modeRef.current,
-      tokens: readThemeTokens(modeRef.current),
+      tokens: readThemeTokens(modeRef.current, themeRef.current),
       initialState: loadCanvasState(sessionId, canvasId),
       mermaidSvg,
       mermaidError,
@@ -366,9 +365,8 @@ export function CanvasPane({
 
   // Sync theme changes into the iframe without reloading it (runs after ThemeProvider's useLayoutEffect).
   useEffect(() => {
-    void theme;
     iframeRef.current?.contentWindow?.postMessage(
-      { type: "oort:canvas:theme", mode, tokens: readThemeTokens(mode) },
+      { type: "oort:canvas:theme", mode, tokens: readThemeTokens(mode, theme) },
       "*",
     );
   }, [mode, theme]);
@@ -808,7 +806,7 @@ export function CanvasPane({
                 srcDoc={srcdoc}
                 onLoad={() => {
                   iframeRef.current?.contentWindow?.postMessage(
-                    { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current) },
+                    { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current, themeRef.current) },
                     "*",
                   );
                   if (pickMode) syncPickMode(true);

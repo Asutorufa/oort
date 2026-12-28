@@ -1,4 +1,4 @@
-import type { Mode } from "../../theme/ThemeProvider";
+import type { Mode, ThemeName } from "../../theme/ThemeProvider";
 import { loadMermaid } from "../mermaid";
 import { diagramTheme } from "../mermaidTheme";
 import { fixSvgContrast, parseRgb } from "../mermaidSvg";
@@ -32,9 +32,9 @@ function resolveStyles(svg: SVGSVGElement) {
 /**
  * Draws a Mermaid diagram as an SVG that stands on its own, as the chat draws it. `null` when the source has a mistake.
  */
-export async function drawDiagram(source: string, mode: Mode): Promise<string | null> {
+export async function drawDiagram(source: string, mode: Mode, theme?: ThemeName): Promise<string | null> {
   const mermaid = await loadMermaid();
-  const themeVariables = diagramTheme(mode === "dark", mode);
+  const themeVariables = diagramTheme(mode === "dark", mode, theme);
   const id = `share_mmd_${++count}`;
   mermaid.initialize({
     startOnLoad: false,

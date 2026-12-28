@@ -20,8 +20,8 @@ use std::time::Instant;
 
 use oort_agent::StoreError;
 use oort_plugins::{
-    BrokenPlugin, FailurePolicy, HookAction, HookDecl, HookEvent, HookRunner, Plugin, RunError,
-    UiRendererDecl,
+    BrokenPlugin, ChatSceneDecl, FailurePolicy, HookAction, HookDecl, HookEvent, HookRunner,
+    Plugin, RunError, UiRendererDecl,
 };
 use oort_storage::plugins::{NewHookRun, PluginRecord, PluginStore};
 use serde_json::{Value, json};
@@ -159,6 +159,22 @@ impl PluginService {
                     .ui_renderers
                     .iter()
                     .map(move |r| (id.clone(), r.clone()))
+            })
+            .collect()
+    }
+
+    /// The chat scenes (#309) of the active plugins.
+    pub fn chat_scenes(&self) -> Vec<(String, ChatSceneDecl)> {
+        self.installed()
+            .iter()
+            .filter(|p| p.active())
+            .flat_map(|p| {
+                let id = p.plugin.id().to_string();
+                p.plugin
+                    .manifest
+                    .chat_scenes
+                    .iter()
+                    .map(move |s| (id.clone(), s.clone()))
             })
             .collect()
     }

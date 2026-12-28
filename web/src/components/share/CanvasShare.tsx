@@ -15,14 +15,14 @@ import { useShareActions } from "./useShareActions";
 /** The share button of the canvas pane: pictures, files and links of the version that is shown. */
 export function CanvasShare({ sessionId, canvasId, version, inline, kind, title, content, disabled }: { sessionId: string; canvasId: string; version: number | null; /** Opened from a code block or a file: the server has no canvas of that id. */ inline: boolean; kind: CanvasShareKind; title: string; content: string; disabled?: boolean }) {
   const t = useT();
-  const { mode } = useTheme();
+  const { mode, theme } = useTheme();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { busy, run, copyPng, savePng } = useShareActions();
   const stem = fileStem(title, "canvas");
   const source: CanvasSource = inline ? { type: "inline", session_id: sessionId, title, kind, content } : { type: "canvas", session_id: sessionId, canvas_id: canvasId, version: version ?? undefined };
   // A page is drawn as wide as a desktop shows it, text in a column that is easy to read.
-  const draw = () => drawCanvas(source, mode, kind === "html" ? 1200 : 820);
+  const draw = () => drawCanvas(source, mode, kind === "html" ? 1200 : 820, theme);
   const pick = (action: () => unknown) => () => {
     setOpen(false);
     void action();
@@ -46,16 +46,16 @@ export function CanvasShare({ sessionId, canvasId, version, inline, kind, title,
           {(kind === "svg" || kind === "mermaid") &&
             item(<DownloadIcon size={14} />, t("share.svg"), () =>
               run("svg", async () => {
-                const svg = await canvasSvg(await share.canvas({ ...source, look: currentLook(mode) }), mode);
+                const svg = await canvasSvg(await share.canvas({ ...source, look: currentLook(mode, theme) }), mode, theme);
                 if (svg) saveText(svg, `${stem}.svg`, "image/svg+xml");
               }),
             )}
-          {item(<DownloadIcon size={14} />, t("share.html"), () => run("html", async () => saveText(await share.html(await withDiagram(source, kind, mode)), `${stem}.html`, "text/html")))}
+          {item(<DownloadIcon size={14} />, t("share.html"), () => run("html", async () => saveText(await share.html(await withDiagram(source, kind, mode, theme)), `${stem}.html`, "text/html")))}
           {kind === "markdown" && item(<DownloadIcon size={14} />, t("share.md"), () => run("md", async () => saveText((await share.canvas(source)).content, `${stem}.md`, "text/markdown")))}
           {!isPrivateSession(sessionId) &&
             item(<LinkIcon size={14} />, `${t("share.link")}…`, () =>
               run("link", async () => {
-                openShare({ type: "link", title, source: await withDiagram(source, kind, mode) });
+                openShare({ type: "link", title, source: await withDiagram(source, kind, mode, theme) });
               }),
             )}
         </div>

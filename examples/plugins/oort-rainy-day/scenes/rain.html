@@ -1,0 +1,203 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- No background and no `color-scheme`, or the chat below could not be seen. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const canvas = document.getElementById("c");
+const g = canvas.getContext("2d");
+const rand = (a, b) => a + Math.random() * (b - a);
+/** The app may only be addressed as `*`: this page has no origin. */
+const tell = (message) => parent.postMessage(message, "*");
+
+let layout = null; // the last `layout` message: where the chat and the composer are
+let paused = false;
+let time = 0;
+let drops = [];
+let splashes = [];
+let rings = []; // ripples along the composer's edge
+let dry = 0; // seconds until it rains again
+let hop = 0;
+
+/** The top edge of the composer at `x`, with its rounded corners. */
+function edge(x) {
+  const { dock } = layout;
+  const into = Math.min(dock.radius, x - dock.x, dock.x + dock.w - x);
+  return dock.y + dock.radius - Math.sqrt(Math.max(0, dock.radius ** 2 - (dock.radius - into) ** 2));
+}
+const onDock = (x) => x > layout.dock.x && x < layout.dock.x + layout.dock.w;
+const frog = () => ({ x: layout.dock.x + layout.dock.w - 52, y: layout.dock.y });
+/** No frog where there is no room for it. */
+const hasFrog = () => layout.dock.w >= 240 && layout.dock.y >= 60;
+
+function drop(anywhere) {
+  const near = Math.random();
+  return { x: rand(0, layout.stage.w + 60), y: anywhere ? rand(-50, layout.stage.h) : rand(-80, -10), v: 420 + near * 320, len: 7 + near * 9, a: 0.18 + near * 0.3 };
+}
+function splash(x, y, n, power) {
+  rings.push({ x, y, age: 0 });
+  for (let i = 0; i < n && splashes.length < 200; i++) splashes.push({ x, y, vx: rand(-45, 45) * power, vy: rand(-110, -50) * power, age: 0 });
+}
+
+function step(dt) {
+  time += dt;
+  dry = Math.max(0, dry - dt);
+  hop = Math.max(0, hop - dt);
+  const wanted = dry > 0 ? 0 : Math.min(110, (layout.stage.w * layout.stage.h) / 9000);
+  if (drops.length < wanted) drops.push(drop(false));
+  drops = drops.filter((d) => {
+    const before = d.y;
+    d.y += d.v * dt;
+    d.x -= d.v * 0.08 * dt;
+    if (onDock(d.x) && before <= edge(d.x) && d.y >= edge(d.x)) splash(d.x, edge(d.x), 3, 1);
+    else if (d.y < layout.stage.h + 20) return true;
+    return false;
+  });
+  for (const s of splashes) {
+    s.age += dt;
+    s.vy += 420 * dt;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+  }
+  splashes = splashes.filter((s) => s.age < 0.45);
+  for (const r of rings) r.age += dt;
+  rings = rings.filter((r) => r.age < 0.6).slice(-80);
+}
+
+function oval(x, y, rx, ry, fill) {
+  g.beginPath();
+  g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  g.fillStyle = fill;
+  g.fill();
+}
+
+function drawFrog() {
+  const { x, y } = frog();
+  g.save();
+  g.translate(x, y - Math.sin((hop / 0.5) * Math.PI) * 16);
+  const [skin, dark, belly] = ["#7DBE5A", "#4E8A3A", "#DDEFC4"];
+  oval(-12, -3, 8, 3.4, dark);
+  oval(12, -3, 8, 3.4, dark);
+  oval(0, -10, 14, 10, skin);
+  oval(0, -7, 9, 6, belly);
+  for (const side of [-6.5, 6.5]) {
+    oval(side, -20, 5, 5, skin);
+    oval(side, -20.5, 3.2, 3.2, "#fff");
+    // It blinks now and then.
+    if (time % 4 > 0.12) oval(side - 0.6, -20.5, 1.7, 1.9, "#2A2F26");
+  }
+  g.beginPath();
+  g.arc(0, -14.5, 6, 0.2 * Math.PI, 0.8 * Math.PI);
+  g.strokeStyle = dark;
+  g.lineWidth = 1.3;
+  g.stroke();
+  // A lotus leaf keeps it dry.
+  g.beginPath();
+  g.moveTo(13, -9);
+  g.quadraticCurveTo(17, -24, 6, -34);
+  g.stroke();
+  g.beginPath();
+  g.ellipse(4, -33, 22, 8, -0.06, Math.PI, 0);
+  g.quadraticCurveTo(4, -28, -18, -32);
+  g.fillStyle = "#5FA66A";
+  g.fill();
+  g.restore();
+}
+
+function draw() {
+  const { stage, theme, dock } = layout;
+  const rain = theme.mode === "dark" ? "150,190,225" : "88,132,176";
+  g.clearRect(0, 0, stage.w, stage.h);
+  g.save();
+  // Nothing in front of the composer, so that its text stays easy to read.
+  g.beginPath();
+  g.rect(0, 0, stage.w, stage.h);
+  g.roundRect(dock.x, dock.y, dock.w, dock.h, dock.radius);
+  g.clip("evenodd");
+  // Out comes a rainbow, and fades before the rain is back.
+  if (dry > 0) {
+    ["#E8615A", "#F0A145", "#F2D24F", "#6FBF73", "#5A9BE0", "#9A78D0"].forEach((color, i) => {
+      g.globalAlpha = 0.22 * Math.min(1, dry / 2, (12 - dry) / 1.5);
+      g.strokeStyle = color;
+      g.lineWidth = 6;
+      g.beginPath();
+      g.arc(dock.x + dock.w / 2, dock.y + 40, Math.min(dock.w * 0.42, dock.y * 0.8) - i * 6, Math.PI, 0);
+      g.stroke();
+    });
+    g.globalAlpha = 1;
+  }
+  g.lineWidth = 1.2;
+  for (const d of drops) {
+    g.strokeStyle = `rgba(${rain},${d.a})`;
+    g.beginPath();
+    g.moveTo(d.x, d.y);
+    g.lineTo(d.x + d.len * 0.08, d.y - d.len);
+    g.stroke();
+  }
+  for (const s of splashes) oval(s.x, s.y, 1.1, 1.1, `rgba(${rain},${0.8 - s.age * 1.6})`);
+  g.restore();
+  for (const r of rings) {
+    g.strokeStyle = `rgba(${rain},${0.7 * (1 - r.age / 0.6)})`;
+    g.beginPath();
+    g.ellipse(r.x, r.y, 2 + r.age * 16, 0.8 + r.age * 3, 0, 0, Math.PI * 2);
+    g.stroke();
+  }
+  if (hasFrog()) drawFrog();
+}
+
+let raf = 0;
+let last = 0;
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  step(Math.min(0.05, (now - last) / 1000));
+  last = now;
+  draw();
+}
+
+function onLayout(next) {
+  const first = !layout;
+  layout = next;
+  // A sharper canvas than 2x costs much and shows little.
+  const scale = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.round(next.stage.w * scale);
+  canvas.height = Math.round(next.stage.h * scale);
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  if (first) drops = Array.from({ length: 50 }, () => drop(true));
+  const { x, y } = frog();
+  const label = { ja: "雨を止める", ko: "비 멈추기" }[next.lang] || "Stop the rain";
+  // This page never gets the pointer: the app puts a button here and says when it was clicked.
+  tell({ type: "hotspots", items: hasFrog() ? [{ id: "frog", x: x - 20, y: y - 42, w: 44, h: 40, label, cursor: "pointer" }] : [] });
+  draw();
+  if (first) run();
+}
+
+function run() {
+  cancelAnimationFrame(raf);
+  if (paused || !layout) return;
+  last = performance.now();
+  raf = requestAnimationFrame(frame);
+}
+
+addEventListener("message", (e) => {
+  if (e.source !== parent) return;
+  const m = e.data;
+  if (m.type === "layout") onLayout(m);
+  if (m.type === "pause") {
+    paused = m.paused;
+    run();
+  }
+  if (!layout) return;
+  // The mouse splashes in the puddle on the composer.
+  if (m.type === "pointer" && onDock(m.x) && Math.abs(m.y - edge(m.x)) < 10 && Math.abs(m.vx) > 60) splash(m.x, edge(m.x), 4, 1.3);
+  if (m.type === "hotspot_click" && m.id === "frog") {
+    hop = 0.5;
+    dry = 12;
+  }
+  if (m.type === "event") hop = 0.5;
+});
+tell({ type: "ready" });
+</script>

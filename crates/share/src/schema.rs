@@ -85,6 +85,12 @@ pub struct Persona {
     /// MCP servers, by name, its chats may ever use (`None`: no cap).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_mcp_servers: Option<Vec<String>>,
+    /// The accent theme of its chats (`None`: that of the app).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// The scene over its chats. One of a plugin shows only where that plugin is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_scene: Option<String>,
 }
 
 /// A bot or a preset.
@@ -227,13 +233,15 @@ fn unknown(given: &Value, known: &Value, optional: &[&str], at: &str, out: &mut 
 }
 
 /// Fields that are not written when they are absent.
-const OPTIONAL: [&str; 8] = [
+const OPTIONAL: [&str; 10] = [
     "author",
     "vendor",
     "avatar_kind",
     "avatar_ref",
     "allowed_tools",
     "allowed_mcp_servers",
+    "accent",
+    "chat_scene",
     "persona",
     "argument_hint",
 ];
@@ -299,6 +307,13 @@ impl ShareBundle {
                     text(&mut p.display_name);
                     text(&mut p.bio);
                     p.allowed_mcp_servers.iter_mut().for_each(list);
+                    p.accent.iter_mut().for_each(text);
+                    // Only a name like `plugin:rain/rain`, whose slash is not that of a path.
+                    p.chat_scene.take_if(|s| {
+                        !s.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || b"-:/".contains(&b)
+                        })
+                    });
                     // Only what works without the author's server or the network.
                     let portable = match (p.avatar_kind.as_deref(), &p.avatar_ref) {
                         (Some("emoji" | "icon"), Some(_)) => true,
@@ -432,6 +447,8 @@ mod tests {
                     avatar_kind: Some("image".into()),
                     avatar_ref: Some("/api/attachments/1".into()),
                     allowed_mcp_servers: Some(vec!["calendar".into(), "mail".into()]),
+                    accent: Some("lunar".into()),
+                    chat_scene: Some("plugin:oort-rainy-day/rain".into()),
                     ..Persona::default()
                 }),
                 ..AgentPayload::default()
@@ -447,6 +464,7 @@ mod tests {
         let json = b.to_json();
         assert!(!json.contains("/home/bob") && !json.contains("sk-abc") && !json.contains("/api/"));
         assert!(json.contains("<path>/a.md"));
+        assert!(json.contains("\"plugin:oort-rainy-day/rain\""));
         assert_eq!(b.dependencies.mcp_servers, ["calendar", "mail"]);
         assert_eq!(b.meta.exported_at, "1970-01-01T00:00:00Z");
         assert_eq!(b.file_name(), "mia.oort-share.json");

@@ -27,6 +27,7 @@ import { countTools, ToolsSettings, type ToolsProps } from "./ToolsMenu";
 import { BotSelect } from "../everyday/BotSelect";
 import { EverydayHeaderControls } from "../everyday/ModeSwitch";
 import { botName, DESIGN_BOT, sortBots, START_WITH_BOT, takeSkipAutoBot } from "../../lib/bots";
+import { AccentScope } from "../../theme/ThemeProvider";
 import { BotAvatar } from "../everyday/BotAvatar";
 import { useSimplified, useUiMode } from "../../lib/uiMode";
 import { useBotOverride } from "./useBotOverride";
@@ -444,7 +445,7 @@ export function Welcome({
   };
 
   return (
-    <div className="welcome">
+    <AccentScope accent={pickedBot?.accent} className="welcome">
       {/* Keeps the 48px top line continuous with the sidebar header and exposes the mobile menu trigger. */}
       <header className="chat-top">
         <div className="chat-top-left">
@@ -702,6 +703,6 @@ export function Welcome({
           )
         }
       />
-    </div>
+    </AccentScope>
   );
 }

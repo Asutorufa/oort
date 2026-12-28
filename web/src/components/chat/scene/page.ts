@@ -1,4 +1,4 @@
-import type { SceneId } from "./scenes";
+import type { BuiltinId } from "./scenes";
 
 /**
  * The page of a built-in chat scene (#309): its scripts, one after the other, around one canvas.
@@ -29,14 +29,15 @@ ${scripts.join("\n")}
 
 const kit = () => import("./builtin/kit.js?raw");
 const litter = () => import("./builtin/litter.js?raw");
-const SCRIPTS: Record<SceneId, () => Promise<{ default: string }>[]> = {
+const SCRIPTS: Record<BuiltinId | "own", () => Promise<{ default: string }>[]> = {
   "spring-sakura": () => [kit(), litter(), import("./builtin/spring.js?raw")],
   "summer-water": () => [kit(), import("./builtin/summer.js?raw")],
   "autumn-leaves": () => [kit(), litter(), import("./builtin/autumn.js?raw")],
   "winter-snow": () => [kit(), import("./builtin/winter.js?raw")],
+  own: () => [kit(), import("./builtin/own.js?raw")],
 };
 
 /** Loaded when the scene is shown. */
-export async function loadScene(id: SceneId): Promise<string> {
+export async function loadScene(id: BuiltinId | "own"): Promise<string> {
   return scenePage(...(await Promise.all(SCRIPTS[id]())).map((m) => m.default));
 }

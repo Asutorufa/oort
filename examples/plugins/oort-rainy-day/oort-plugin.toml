@@ -1,0 +1,11 @@
+[plugin]
+id = "oort-rainy-day"
+name = "Rainy Day"
+version = "0.1.0"
+description = "A reference [[chat_scenes]] plugin: rain that splashes on the composer, and a frog who can stop it. One HTML file, no commands."
+
+[[chat_scenes]]
+id = "rain"
+name = "Rainy day"
+entry = "scenes/rain.html"
+schedule = "06-07..07-20"

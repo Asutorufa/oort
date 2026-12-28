@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { grow, popover } from "../../lib/motion";
+import { useScopeLook } from "../../theme/ThemeProvider";
 import { MARGIN, place, type Align, type Placement, type Pos } from "./popoverPlace";
 
 export type { Placement };
@@ -38,6 +39,7 @@ export function Popover({
   /** For a form, whose input a stray click must not throw away. */
   keepOnOutsideClick?: boolean;
 }) {
+  const look = useScopeLook();
   const box = useRef<HTMLDivElement>(null);
   /** The last press inside the React tree, which includes layers this popover's content portals out. */
   const pressed = useRef<Event | null>(null);
@@ -127,6 +129,7 @@ export function Popover({
           role={role}
           aria-labelledby={labelledBy}
           className={`pop ${className}`}
+          {...look}
           onMouseDownCapture={(e) => (pressed.current = e.nativeEvent)}
           variants={align === "stretch" ? popover((pos?.side ?? placement) === "top" ? "bottom" : "top") : grow}
           initial="hidden"

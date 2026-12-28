@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { attachmentUrl } from "../../api";
 import { CopyIcon, DownloadIcon, WrapIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { useScopeLook } from "../../theme/ThemeProvider";
 import { modalBackdrop, modalCard } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 import { useToast } from "../common/Toast";
@@ -78,6 +79,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
   const root = useRef<HTMLDivElement>(null);
+  const look = useScopeLook();
   const content = useContent(file);
   const renderKind = isSvgFile(file) ? "svg" : isMarkdownFile(file) ? "markdown" : null;
   const [mode, setMode] = useState<"render" | "source">(renderKind ? "render" : "source");
@@ -156,6 +158,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
     <motion.div
       ref={root}
       className="modal-backdrop cv-backdrop"
+      {...look}
       role="dialog"
       aria-modal="true"
       aria-label={file.filename}

@@ -206,6 +206,11 @@ export interface Preset {
   /** Builtin tool groups the bot's sessions may ever have; `null`: no cap. */
   allowed_tools?: string[] | null;
   sort_order?: number;
+  /** The accent theme and the chat scene of its chats (#309); `null`: those of the app. */
+  accent?: string | null;
+  chat_scene?: string | null;
+  /** The page of its `own` scene, when it made one; `null`: the one every bot has. */
+  scene_html?: string | null;
   /** A change an external agent proposed with `save_bot`, waiting for review (#256). */
   pending_review?: BotProposal | null;
   created_at: number;
@@ -233,9 +238,13 @@ export interface BotProposal {
   allowed_tools?: string[] | null;
   /** MCP server names (ids when the server is gone). */
   allowed_mcp_servers?: string[] | null;
+  accent?: string | null;
+  chat_scene?: string | null;
+  /** The page of its `own` scene, when it made one; `null`: the one every bot has. */
+  scene_html?: string | null;
 }
 /** The persona fields of a preset, edited in the Bot editor (absent from an update: kept). */
-export type BotField = "is_bot" | "display_name" | "avatar_kind" | "avatar_ref" | "bio" | "memory_scope" | "allowed_mcp_servers" | "allowed_tools" | "sort_order" | "pending_review";
+export type BotField = "is_bot" | "display_name" | "avatar_kind" | "avatar_ref" | "bio" | "memory_scope" | "allowed_mcp_servers" | "allowed_tools" | "sort_order" | "accent" | "chat_scene" | "scene_html" | "pending_review";
 /** Which memories a bot reads and writes: shared, only its own, or shared + its own. */
 export type MemoryScope = "global" | "bot_only" | "custom";
 
