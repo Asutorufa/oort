@@ -200,6 +200,25 @@ fn local_image_helpers_handle_multibyte_utf8_across_byte_7() {
 }
 
 #[test]
+fn finds_local_non_image_file_links_with_lines() {
+    let md = "[src](/home/me/main.go) [line](/home/me/a.rs:42:5) \
+              [frag](file:///tmp/b.py#L18) ![skip](/home/me/not_img.go) \
+              [api](/api/attachments/att_1) [share](/s/abc) [web](https://e.com/a.go)";
+    let found: Vec<_> = super::local_file_targets(md)
+        .into_iter()
+        .map(|t| (t.path, t.is_image, t.line))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("/home/me/main.go".to_string(), false, None),
+            ("/home/me/a.rs".to_string(), false, Some(42)),
+            ("/tmp/b.py".to_string(), false, Some(18)),
+        ]
+    );
+}
+
+#[test]
 fn messages_a_completed_turn_took_are_not_sent_again() {
     let user = |t: &str| Message::user(t);
     let history = [user("hello"), Message::assistant("hi"), user("/compact")];

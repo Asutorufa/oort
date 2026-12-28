@@ -454,6 +454,17 @@ pub(super) fn cancel_all(queued: &mut VecDeque<Asked>) {
     }
 }
 
+/// Whether `path` looks like a safe absolute local file path (not an Oort server route).
+pub(super) fn is_safe_local_path(path: &str) -> bool {
+    path.len() > 1
+        && path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.starts_with("/api/")
+        && !path.starts_with("/s/")
+        && !path.contains("/../")
+        && !path.ends_with("/..")
+}
+
 /// Whether `path` looks like a safe absolute local image file path.
 pub(super) fn is_local_image_path(path: &str) -> bool {
     const EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
@@ -461,24 +472,62 @@ pub(super) fn is_local_image_path(path: &str) -> bool {
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
-    path.starts_with('/')
-        && !path.starts_with("//")
-        && !path.starts_with("/api/")
-        && !path.contains("/../")
-        && EXTS.contains(&ext.as_str())
+    is_safe_local_path(path) && EXTS.contains(&ext.as_str())
 }
 
-fn decode_local_path(raw: &str) -> Option<String> {
+fn parse_line_fragment(fragment: &str) -> Option<u32> {
+    let rest = fragment
+        .strip_prefix('L')
+        .or_else(|| fragment.strip_prefix('l'))
+        .unwrap_or(fragment);
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u32>().ok().filter(|&n| n > 0)
+}
+
+/// Strips a trailing `#L42` / `#L42-L50` / `:42` / `:42:10` line suffix from a local path.
+pub(super) fn strip_line_suffix(raw: &str) -> (&str, Option<u32>) {
+    if let Some((before, frag)) = raw.split_once('#')
+        && let Some(line) = parse_line_fragment(frag)
+    {
+        return (before, Some(line));
+    }
+    // Strip trailing `:line` or `:line:col` when the part before `:` looks like a path.
+    if let Some((a, b)) = raw.rsplit_once(':')
+        && !b.is_empty()
+        && b.bytes().all(|ch| ch.is_ascii_digit())
+    {
+        if let Some((base, line_str)) = a.rsplit_once(':')
+            && !line_str.is_empty()
+            && line_str.bytes().all(|ch| ch.is_ascii_digit())
+            && base.contains('/')
+            && let Ok(line) = line_str.parse::<u32>()
+            && line > 0
+        {
+            return (base, Some(line));
+        }
+        if a.contains('/')
+            && let Ok(line) = b.parse::<u32>()
+            && line > 0
+        {
+            return (a, Some(line));
+        }
+    }
+    (raw, None)
+}
+
+fn decode_local_path(raw: &str) -> Option<(String, Option<u32>)> {
     if raw
         .get(..7)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
     {
-        url::Url::parse(raw)
-            .ok()
-            .and_then(|u| u.to_file_path().ok())
-            .map(|p| p.to_string_lossy().into_owned())
+        let u = url::Url::parse(raw).ok()?;
+        let frag_line = u.fragment().and_then(parse_line_fragment);
+        let p = u.to_file_path().ok()?.to_string_lossy().into_owned();
+        let (clean, suffix_line) = strip_line_suffix(&p);
+        Some((clean.to_string(), frag_line.or(suffix_line)))
     } else {
-        Some(raw.to_string())
+        let (clean, line) = strip_line_suffix(raw);
+        Some((clean.to_string(), line))
     }
 }
 
@@ -496,7 +545,7 @@ pub(super) fn tool_local_image_paths(c: &ExternalToolCall, rendered: &str) -> Ve
         if out.len() >= MAX_IMAGES {
             return;
         }
-        let Some(path) = decode_local_path(raw) else {
+        let Some((path, _)) = decode_local_path(raw) else {
             return;
         };
         if is_local_image_path(&path) && !out.contains(&path) {
@@ -519,14 +568,46 @@ pub(super) fn tool_local_image_paths(c: &ExternalToolCall, rendered: &str) -> Ve
     out
 }
 
+/// A Markdown link or image target pointing at a local filesystem path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LocalFileTarget {
+    pub range: std::ops::Range<usize>,
+    pub path: String,
+    pub is_image: bool,
+    pub line: Option<u32>,
+}
+
+/// Whether the `](` at `close_bracket` closes a Markdown image (`![...]`) rather than a link.
+fn is_image_syntax(text: &str, close_bracket: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut i = close_bracket;
+    while i > 0 {
+        i -= 1;
+        match bytes[i] {
+            b']' => depth += 1,
+            b'[' => {
+                if depth == 0 {
+                    return i > 0 && bytes[i - 1] == b'!' && (i < 2 || bytes[i - 2] != b'\\');
+                }
+                depth -= 1;
+            }
+            b'\n' => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The targets of Markdown links and images (`[..](target)`, `![..](target "title")`) that
-/// name a local image file by absolute path or `file://` URL: the byte range of the target in
-/// `text` and the path.
-pub(super) fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+/// name a local file by absolute path or `file://` URL. Non-image targets are only collected
+/// from links (not `![...]` images).
+pub(super) fn local_file_targets(text: &str) -> Vec<LocalFileTarget> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(i) = text[from..].find("](") {
-        let start = from + i + 2;
+        let close_bracket = from + i;
+        let start = close_bracket + 2;
         from = start;
         let rest = &text[start..];
         let (inner, len) = if let Some(r) = rest.strip_prefix('<') {
@@ -555,13 +636,35 @@ pub(super) fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, St
             (&rest[..end], end)
         };
         // `file://` URLs are percent-decoded (non-ASCII names, `file://localhost/…`).
-        let Some(path) = decode_local_path(inner) else {
+        let Some((path, line)) = decode_local_path(inner) else {
             continue;
         };
         if is_local_image_path(&path) {
-            out.push((start..start + len, path));
+            out.push(LocalFileTarget {
+                range: start..start + len,
+                path,
+                is_image: true,
+                line,
+            });
+        } else if !is_image_syntax(text, close_bracket) && is_safe_local_path(&path) {
+            out.push(LocalFileTarget {
+                range: start..start + len,
+                path,
+                is_image: false,
+                line,
+            });
         }
         from = start + len;
     }
     out
+}
+
+/// The targets of Markdown links and images that name a local image file.
+#[cfg(test)]
+pub(super) fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    local_file_targets(text)
+        .into_iter()
+        .filter(|t| t.is_image)
+        .map(|t| (t.range, t.path))
+        .collect()
 }

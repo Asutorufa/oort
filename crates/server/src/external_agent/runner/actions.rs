@@ -640,29 +640,103 @@ impl Runner {
         }
     }
 
-    /// Rewrites Markdown links and images that point at local image files (`/abs/x.png`,
-    /// `file:///abs/x.png`) to attachments holding a copy, so the chat can show them.
+    /// Rewrites Markdown links and images that point at local files (`/abs/x.png`,
+    /// `file:///abs/x.png`, `/outside/main.go`) to attachments holding a read-only copy.
+    ///
+    /// Images are always localized so the browser can render them. Non-image text/source links
+    /// inside the session's workspace are kept as paths so the Workspace Workbench can open them
+    /// live; out-of-workspace text/source files are snapshotted as attachments so clicking them
+    /// opens an in-app code preview instead of a dead URL.
     pub(super) async fn localize_files(&self, text: &str) -> String {
-        let targets = local_image_targets(text);
+        let targets = local_file_targets(text);
         if targets.is_empty() {
             return text.to_string();
         }
+        let ws_root = self
+            .lineage
+            .worktree
+            .as_ref()
+            .map(|w| w.path.as_str())
+            .or(self.lineage.workspace_root.as_deref());
+        let ws_canon = match ws_root {
+            Some(r) => tokio::fs::canonicalize(r)
+                .await
+                .ok()
+                .or_else(|| Some(std::path::PathBuf::from(r))),
+            None => None,
+        };
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
-        let mut stored: BTreeMap<String, Option<String>> = BTreeMap::new();
-        for (range, path) in targets {
-            if !stored.contains_key(&path) {
-                let id = self.store_local_image(&path).await;
-                stored.insert(path.clone(), id);
+        let mut stored: BTreeMap<(bool, String), Option<String>> = BTreeMap::new();
+        for target in targets {
+            let key = (target.is_image, target.path.clone());
+            if !stored.contains_key(&key) {
+                let id = if target.is_image {
+                    self.store_local_image(&target.path).await
+                } else if Self::is_inside_workspace(&target.path, ws_canon.as_deref()).await {
+                    None
+                } else {
+                    self.store_local_text_file(&target.path).await
+                };
+                stored.insert(key.clone(), id);
             }
-            if let Some(Some(id)) = stored.get(&path) {
-                out.push_str(&text[at..range.start]);
-                out.push_str(&format!("/api/attachments/{id}?inline=1"));
-                at = range.end;
+            if let Some(Some(id)) = stored.get(&key) {
+                out.push_str(&text[at..target.range.start]);
+                if let Some(line) = target.line
+                    && !target.is_image
+                {
+                    out.push_str(&format!("/api/attachments/{id}?inline=1#L{line}"));
+                } else {
+                    out.push_str(&format!("/api/attachments/{id}?inline=1"));
+                }
+                at = target.range.end;
             }
         }
         out.push_str(&text[at..]);
         out
+    }
+
+    async fn is_inside_workspace(path: &str, ws_canon: Option<&std::path::Path>) -> bool {
+        let Some(root) = ws_canon else {
+            return false;
+        };
+        let candidate = tokio::fs::canonicalize(path)
+            .await
+            .unwrap_or_else(|_| std::path::PathBuf::from(path));
+        candidate.starts_with(root)
+    }
+
+    pub(super) async fn store_local_text_file(&self, path: &str) -> Option<String> {
+        const MAX: u64 = 2 * 1024 * 1024;
+        let meta = tokio::fs::metadata(path).await.ok()?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX {
+            return None;
+        }
+        let bytes = tokio::fs::read(path).await.ok()?;
+        if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+            return None;
+        }
+        let filename = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file.txt".into());
+        match self
+            .registry
+            .attachments
+            .save_deliverable(oort_storage::attachments::NewDeliverable {
+                session_id: self.session_id.clone(),
+                bytes,
+                filename,
+                source_path: Some(path.to_string()),
+            })
+            .await
+        {
+            Ok(a) => Some(a.id),
+            Err(e) => {
+                tracing::warn!(session = %self.session_id, error = %e, "local agent file not stored");
+                None
+            }
+        }
     }
 
     pub(super) async fn store_local_image(&self, path: &str) -> Option<String> {

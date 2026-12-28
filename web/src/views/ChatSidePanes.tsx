@@ -88,6 +88,7 @@ export interface ChatSidePanesProps {
   setWorkbenchMaximized: React.Dispatch<React.SetStateAction<boolean>>;
   changesCount: number;
   setChangesCount: (n: number) => void;
+  workbenchFileRequest?: { root?: string; path: string; line?: number; seq: number } | null;
   terminalContent?: ReactNode;
   openTerminal: () => void;
   reduced: boolean | null;
@@ -149,6 +150,7 @@ export function ChatSidePanes({
   setWorkbenchMaximized,
   changesCount,
   setChangesCount,
+  workbenchFileRequest,
   terminalContent,
   openTerminal,
   reduced,
@@ -268,6 +270,7 @@ export function ChatSidePanes({
                   setWorkbenchMode(null);
                   setTrace(null);
                 }}
+                openFileRequest={workbenchFileRequest}
                 worktreeActive={!!detail.lineage.worktree}
                 busySession={busy}
                 onWorktreeChanged={onWorktreeChanged}

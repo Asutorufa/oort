@@ -1,18 +1,25 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../common";
+import { useToast } from "../common/Toast";
 import { prepareMath } from "./mathPrep";
 import { MermaidBlock } from "./MermaidBlock";
 import { Lightbox, useLightboxGallery } from "./Lightbox";
+import { ToolLocationContext } from "./AcpPhase3Chat";
+import type { Delivered } from "../attachments/deliverables";
+import { resolveRenderer } from "../attachments/registry";
 import { useT } from "../../i18n";
 import { attachmentBaseUrl, imageName, inlineAttachmentHref, isAttachmentHref } from "../../lib/markdownImages";
+import { attachmentIdFromHref, parseContentDispositionFilename, parseLocalFileHref } from "../../lib/localFileLinks";
 import { useOpenInCanvas } from "../canvas/context";
 import type { CanvasKind } from "../canvas/model";
 import { renderHast, useHighlighter } from "../workspace/workbench/highlighter";
+
+const LazyCodeViewer = lazy(() => import("../attachments/CodeViewer").then((m) => ({ default: m.CodeViewer })));
 
 const StreamingCtx = createContext<{ streaming: boolean; unclosedMermaidCode: string | null }>({
   streaming: false,
@@ -155,73 +162,119 @@ function MarkdownImage({ node: _node, src, alt = "", ...rest }: ComponentProps<"
 
 /**
  * Links to Oort attachments open inline (`?inline=1`) in a new tab on middle/modifier click, and
- * preview image attachments in the Lightbox on normal click (falling back to opening inline if
- * the attachment is not an image).
+ * preview image/code attachments in-app on normal click (falling back to opening inline for other
+ * formats). Links to local filesystem paths open in the Workspace Workbench when inside the
+ * workspace, or copy the real path with a toast instead of navigating to a broken SPA URL.
  */
 function MarkdownLink({ node, href, children, onClick, ...rest }: ComponentProps<"a"> & { node?: HastNode }) {
+  const t = useT();
+  const toast = useToast();
   const openInGallery = useLightboxGallery();
-  const [open, setOpen] = useState<number | null>(null);
-  const probeRef = useRef<HTMLImageElement | null>(null);
+  const openLocation = useContext(ToolLocationContext);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [codeFile, setCodeFile] = useState<Delivered | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const isAttachment = isAttachmentHref(href);
   const resolvedHref = isAttachment ? inlineAttachmentHref(href) : href;
   const rawUrl = isAttachment ? attachmentBaseUrl(href) : undefined;
+  const localFile = useMemo(() => (isAttachment ? null : parseLocalFileHref(href)), [isAttachment, href]);
   const label = useMemo(() => (isAttachment ? hastText(node).trim() || undefined : undefined), [isAttachment, node]);
 
   useEffect(() => {
     return () => {
-      if (probeRef.current) {
-        probeRef.current.onload = null;
-        probeRef.current.onerror = null;
-        probeRef.current = null;
-      }
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, []);
 
-  if (!isAttachment || !resolvedHref || !rawUrl) {
+  if (isAttachment && resolvedHref && rawUrl) {
+    const handleAttachmentClick = (e: MouseEvent<HTMLAnchorElement>) => {
+      onClick?.(e);
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return;
+      }
+      e.preventDefault();
+      if (openInGallery?.(rawUrl)) return;
+      abortRef.current?.abort();
+      const abort = new AbortController();
+      abortRef.current = abort;
+      const attId = attachmentIdFromHref(rawUrl);
+      fetch(rawUrl, { method: "HEAD", signal: abort.signal })
+        .then((res) => {
+          if (abort.signal.aborted) return;
+          if (!res.ok) {
+            window.open(resolvedHref, "_blank", "noopener,noreferrer");
+            return;
+          }
+          const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
+          const filename =
+            parseContentDispositionFilename(res.headers.get("content-disposition")) ??
+            label ??
+            imageName({ url: rawUrl, alt: "" }) ??
+            "file";
+          const sizeBytes = Number(res.headers.get("content-length") ?? 0);
+          const { preview } = resolveRenderer(mime, filename);
+          if (preview === "image") {
+            setLightboxIndex(0);
+          } else if (preview === "code" && attId) {
+            setCodeFile({
+              attachment_id: attId,
+              filename,
+              mime_type: mime || "text/plain",
+              size_bytes: Number.isFinite(sizeBytes) ? sizeBytes : 0,
+            });
+          } else {
+            window.open(resolvedHref, "_blank", "noopener,noreferrer");
+          }
+        })
+        .catch(() => {
+          if (!abort.signal.aborted) {
+            window.open(resolvedHref, "_blank", "noopener,noreferrer");
+          }
+        });
+    };
+
     return (
-      <a {...rest} href={href} onClick={onClick} target="_blank" rel="noreferrer noopener">
+      <>
+        <a {...rest} href={resolvedHref} onClick={handleAttachmentClick} target="_blank" rel="noreferrer noopener">
+          <InLink.Provider value={true}>{children}</InLink.Provider>
+        </a>
+        <Lightbox
+          images={[{ url: rawUrl, filename: label ?? imageName({ url: rawUrl, alt: "" }) }]}
+          index={lightboxIndex}
+          onIndex={setLightboxIndex}
+        />
+        {codeFile && (
+          <Suspense fallback={null}>
+            <LazyCodeViewer file={codeFile} open={true} onClose={() => setCodeFile(null)} />
+          </Suspense>
+        )}
+      </>
+    );
+  }
+
+  if (localFile) {
+    const handleLocalClick = (e: MouseEvent<HTMLAnchorElement>) => {
+      onClick?.(e);
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return;
+      }
+      e.preventDefault();
+      if (openLocation?.(localFile.path, localFile.line) === true) return;
+      void copyText(localFile.path).then(() => toast(t("attachment.localPathCopied")));
+    };
+
+    return (
+      <a {...rest} href={href} title={rest.title ?? localFile.path} onClick={handleLocalClick}>
         <InLink.Provider value={true}>{children}</InLink.Provider>
       </a>
     );
   }
 
-  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    onClick?.(e);
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
-      return;
-    }
-    e.preventDefault();
-    if (openInGallery?.(rawUrl)) return;
-    if (probeRef.current) {
-      probeRef.current.onload = null;
-      probeRef.current.onerror = null;
-    }
-    const probe = new Image();
-    probeRef.current = probe;
-    probe.onload = () => {
-      if (probeRef.current !== probe) return;
-      probeRef.current = null;
-      setOpen(0);
-    };
-    probe.onerror = () => {
-      if (probeRef.current !== probe) return;
-      probeRef.current = null;
-      window.open(resolvedHref, "_blank", "noopener,noreferrer");
-    };
-    probe.src = rawUrl;
-  };
-
   return (
-    <>
-      <a {...rest} href={resolvedHref} onClick={handleClick} target="_blank" rel="noreferrer noopener">
-        <InLink.Provider value={true}>{children}</InLink.Provider>
-      </a>
-      <Lightbox
-        images={[{ url: rawUrl, filename: label ?? imageName({ url: rawUrl, alt: "" }) }]}
-        index={open}
-        onIndex={setOpen}
-      />
-    </>
+    <a {...rest} href={href} onClick={onClick} target="_blank" rel="noreferrer noopener">
+      <InLink.Provider value={true}>{children}</InLink.Provider>
+    </a>
   );
 }
 

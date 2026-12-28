@@ -227,7 +227,7 @@ function Session({
   const {
     canvasOpen, setCanvasOpen, canvasMaximized, setCanvasMaximized, canvasHintDocId, setCanvasHintDocId,
     activeCanvasId, activeCanvasVersion, adhocCanvas, canvases,
-    closeCanvas, openCanvasDoc, openCodeInCanvas, openWorkspaceFileInCanvas, openLocation,
+    closeCanvas, openCanvasDoc, openCodeInCanvas, openWorkspaceFileInCanvas, openLocation, workbenchFileRequest,
   } = useChatCanvas({ id, detail, steps: live.steps, isPhone, isTablet, toast, setInspector, setWorkbenchMode });
   // Width of the side pane (Workspace / Canvas share the slot), remembered across reloads.
   const [canvasWidthPct, setCanvasWidthPct] = useState(() => loadSize(SIZE_KEYS.sidePanePct, 50, 30, 72));
@@ -940,7 +940,7 @@ function Session({
       <ChatSidePanes
         id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
         hasWorkspace={hasWorkspace} isPhone={isPhone} isTablet={isTablet} canTerminal={canTerminal} reduced={reduced} touch={touch} takesInput={takesInput}
-        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} workbenchMaximized={isWorkbenchMaximized} setWorkbenchMaximized={setWorkbenchMaximized} changesCount={changesCount} setChangesCount={setChangesCount}
+        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} workbenchMaximized={isWorkbenchMaximized} setWorkbenchMaximized={setWorkbenchMaximized} changesCount={changesCount} setChangesCount={setChangesCount} workbenchFileRequest={workbenchFileRequest}
         terminalContent={<TerminalPortalSlot host={term.portalHost} className="term-slot-side" />}
         openTerminal={term.dockToSide}
         canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}

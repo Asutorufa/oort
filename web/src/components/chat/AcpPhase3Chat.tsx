@@ -8,8 +8,8 @@ import { useT } from "../../i18n";
 import type { Delivered } from "../attachments/deliverables";
 import { useLightboxGallery } from "./Lightbox";
 
-/** Opens a workspace file from a tool call location (path, optional line). */
-export const ToolLocationContext = createContext<((path: string, line?: number) => void) | null>(null);
+/** Opens a workspace file from a tool call or Markdown link (path, optional line). Returns false when outside the workspace. */
+export const ToolLocationContext = createContext<((path: string, line?: number) => boolean | void) | null>(null);
 
 interface Location {
   path: string;
