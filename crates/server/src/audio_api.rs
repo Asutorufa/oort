@@ -10,9 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::multipart::{Multipart, MultipartError};
 use axum::extract::{DefaultBodyLimit, Json, State};
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, HeaderName, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use oort_agent::secret;
@@ -25,8 +26,8 @@ use serde::{Deserialize, Serialize};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 use crate::tts::{
-    AudioFormat, MAX_TTS_CHARS, OpenAiCompatTtsProvider, SpeechAudio, SpeechRequest, TtsBackend,
-    TtsProvider, speech_url,
+    AudioFormat, MAX_TTS_CHARS, OpenAiCompatTtsProvider, SpeechAudio, SpeechAudioStream,
+    SpeechRequest, TtsBackend, TtsProvider, speech_url,
 };
 
 /// OpenAI Whisper's standard 25 MB audio upload cap.
@@ -524,21 +525,25 @@ async fn synthesize_speech(
     {
         return Err(ApiError::BadRequest("cross-site request refused".into()));
     }
-    let audio = synthesize(&manager, input).await?;
+    let audio = synthesize_stream(&manager, input).await?;
     Ok((
         [
             (header::CONTENT_TYPE, audio.content_type),
             (header::CACHE_CONTROL, "no-store".to_owned()),
+            (
+                HeaderName::from_static("x-accel-buffering"),
+                "no".to_owned(),
+            ),
         ],
-        audio.bytes,
+        Body::from_stream(audio.stream),
     )
         .into_response())
 }
 
-async fn synthesize(
+async fn resolve_tts_request(
     manager: &SessionManager,
     input: SynthesizeSpeechInput,
-) -> Result<SpeechAudio, ApiError> {
+) -> Result<(Box<dyn TtsProvider>, SpeechRequest), ApiError> {
     let text = input.text.trim();
     if text.is_empty() {
         return Err(ApiError::BadRequest("`text` is required".into()));
@@ -586,7 +591,23 @@ async fn synthesize(
         }),
     };
 
+    Ok((provider, req))
+}
+
+async fn synthesize(
+    manager: &SessionManager,
+    input: SynthesizeSpeechInput,
+) -> Result<SpeechAudio, ApiError> {
+    let (provider, req) = resolve_tts_request(manager, input).await?;
     provider.synthesize(&req).await
+}
+
+async fn synthesize_stream(
+    manager: &SessionManager,
+    input: SynthesizeSpeechInput,
+) -> Result<SpeechAudioStream, ApiError> {
+    let (provider, req) = resolve_tts_request(manager, input).await?;
+    provider.synthesize_stream(&req).await
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]

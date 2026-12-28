@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { synthesizeSpeech } from "../api/audio";
+import { synthesizeSpeechStream } from "../api/audio";
 import { currentLocale } from "../i18n";
 import { CUSTOM_TTS_PROVIDER, getTtsPrefs, type TtsPrefs } from "./ttsPrefs";
 import { chunkSpeechText, detectSpeechLang, pickBestBrowserVoice, scoreBrowserVoice, stripMarkdownForSpeech } from "./ttsUtils";
@@ -76,6 +76,29 @@ class BrowserTtsAdapter implements TtsAdapter {
   }
 }
 
+function canStreamMse(mimeType: string): boolean {
+  return (
+    typeof MediaSource !== "undefined" &&
+    typeof MediaSource.isTypeSupported === "function" &&
+    MediaSource.isTypeSupported(mimeType)
+  );
+}
+
+function waitForUpdateEnd(sb: SourceBuffer, signal: AbortSignal): Promise<void> {
+  if (!sb.updating || signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      sb.removeEventListener("updateend", done);
+      sb.removeEventListener("error", done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    sb.addEventListener("updateend", done, { once: true });
+    sb.addEventListener("error", done, { once: true });
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 class ApiTtsAdapter implements TtsAdapter {
   private audio: HTMLAudioElement | null = null;
   private objectUrl: string | null = null;
@@ -92,11 +115,181 @@ class ApiTtsAdapter implements TtsAdapter {
     }
   }
 
+  private async playBlob(blob: Blob, signal: AbortSignal, notifyPlaying: () => void): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      this.releaseAudio();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      this.objectUrl = url;
+      this.audio = audio;
+
+      const onAbort = () => {
+        this.releaseAudio();
+        resolve();
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      audio.onplay = () => {
+        notifyPlaying();
+      };
+      audio.onended = () => {
+        signal.removeEventListener("abort", onAbort);
+        this.releaseAudio();
+        resolve();
+      };
+      audio.onerror = () => {
+        signal.removeEventListener("abort", onAbort);
+        this.releaseAudio();
+        reject(new Error("audio playback failed"));
+      };
+      audio.play().catch((err) => {
+        signal.removeEventListener("abort", onAbort);
+        this.releaseAudio();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      });
+    });
+  }
+
+  private async playStream(
+    body: ReadableStream<Uint8Array>,
+    mimeType: string,
+    signal: AbortSignal,
+    notifyPlaying: () => void,
+  ): Promise<void> {
+    this.releaseAudio();
+    const mediaSource = new MediaSource();
+    const url = URL.createObjectURL(mediaSource);
+    const audio = new Audio(url);
+    this.objectUrl = url;
+    this.audio = audio;
+
+    const reader = body.getReader();
+
+    let settlePlayback!: (err?: Error) => void;
+    let playbackSettled = false;
+    const finishPlayback = (err?: Error) => {
+      if (playbackSettled) return;
+      playbackSettled = true;
+      settlePlayback(err);
+    };
+
+    const playbackDone = new Promise<void>((resolve, reject) => {
+      settlePlayback = (err?: Error) => {
+        if (err) reject(err);
+        else resolve();
+      };
+    });
+
+    const onAbort = () => {
+      reader.cancel().catch(() => {});
+      this.releaseAudio();
+      finishPlayback();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    audio.onplay = () => {
+      notifyPlaying();
+    };
+    audio.onended = () => {
+      finishPlayback();
+    };
+    audio.onerror = () => {
+      if (!signal.aborted) finishPlayback(new Error("audio playback failed"));
+    };
+
+    try {
+      await new Promise<void>((resolve) => {
+        if (mediaSource.readyState === "open" || signal.aborted) {
+          resolve();
+          return;
+        }
+        const onOpen = () => {
+          mediaSource.removeEventListener("sourceopen", onOpen);
+          signal.removeEventListener("abort", onOpen);
+          resolve();
+        };
+        mediaSource.addEventListener("sourceopen", onOpen, { once: true });
+        signal.addEventListener("abort", onOpen, { once: true });
+      });
+
+      if (signal.aborted || mediaSource.readyState !== "open") return;
+
+      const sourceBuffer = mediaSource.addSourceBuffer(mimeType);
+      let started = false;
+      let appendedAny = false;
+
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+
+        await waitForUpdateEnd(sourceBuffer, signal);
+        if (signal.aborted || mediaSource.readyState !== "open") break;
+
+        try {
+          sourceBuffer.appendBuffer(value as Uint8Array<ArrayBuffer>);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "QuotaExceededError") {
+            const evictEnd = Math.max(0, audio.currentTime - 5);
+            if (evictEnd > 0) {
+              sourceBuffer.remove(0, evictEnd);
+              await waitForUpdateEnd(sourceBuffer, signal);
+              if (signal.aborted || mediaSource.readyState !== "open") break;
+              sourceBuffer.appendBuffer(value as Uint8Array<ArrayBuffer>);
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
+        appendedAny = true;
+
+        if (!started) {
+          started = true;
+          audio.play().catch((err) => {
+            if (!signal.aborted) {
+              finishPlayback(err instanceof Error ? err : new Error(String(err)));
+            }
+          });
+        }
+      }
+
+      if (signal.aborted) return;
+
+      await waitForUpdateEnd(sourceBuffer, signal);
+      if (mediaSource.readyState === "open") {
+        try {
+          mediaSource.endOfStream();
+        } catch {
+          // ignore if already ended/closed
+        }
+      }
+
+      if (!appendedAny) {
+        finishPlayback();
+      }
+      await playbackDone;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      reader.cancel().catch(() => {});
+      this.releaseAudio();
+    }
+  }
+
   async speak({ chunks, lang, prefs, signal, onPlaying }: TtsAdapterContext): Promise<void> {
     const isCustom = prefs.providerId === CUSTOM_TTS_PROVIDER;
+    let notifiedPlaying = false;
+    const notifyPlaying = () => {
+      if (!notifiedPlaying) {
+        notifiedPlaying = true;
+        onPlaying();
+      }
+    };
+
     for (let i = 0; i < chunks.length; i++) {
       if (signal.aborted) return;
-      const blob = await synthesizeSpeech(
+      const res = await synthesizeSpeechStream(
         {
           text: chunks[i],
           backend: "openai_compatible",
@@ -112,38 +305,15 @@ class ApiTtsAdapter implements TtsAdapter {
       );
       if (signal.aborted) return;
 
-      await new Promise<void>((resolve, reject) => {
-        this.releaseAudio();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        this.objectUrl = url;
-        this.audio = audio;
-
-        const onAbort = () => {
-          this.releaseAudio();
-          resolve();
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-
-        audio.onplay = () => {
-          if (i === 0) onPlaying();
-        };
-        audio.onended = () => {
-          signal.removeEventListener("abort", onAbort);
-          this.releaseAudio();
-          resolve();
-        };
-        audio.onerror = () => {
-          signal.removeEventListener("abort", onAbort);
-          this.releaseAudio();
-          reject(new Error("audio playback failed"));
-        };
-        audio.play().catch((err) => {
-          signal.removeEventListener("abort", onAbort);
-          this.releaseAudio();
-          reject(err instanceof Error ? err : new Error(String(err)));
-        });
-      });
+      const mimeType =
+        res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || "audio/mpeg";
+      if (res.body && canStreamMse(mimeType)) {
+        await this.playStream(res.body, mimeType, signal, notifyPlaying);
+      } else {
+        const blob = await res.blob();
+        if (signal.aborted) return;
+        await this.playBlob(blob, signal, notifyPlaying);
+      }
     }
   }
 

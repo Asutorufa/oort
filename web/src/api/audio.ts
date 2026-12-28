@@ -67,8 +67,8 @@ export interface SynthesizeSpeechOptions {
   language?: string;
 }
 
-/** Synthesizes speech audio via `POST /api/audio/speech` and returns an audio Blob. */
-export async function synthesizeSpeech(opts: SynthesizeSpeechOptions, signal?: AbortSignal): Promise<Blob> {
+/** Initiates a streaming speech synthesis request via `POST /api/audio/speech` and returns the raw Response. */
+export async function synthesizeSpeechStream(opts: SynthesizeSpeechOptions, signal?: AbortSignal): Promise<Response> {
   const res = await fetch("/api/audio/speech", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -97,6 +97,12 @@ export async function synthesizeSpeech(opts: SynthesizeSpeechOptions, signal?: A
     }
     throw new ApiError(msg, res.status);
   }
+  return res;
+}
+
+/** Synthesizes speech audio via `POST /api/audio/speech` and returns an audio Blob. */
+export async function synthesizeSpeech(opts: SynthesizeSpeechOptions, signal?: AbortSignal): Promise<Blob> {
+  const res = await synthesizeSpeechStream(opts, signal);
   return res.blob();
 }
 
