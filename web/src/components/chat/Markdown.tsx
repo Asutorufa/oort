@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useMemo, useState, type ComponentProps } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
@@ -9,7 +9,7 @@ import { prepareMath } from "./mathPrep";
 import { MermaidBlock } from "./MermaidBlock";
 import { Lightbox, useLightboxGallery } from "./Lightbox";
 import { useT } from "../../i18n";
-import { imageName } from "../../lib/markdownImages";
+import { attachmentBaseUrl, imageName, inlineAttachmentHref, isAttachmentHref } from "../../lib/markdownImages";
 import { useOpenInCanvas } from "../canvas/context";
 import type { CanvasKind } from "../canvas/model";
 import { renderHast, useHighlighter } from "../workspace/workbench/highlighter";
@@ -153,14 +153,82 @@ function MarkdownImage({ node: _node, src, alt = "", ...rest }: ComponentProps<"
   );
 }
 
+/**
+ * Links to Oort attachments open inline (`?inline=1`) in a new tab on middle/modifier click, and
+ * preview image attachments in the Lightbox on normal click (falling back to opening inline if
+ * the attachment is not an image).
+ */
+function MarkdownLink({ node, href, children, onClick, ...rest }: ComponentProps<"a"> & { node?: HastNode }) {
+  const openInGallery = useLightboxGallery();
+  const [open, setOpen] = useState<number | null>(null);
+  const probeRef = useRef<HTMLImageElement | null>(null);
+  const isAttachment = isAttachmentHref(href);
+  const resolvedHref = isAttachment ? inlineAttachmentHref(href) : href;
+  const rawUrl = isAttachment ? attachmentBaseUrl(href) : undefined;
+  const label = useMemo(() => (isAttachment ? hastText(node).trim() || undefined : undefined), [isAttachment, node]);
+
+  useEffect(() => {
+    return () => {
+      if (probeRef.current) {
+        probeRef.current.onload = null;
+        probeRef.current.onerror = null;
+        probeRef.current = null;
+      }
+    };
+  }, []);
+
+  if (!isAttachment || !resolvedHref || !rawUrl) {
+    return (
+      <a {...rest} href={href} onClick={onClick} target="_blank" rel="noreferrer noopener">
+        <InLink.Provider value={true}>{children}</InLink.Provider>
+      </a>
+    );
+  }
+
+  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    onClick?.(e);
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    e.preventDefault();
+    if (openInGallery?.(rawUrl)) return;
+    if (probeRef.current) {
+      probeRef.current.onload = null;
+      probeRef.current.onerror = null;
+    }
+    const probe = new Image();
+    probeRef.current = probe;
+    probe.onload = () => {
+      if (probeRef.current !== probe) return;
+      probeRef.current = null;
+      setOpen(0);
+    };
+    probe.onerror = () => {
+      if (probeRef.current !== probe) return;
+      probeRef.current = null;
+      window.open(resolvedHref, "_blank", "noopener,noreferrer");
+    };
+    probe.src = rawUrl;
+  };
+
+  return (
+    <>
+      <a {...rest} href={resolvedHref} onClick={handleClick} target="_blank" rel="noreferrer noopener">
+        <InLink.Provider value={true}>{children}</InLink.Provider>
+      </a>
+      <Lightbox
+        images={[{ url: rawUrl, filename: label ?? imageName({ url: rawUrl, alt: "" }) }]}
+        index={open}
+        onIndex={setOpen}
+      />
+    </>
+  );
+}
+
 const components = {
   pre: CodeBlock,
   img: MarkdownImage,
-  a: ({ children, ...rest }: ComponentProps<"a">) => (
-    <a {...rest} target="_blank" rel="noreferrer noopener">
-      <InLink.Provider value={true}>{children}</InLink.Provider>
-    </a>
-  ),
+  a: MarkdownLink,
   table: ({ children, ...rest }: ComponentProps<"table">) => (
     <div className="md-table-wrap">
       <table {...rest}>{children}</table>

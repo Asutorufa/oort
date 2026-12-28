@@ -657,7 +657,7 @@ impl Runner {
             }
             if let Some(Some(id)) = stored.get(&path) {
                 out.push_str(&text[at..range.start]);
-                out.push_str(&format!("/api/attachments/{id}"));
+                out.push_str(&format!("/api/attachments/{id}?inline=1"));
                 at = range.end;
             }
         }

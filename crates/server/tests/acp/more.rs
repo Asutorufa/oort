@@ -130,11 +130,20 @@ async fn local_image_paths_in_the_answer_become_attachments() {
         .collect();
     assert_eq!(ids.len(), 2, "{text}");
     assert_eq!(ids[0], ids[1], "one copy per file");
+    assert!(ids[0].ends_with("?inline=1"), "{text}");
     let r = s
         .send("GET", &format!("/attachments/{}", ids[0]), None)
         .await;
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["content-type"], "image/png");
+    assert!(
+        r.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline"),
+        "{:?}",
+        r.headers()["content-disposition"]
+    );
     s.stop().await;
 }
 
