@@ -906,5 +906,6 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_plugin_tools_without_auto_ap
 
 mod archives;
 mod instructions;
+mod local_files;
 /// Text files go as embedded resources, or as plain text to an agent without `embeddedContext`.
 mod more;

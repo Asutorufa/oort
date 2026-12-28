@@ -72,7 +72,7 @@ interface WorkspaceWorkbenchPaneProps {
   onQuoteToChat: (text: string) => void;
   onSendToAgent?: (prompt: string) => void;
   onClose: () => void;
-  openFileRequest?: { root?: string; path: string; seq: number } | null;
+  openFileRequest?: { root?: string; path: string; line?: number; seq: number } | null;
   /** The session runs in its own Git worktree (#106). */
   worktreeActive?: boolean;
   busySession?: boolean;
@@ -356,7 +356,11 @@ export function WorkspaceWorkbenchPane({
   useEffect(() => {
     if (!openFileRequest) return;
     onModeChange("files");
-    void openFile(openFileRequest.root ?? activeRoot, openFileRequest.path);
+    void openFile(
+      openFileRequest.root ?? activeRoot,
+      openFileRequest.path,
+      openFileRequest.line ? { line: openFileRequest.line } : undefined,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFileRequest?.seq]);
 

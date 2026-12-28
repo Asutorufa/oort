@@ -10,7 +10,14 @@ import { parsePartialJson } from "../widgets/partialJson";
 
 interface CanvasDetail {
   raw: RawMessage[];
-  lineage: { workspace_root?: string | null; worktree?: { path: string } | null };
+  lineage: { workspace_root?: string | null; project_id?: string | null; worktree?: { path: string } | null };
+}
+
+export interface WorkbenchFileRequest {
+  root?: string;
+  path: string;
+  line?: number;
+  seq: number;
 }
 
 export function useChatCanvas({
@@ -30,7 +37,7 @@ export function useChatCanvas({
   isTablet: boolean;
   toast: (message: string, kind?: "error") => void;
   setInspector: (open: boolean) => void;
-  setWorkbenchMode: (mode: null) => void;
+  setWorkbenchMode: (mode: "files" | null) => void;
 }) {
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [canvasMaximized, setCanvasMaximized] = useState(false);
@@ -38,6 +45,7 @@ export function useChatCanvas({
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
   const [activeCanvasVersion, setActiveCanvasVersion] = useState<number | null>(null);
   const [adhocCanvas, setAdhocCanvas] = useState<AdhocCanvas | null>(null);
+  const [workbenchFileRequest, setWorkbenchFileRequest] = useState<WorkbenchFileRequest | null>(null);
   const pushedCanvasHistoryRef = useRef(false);
 
   useEffect(() => {
@@ -156,15 +164,37 @@ export function useChatCanvas({
     [id, toast, setInspector],
   );
 
-  // A tool call location (#126): absolute paths inside the workspace open relative to it.
+  // A tool call location (#126) or Markdown local file link: absolute paths inside the workspace
+  // open relative to it in the Workbench (with optional line jump).
   const workspaceRootForFiles = detail?.lineage.worktree?.path ?? detail?.lineage.workspace_root ?? null;
+  const hasWorkbench = Boolean(detail?.lineage.workspace_root || detail?.lineage.project_id);
   const openLocation = useCallback(
-    (path: string) => {
-      const root = workspaceRootForFiles?.replace(/\/+$/, "");
-      const rel = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
-      void openWorkspaceFileInCanvas(rel);
+    (path: string, line?: number): boolean => {
+      const normalized = path.replace(/\\/g, "/");
+      const root = workspaceRootForFiles?.replace(/\\/g, "/").replace(/\/+$/, "");
+      const isAbs = normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized);
+      let rel: string;
+      if (isAbs) {
+        if (!root || !normalized.startsWith(`${root}/`)) return false;
+        rel = normalized.slice(root.length + 1);
+      } else {
+        rel = normalized.replace(/^\.\//, "");
+      }
+      if (!rel) return false;
+      if (hasWorkbench) {
+        setInspector(false);
+        setCanvasOpen(false);
+        setWorkbenchMode("files");
+        setWorkbenchFileRequest((prev) => ({ path: rel, line, seq: (prev?.seq ?? 0) + 1 }));
+        return true;
+      }
+      if (inferCanvasKindFromPath(rel)) {
+        void openWorkspaceFileInCanvas(rel);
+        return true;
+      }
+      return false;
     },
-    [workspaceRootForFiles, openWorkspaceFileInCanvas],
+    [workspaceRootForFiles, hasWorkbench, setInspector, setWorkbenchMode, openWorkspaceFileInCanvas],
   );
 
   return {
@@ -183,5 +213,6 @@ export function useChatCanvas({
     openCodeInCanvas,
     openWorkspaceFileInCanvas,
     openLocation,
+    workbenchFileRequest,
   };
 }
