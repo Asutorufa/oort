@@ -4,7 +4,7 @@ import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../brand/Icons";
 import { ImageZoomControls, useImageZoom } from "../common/useImageZoom";
 import { useT } from "../../i18n";
-import { imageKey } from "../../lib/markdownImages";
+import { attachmentBaseUrl, imageKey } from "../../lib/markdownImages";
 import { backdrop, dialog, fade, unfold } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 
@@ -144,7 +144,7 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
             onZoomOut={zoom.zoomOut}
             onReset={zoom.reset}
           />
-          <a className="lightbox-btn" href={image.url} download={image.filename ?? "image"} {...(elsewhere && { target: "_blank", rel: "noreferrer noopener" })} aria-label={t("image.download")} title={t("image.download")}>
+          <a className="lightbox-btn" href={attachmentBaseUrl(image.url)} download={image.filename ?? "image"} {...(elsewhere && { target: "_blank", rel: "noreferrer noopener" })} aria-label={t("image.download")} title={t("image.download")}>
             <DownloadIcon size={15} />
             <span>{t("attachment.download")}</span>
           </a>

@@ -29,12 +29,51 @@ export function markdownImages(text: string): MarkdownImage[] {
   });
 }
 
+const ATTACHMENT_HREF = /^\/api\/attachments\/[^/?#]+(?:[?#].*)?$/;
+
+/** Whether `href` points at an attachment hosted by this Oort server. */
+export function isAttachmentHref(href: string | undefined): href is string {
+  return typeof href === "string" && ATTACHMENT_HREF.test(href) && !href.includes("..");
+}
+
+/**
+ * Ensures a same-origin `/api/attachments/<id>` link carries `inline=1` so opening it in a
+ * browser tab previews safe media (images, PDF, audio, video) instead of forcing a download.
+ */
+export function inlineAttachmentHref(href: string): string {
+  if (!isAttachmentHref(href)) return href;
+  const hashAt = href.indexOf("#");
+  const withoutHash = hashAt >= 0 ? href.slice(0, hashAt) : href;
+  const hash = hashAt >= 0 ? href.slice(hashAt) : "";
+  const queryAt = withoutHash.indexOf("?");
+  if (queryAt < 0) return `${withoutHash}?inline=1${hash}`;
+  const path = withoutHash.slice(0, queryAt);
+  const params = new URLSearchParams(withoutHash.slice(queryAt + 1));
+  if (params.get("inline") === "1") return href;
+  params.set("inline", "1");
+  return `${path}?${params.toString()}${hash}`;
+}
+
+/** Strips `inline` query parameter and hash from an attachment URL for deduplication and downloads. */
+export function attachmentBaseUrl(url: string): string {
+  if (!isAttachmentHref(url)) return url;
+  const [withoutHash] = url.split("#", 1);
+  const queryAt = withoutHash.indexOf("?");
+  if (queryAt < 0) return withoutHash;
+  const path = withoutHash.slice(0, queryAt);
+  const params = new URLSearchParams(withoutHash.slice(queryAt + 1));
+  params.delete("inline");
+  const rest = params.toString();
+  return rest ? `${path}?${rest}` : path;
+}
+
 /** Equal for the same address however much of it is escaped: the renderer escapes what it draws. */
 export function imageKey(url: string): string {
+  const normalized = attachmentBaseUrl(url);
   try {
-    return decodeURI(url);
+    return decodeURI(normalized);
   } catch {
-    return url;
+    return normalized;
   }
 }
 

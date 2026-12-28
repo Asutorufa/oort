@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { imageKey, imageName, markdownImages } from "./markdownImages.ts";
+import { attachmentBaseUrl, imageKey, imageName, inlineAttachmentHref, isAttachmentHref, markdownImages } from "./markdownImages.ts";
 
 const urls = (text: string) => markdownImages(text).map((i) => i.url);
 
@@ -48,4 +48,23 @@ test("an image without a description is called like its file", () => {
   assert.equal(imageName({ url: "https://x.test/a%20b.png?w=1", alt: "" }), "a b.png");
   assert.equal(imageName({ url: "a.png", alt: "A" }), "A");
   assert.equal(imageName({ url: "https://x.test/", alt: "" }), undefined);
+});
+
+test("attachment links get inline=1 and normalize consistently", () => {
+  assert.equal(isAttachmentHref("/api/attachments/att_123"), true);
+  assert.equal(isAttachmentHref("/api/attachments/att_123?inline=1"), true);
+  assert.equal(isAttachmentHref("/api/attachments/../secret"), false);
+  assert.equal(isAttachmentHref("/api/attachments/"), false);
+  assert.equal(isAttachmentHref("https://example.com/api/attachments/att_123"), false);
+  assert.equal(isAttachmentHref(undefined), false);
+
+  assert.equal(inlineAttachmentHref("/api/attachments/att_123"), "/api/attachments/att_123?inline=1");
+  assert.equal(inlineAttachmentHref("/api/attachments/att_123?inline=1"), "/api/attachments/att_123?inline=1");
+  assert.equal(inlineAttachmentHref("/api/attachments/att_123?foo=bar"), "/api/attachments/att_123?foo=bar&inline=1");
+  assert.equal(inlineAttachmentHref("/api/attachments/att_123#sec"), "/api/attachments/att_123?inline=1#sec");
+  assert.equal(inlineAttachmentHref("https://example.com/a.png"), "https://example.com/a.png");
+
+  assert.equal(attachmentBaseUrl("/api/attachments/att_123?inline=1"), "/api/attachments/att_123");
+  assert.equal(attachmentBaseUrl("/api/attachments/att_123?inline=1&foo=bar#sec"), "/api/attachments/att_123?foo=bar");
+  assert.equal(imageKey("/api/attachments/att_123"), imageKey("/api/attachments/att_123?inline=1"));
 });
