@@ -665,60 +665,6 @@
   flex-direction: column;
 }
 
-.lib-code-editor {
-  position: relative;
-  flex: 1;
-  min-height: 360px;
-  width: 100%;
-  overflow: hidden;
-  background: var(--bg-canvas);
-}
-
-.lib-code-backdrop,
-.lib-code-textarea {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  padding: 16px 20px;
-  border: none;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  font-family: var(--font-mono);
-  font-size: 13.5px;
-  line-height: 1.65;
-  tab-size: 2;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: break-word;
-  overflow: auto;
-}
-
-.lib-code-backdrop {
-  pointer-events: none;
-  color: var(--text-primary);
-  z-index: 1;
-}
-
-.lib-code-textarea {
-  z-index: 2;
-  resize: none;
-  outline: none;
-  background: transparent;
-  color: var(--text-primary);
-  caret-color: var(--text-primary);
-}
-
-.lib-code-textarea.has-hl {
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-}
-
-.lib-code-textarea.has-hl::placeholder {
-  color: var(--text-muted);
-  -webkit-text-fill-color: var(--text-muted);
-}
-
 .lib-preview-wrap {
   flex: 1;
   min-height: 0;

@@ -29,7 +29,20 @@ import { useT } from "../../i18n";
 import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
 import { loadMermaid } from "../../lib/mermaid";
 import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
-import { LibraryCodeEditor } from "./LibraryCodeEditor";
+import { CodeEditor } from "../../components/workspace/workbench/CodeEditor";
+
+function extForKind(kind: LibraryItemDetail["kind"]): string {
+  switch (kind) {
+    case "html":
+      return "html";
+    case "svg":
+      return "svg";
+    case "mermaid":
+      return "mmd";
+    default:
+      return "md";
+  }
+}
 
 function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
   const dark = mode === "dark";
@@ -575,14 +588,15 @@ export function LibraryStage({
 
       <div className="lib-stage-body">
         {editing ? (
-          <LibraryCodeEditor
-            kind={item.kind}
+          <CodeEditor
+            viewKey={`library:${item.id}`}
+            path={`${item.title || "note"}.${extForKind(item.kind)}`}
             value={content}
-            placeholder={t("lib.contentPlaceholder")}
             onChange={(next) => {
               setContent(next);
               scheduleAutosave(title, next, tagsText);
             }}
+            onSave={() => void flushSave(title, content, tagsText)}
           />
         ) : item.kind === "markdown" ? (
           <div className="lib-preview-wrap markdown">
