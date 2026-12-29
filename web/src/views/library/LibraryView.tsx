@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   errorText,
+  getCachedLibraryItem,
   library,
   LIBRARY_CHANGED,
   type LibraryItemDetail,
@@ -11,8 +12,11 @@ import {
 } from "../../api";
 import { useToast } from "../../components/common/Toast";
 import { navigate } from "../../hooks/useHashRoute";
+import { useMediaQuery } from "../../hooks/useQuoteSelection";
 import { useT } from "../../i18n";
-import { LibraryList } from "./LibraryList";
+import { sideOf, type Side } from "../../lib/pager";
+import { selectedIn, sideOfSelected, slidePane } from "../../lib/paneSlide";
+import { LIBRARY_KINDS, LibraryList } from "./LibraryList";
 import { LibraryNav, type LibraryScope } from "./LibraryNav";
 import { LibraryStage } from "./LibraryStage";
 
@@ -25,6 +29,13 @@ export function LibraryView({
 }) {
   const t = useT();
   const toast = useToast();
+  const isSingleStage = useMediaQuery("(max-width: 960px)");
+  const shellRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLElement>(null);
+  const pendingListSlideRef = useRef<Side | null>(null);
+  const selectSeqRef = useRef(0);
   const [tree, setTree] = useState<LibraryTree | null>(null);
   const [scope, setScope] = useState<LibraryScope>({ mode: "all" });
   const [search, setSearch] = useState("");
@@ -61,12 +72,29 @@ export function LibraryView({
       searchAbortRef.current = ctrl;
       setLoadingList(true);
       try {
+        const applyListUpdate = (change: () => void) => {
+          const slideDir = pendingListSlideRef.current;
+          pendingListSlideRef.current = null;
+          if (!nextCursor && slideDir && listScrollRef.current) {
+            slidePane({
+              pane: () => listScrollRef.current,
+              side: () => slideDir,
+              back: "--bg-canvas",
+              change,
+            });
+          } else {
+            change();
+          }
+        };
+
         if (scope.mode === "recent") {
           const rows = await library.recentCanvases(60);
           if (!ctrl.signal.aborted) {
-            setRecentCanvases(rows);
-            setHasMore(false);
-            setCursor(null);
+            applyListUpdate(() => {
+              setRecentCanvases(rows);
+              setHasMore(false);
+              setCursor(null);
+            });
           }
           return;
         }
@@ -84,9 +112,11 @@ export function LibraryView({
             ctrl.signal,
           );
           if (!ctrl.signal.aborted) {
-            setItems(hits);
-            setHasMore(false);
-            setCursor(null);
+            applyListUpdate(() => {
+              setItems(hits);
+              setHasMore(false);
+              setCursor(null);
+            });
           }
           return;
         }
@@ -103,9 +133,11 @@ export function LibraryView({
           ctrl.signal,
         );
         if (!ctrl.signal.aborted) {
-          setItems((prev) => (nextCursor ? [...prev, ...page.items] : page.items));
-          setCursor(page.next_cursor ?? null);
-          setHasMore(page.has_more);
+          applyListUpdate(() => {
+            setItems((prev) => (nextCursor ? [...prev, ...page.items] : page.items));
+            setCursor(page.next_cursor ?? null);
+            setHasMore(page.has_more);
+          });
         }
       } catch (e) {
         if (!ctrl.signal.aborted) toast(errorText(e), "error");
@@ -147,7 +179,17 @@ export function LibraryView({
     void library
       .getItem(selectedId, ctrl.signal)
       .then((d) => {
-        if (!ctrl.signal.aborted) setDetail(d);
+        if (!ctrl.signal.aborted) {
+          setDetail((prev) =>
+            prev &&
+            prev.id === d.id &&
+            prev.updated_at === d.updated_at &&
+            prev.current_version === d.current_version &&
+            prev.content === d.content
+              ? prev
+              : d,
+          );
+        }
       })
       .catch((e) => {
         if (!ctrl.signal.aborted) toast(errorText(e), "error");
@@ -164,6 +206,33 @@ export function LibraryView({
     return undefined;
   };
 
+  const openDetailWithSlide = (target: LibraryItemDetail, opts?: { resetRecent?: boolean; desktopSide?: Side }) => {
+    const apply = () => {
+      if (opts?.resetRecent && scope.mode === "recent") setScope({ mode: "all" });
+      setSelectedId(target.id);
+      setDetail(target);
+      navigate("library", target.id);
+    };
+    if (isSingleStage) {
+      slidePane({
+        pane: () => shellRef.current,
+        side: () => "right",
+        back: "--bg-canvas",
+        change: apply,
+      });
+    } else if (stageRef.current && opts?.desktopSide) {
+      const side = opts.desktopSide;
+      slidePane({
+        pane: () => stageRef.current,
+        side: () => side,
+        back: "--bg-canvas",
+        change: apply,
+      });
+    } else {
+      apply();
+    }
+  };
+
   const handleNewNote = async () => {
     try {
       const created = await library.createItem({
@@ -172,10 +241,7 @@ export function LibraryView({
         kind: "markdown",
         content: "",
       });
-      if (scope.mode === "recent") setScope({ mode: "all" });
-      setSelectedId(created.id);
-      setDetail(created);
-      navigate("library", created.id);
+      openDetailWithSlide(created, { resetRecent: true, desktopSide: "below" });
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -190,9 +256,7 @@ export function LibraryView({
         kind: "markdown",
         content: "",
       });
-      setSelectedId(created.id);
-      setDetail(created);
-      navigate("library", created.id);
+      openDetailWithSlide(created, { desktopSide: "below" });
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -205,18 +269,63 @@ export function LibraryView({
         canvas_id: entry.canvas_id,
       });
       toast(t("lib.savedToast", { title: saved.title }));
-      setScope({ mode: "all" });
-      setSelectedId(saved.id);
-      setDetail(saved);
-      navigate("library", saved.id);
+      openDetailWithSlide(saved, { resetRecent: true, desktopSide: "right" });
     } catch (e) {
       toast(errorText(e), "error");
     }
   };
 
-  const handleSelectItem = (id: string) => {
-    setSelectedId(id);
-    navigate("library", id);
+  const handleSelectItem = async (id: string) => {
+    if (id === selectedId) return;
+    const prevIdx = selectedId ? items.findIndex((x) => x.id === selectedId) : -1;
+    const nextIdx = items.findIndex((x) => x.id === id);
+    const desktopSide: Side | undefined =
+      prevIdx >= 0 && nextIdx >= 0 ? (nextIdx > prevIdx ? "below" : "above") : undefined;
+
+    const cached = getCachedLibraryItem(id);
+    if (cached) {
+      openDetailWithSlide(cached, { desktopSide });
+      return;
+    }
+
+    const seq = ++selectSeqRef.current;
+    try {
+      const fetched = await library.getItem(id);
+      if (selectSeqRef.current !== seq) return;
+      openDetailWithSlide(fetched, { desktopSide });
+    } catch (e) {
+      if (selectSeqRef.current === seq) toast(errorText(e), "error");
+    }
+  };
+
+  const handleBackMobile = () => {
+    slidePane({
+      pane: () => shellRef.current,
+      side: () => "left",
+      back: "--bg-canvas",
+      change: () => {
+        setSelectedId(null);
+        navigate("library");
+      },
+    });
+  };
+
+  const handleOpenMobileNav = () => {
+    slidePane({
+      pane: () => shellRef.current,
+      side: () => "left",
+      back: "--bg-canvas",
+      change: () => setMobileNavOpen(true),
+    });
+  };
+
+  const handleCloseMobileNav = () => {
+    slidePane({
+      pane: () => shellRef.current,
+      side: () => "right",
+      back: "--bg-canvas",
+      change: () => setMobileNavOpen(false),
+    });
   };
 
   const handleUpdated = (updated: LibraryItemDetail) => {
@@ -225,11 +334,23 @@ export function LibraryView({
   };
 
   const handleDeleted = (id: string) => {
-    setItems((prev) => prev.filter((it) => it.id !== id));
-    if (selectedId === id) {
-      setSelectedId(null);
-      setDetail(null);
-      navigate("library");
+    const clear = () => {
+      setItems((prev) => prev.filter((it) => it.id !== id));
+      if (selectedId === id) {
+        setSelectedId(null);
+        setDetail(null);
+        navigate("library");
+      }
+    };
+    if (isSingleStage && selectedId === id) {
+      slidePane({
+        pane: () => shellRef.current,
+        side: () => "left",
+        back: "--bg-canvas",
+        change: clear,
+      });
+    } else {
+      clear();
     }
   };
 
@@ -292,23 +413,66 @@ export function LibraryView({
     .filter(Boolean)
     .join(" ");
 
+  const handleKindChange = (next: LibraryKind | "") => {
+    if (next === kindFilter) return;
+    const prevIdx = LIBRARY_KINDS.findIndex((k) => k.id === kindFilter);
+    const nextIdx = LIBRARY_KINDS.findIndex((k) => k.id === next);
+    pendingListSlideRef.current = nextIdx > prevIdx ? "right" : "left";
+    setKindFilter(next);
+  };
+
   return (
-    <div className={shellClass}>
+    <div ref={shellRef} className={shellClass}>
       <LibraryNav
+        navRef={navRef}
         tree={tree}
         scope={scope}
-        onSelectScope={(next) => {
-          setScope(next);
-          if (next.mode === "recent") {
-            setSelectedId(null);
+        onSelectScope={(next, trigger) => {
+          const apply = () => {
+            setScope(next);
+            if (next.mode === "recent") {
+              setSelectedId(null);
+            }
+          };
+          if (mobileNavOpen) {
+            pendingListSlideRef.current = null;
+            slidePane({
+              pane: () => shellRef.current,
+              side: () => "right",
+              back: "--bg-canvas",
+              change: () => {
+                setMobileNavOpen(false);
+                apply();
+              },
+            });
+          } else if (navRef.current && listScrollRef.current && (scope.mode === "recent") !== (next.mode === "recent")) {
+            pendingListSlideRef.current = null;
+            slidePane({
+              pane: () => listScrollRef.current,
+              side: sideOfSelected(navRef),
+              back: "--bg-canvas",
+              change: apply,
+            });
+          } else {
+            const curEl = selectedIn(navRef.current);
+            if (curEl && trigger && curEl !== trigger) {
+              const a = curEl.getBoundingClientRect();
+              const b = trigger.getBoundingClientRect();
+              pendingListSlideRef.current = sideOf(
+                { x: a.left + a.width / 2, y: a.top + a.height / 2 },
+                { x: b.left + b.width / 2, y: b.top + b.height / 2 },
+              );
+            }
+            apply();
           }
         }}
         onReloadTree={() => void loadTree()}
         onDropItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}
-        onCloseMobile={mobileNavOpen ? () => setMobileNavOpen(false) : undefined}
+        onCloseMobile={mobileNavOpen ? handleCloseMobileNav : undefined}
       />
 
       <LibraryList
+        listScrollRef={listScrollRef}
         isRecentMode={scope.mode === "recent"}
         scopeLabel={scopeLabel}
         tree={tree}
@@ -320,22 +484,23 @@ export function LibraryView({
         loading={loadingList}
         hasMore={hasMore}
         onSearchChange={setSearch}
-        onKindChange={setKindFilter}
-        onSelectItem={handleSelectItem}
+        onKindChange={handleKindChange}
+        onSelectItem={(id) => void handleSelectItem(id)}
         onNewNote={() => void handleNewNote()}
         onLoadMore={() => cursor && void loadItems(cursor)}
         onPromoteRecent={(entry) => void handlePromoteRecent(entry)}
         onOpenLibraryItem={(id) => {
           setScope({ mode: "all" });
-          handleSelectItem(id);
+          void handleSelectItem(id);
         }}
         onMoveItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}
         onDeleteItems={(ids) => void handleDeleteItems(ids)}
         onOpenMenu={onOpenMenu}
-        onOpenMobileNav={() => setMobileNavOpen(true)}
+        onOpenMobileNav={handleOpenMobileNav}
       />
 
       <LibraryStage
+        stageRef={stageRef}
         item={detail}
         tree={tree}
         navCollapsed={navCollapsed}
@@ -353,10 +518,7 @@ export function LibraryView({
         onDeleted={handleDeleted}
         onMoveItem={(id, sectionId, label) => void handleMoveItems([id], sectionId, label)}
         onAddSubpage={(parent) => void handleAddSubpage(parent)}
-        onBackMobile={() => {
-          setSelectedId(null);
-          navigate("library");
-        }}
+        onBackMobile={handleBackMobile}
       />
     </div>
   );

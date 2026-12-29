@@ -407,7 +407,13 @@ export const presets = {
   sceneUrl: (id: string, version: number) => `/api/presets/${id}/scene?v=${version}`,
 };
 
-export { library, LIBRARY_CHANGED, notifyLibraryChanged, invalidateLibraryCache } from "./library";
+export {
+  library,
+  LIBRARY_CHANGED,
+  notifyLibraryChanged,
+  invalidateLibraryCache,
+  getCachedLibraryItem,
+} from "./library";
 export type {
   LibraryKind,
   LibraryNotebook,

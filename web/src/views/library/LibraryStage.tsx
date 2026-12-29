@@ -1,5 +1,5 @@
-import { AnimatePresence } from "motion/react";
-import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 import {
   errorText,
   library,
@@ -35,6 +35,8 @@ import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
 import { loadMermaid } from "../../lib/mermaid";
+import { fade } from "../../lib/motion";
+import { slidePane } from "../../lib/paneSlide";
 import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
 
 function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
@@ -72,6 +74,7 @@ interface PendingEdit {
 }
 
 interface Props {
+  stageRef?: Ref<HTMLElement>;
   item: LibraryItemDetail | null;
   tree: LibraryTree | null;
   navCollapsed: boolean;
@@ -86,6 +89,7 @@ interface Props {
 }
 
 export function LibraryStage({
+  stageRef,
   item,
   tree,
   navCollapsed,
@@ -120,6 +124,7 @@ export function LibraryStage({
   const [draftTags, setDraftTags] = useState<string[]>([]);
   const [tagDraftInput, setTagDraftInput] = useState("");
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const stageBodyRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef<PendingEdit | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const itemRef = useRef<LibraryItemDetail | null>(item);
@@ -327,7 +332,7 @@ export function LibraryStage({
 
   if (!item) {
     return (
-      <main className="lib-stage">
+      <main ref={stageRef} className="lib-stage">
         <div className="lib-stage-bar">
           <div className="lib-stage-left">
             <button
@@ -367,16 +372,33 @@ export function LibraryStage({
   };
 
   const handleSelectVersion = async (ver: number) => {
+    const prevVer = viewingVersion ?? item.current_version;
+    if (ver === prevVer) return;
+    const side = ver > prevVer ? "above" : "below";
     if (ver === item.current_version) {
-      setViewingVersion(null);
-      setViewingContent(null);
+      slidePane({
+        pane: () => stageBodyRef.current,
+        side: () => side,
+        back: "--bg-canvas",
+        change: () => {
+          setViewingVersion(null);
+          setViewingContent(null);
+        },
+      });
       return;
     }
     try {
       const detail = await library.getVersion(item.id, ver);
-      setViewingVersion(ver);
-      setViewingContent(detail.content);
-      setEditing(false);
+      slidePane({
+        pane: () => stageBodyRef.current,
+        side: () => side,
+        back: "--bg-canvas",
+        change: () => {
+          setViewingVersion(ver);
+          setViewingContent(detail.content);
+          setEditing(false);
+        },
+      });
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -461,7 +483,7 @@ export function LibraryStage({
   };
 
   return (
-    <main className="lib-stage">
+    <main ref={stageRef} className="lib-stage">
       <div className="lib-stage-bar">
         <div className="lib-stage-left">
           <button
@@ -497,28 +519,44 @@ export function LibraryStage({
         </div>
 
         <div className="lib-stage-right">
-          {viewingVersion !== null && viewingVersion !== item.current_version && (
-            <div className="lib-ver-pill">
-              <span>v{viewingVersion}</span>
-              <button
-                type="button"
-                className="btn primary xs"
-                onClick={() => void handleRestoreVersion(viewingVersion)}
+          <AnimatePresence>
+            {viewingVersion !== null && viewingVersion !== item.current_version && (
+              <motion.div
+                key="ver-pill"
+                className="lib-ver-pill"
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={fade}
               >
-                {t("lib.restoreVersion", { version: viewingVersion })}
-              </button>
-              <button
-                type="button"
-                className="btn ghost xs"
-                onClick={() => {
-                  setViewingVersion(null);
-                  setViewingContent(null);
-                }}
-              >
-                {t("lib.backToLatest")}
-              </button>
-            </div>
-          )}
+                <span>v{viewingVersion}</span>
+                <button
+                  type="button"
+                  className="btn primary xs"
+                  onClick={() => void handleRestoreVersion(viewingVersion)}
+                >
+                  {t("lib.restoreVersion", { version: viewingVersion })}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost xs"
+                  onClick={() => {
+                    slidePane({
+                      pane: () => stageBodyRef.current,
+                      side: () => "above",
+                      back: "--bg-canvas",
+                      change: () => {
+                        setViewingVersion(null);
+                        setViewingContent(null);
+                      },
+                    });
+                  }}
+                >
+                  {t("lib.backToLatest")}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {saveStatus === "saving" && <span className="lib-nav-count lib-desktop-only">{t("lib.saving")}</span>}
           {saveStatus === "saved" && <span className="lib-nav-count lib-desktop-only">{t("lib.saved")}</span>}
@@ -530,13 +568,20 @@ export function LibraryStage({
               { value: "edit", label: t("lib.edit") },
             ]}
             onChange={(modeVal) => {
-              if (modeVal === "edit") {
-                setViewingVersion(null);
-                setViewingContent(null);
-                setEditing(true);
-              } else {
-                setEditing(false);
-              }
+              const nextEditing = modeVal === "edit";
+              if (nextEditing === editing) return;
+              slidePane({
+                pane: () => stageBodyRef.current,
+                side: () => (nextEditing ? "right" : "left"),
+                back: "--bg-canvas",
+                change: () => {
+                  if (nextEditing) {
+                    setViewingVersion(null);
+                    setViewingContent(null);
+                  }
+                  setEditing(nextEditing);
+                },
+              });
             }}
             ariaLabel={t("lib.edit")}
           />
@@ -850,7 +895,7 @@ export function LibraryStage({
         </div>
       </div>
 
-      <div className="lib-stage-body">
+      <div ref={stageBodyRef} className="lib-stage-body">
         {editing ? (
           <CodeEditor
             viewKey={`library:${item.id}`}

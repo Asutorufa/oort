@@ -141,6 +141,10 @@ export function invalidateLibraryCache(id?: string) {
   else itemCache.clear();
 }
 
+export function getCachedLibraryItem(id: string): LibraryItemDetail | null {
+  return itemCache.get(id)?.detail ?? null;
+}
+
 function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {

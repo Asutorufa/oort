@@ -1,5 +1,5 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { LibraryItemSummary, LibraryKind, LibraryTree, RecentCanvasEntry } from "../../api";
 import {
@@ -13,14 +13,14 @@ import {
   TrashIcon,
 } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
-import { Popover, SlideSwap } from "../../components/ui";
+import { Collapse, Popover, SlideSwap } from "../../components/ui";
 import { useContextMenu } from "../../components/workspace/workbench/useContextMenu";
 import { useT } from "../../i18n";
-import { grow } from "../../lib/motion";
+import { fade, grow, spring } from "../../lib/motion";
 import { useScopeLook } from "../../theme/ThemeProvider";
 import { DRAG_MIME } from "./LibraryNav";
 
-const KINDS: {
+export const LIBRARY_KINDS: {
   id: LibraryKind | "";
   label: "lib.kind.all" | "lib.kind.markdown" | "lib.kind.html" | "lib.kind.svg" | "lib.kind.mermaid";
 }[] = [
@@ -43,6 +43,7 @@ type CtxState = {
 };
 
 interface Props {
+  listScrollRef?: RefObject<HTMLDivElement | null>;
   isRecentMode: boolean;
   scopeLabel: string;
   tree: LibraryTree | null;
@@ -98,6 +99,7 @@ function formatDate(ts: number): string {
 }
 
 export function LibraryList({
+  listScrollRef,
   isRecentMode,
   scopeLabel,
   tree,
@@ -123,7 +125,8 @@ export function LibraryList({
   const t = useT();
   const reduced = useReducedMotion();
   const look = useScopeLook();
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const localScrollRef = useRef<HTMLDivElement>(null);
+  const scrollRef = listScrollRef ?? localScrollRef;
   const batchMoveBtnRef = useRef<HTMLButtonElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(640);
@@ -219,7 +222,9 @@ export function LibraryList({
           onClick={onOpenMobileNav}
         >
           <FolderIcon size={14} />
-          <span>{scopeLabel}</span>
+          <motion.span key={scopeLabel} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fade}>
+            {scopeLabel}
+          </motion.span>
           <ChevronDown size={13} />
         </button>
         <button
@@ -254,21 +259,29 @@ export function LibraryList({
             </button>
           </div>
 
-          <div className="lib-kind-pills">
-            {KINDS.map((k) => (
-              <button
-                key={k.id || "all"}
-                type="button"
-                className={`lib-kind-pill ${kindFilter === k.id ? "active" : ""}`}
-                onClick={() => onKindChange(k.id)}
-              >
-                {t(k.label)}
-              </button>
-            ))}
-          </div>
+          <LayoutGroup id="lib-kind-pills">
+            <div className="lib-kind-pills" role="tablist">
+              {LIBRARY_KINDS.map((k) => {
+                const active = kindFilter === k.id;
+                return (
+                  <button
+                    key={k.id || "all"}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`lib-kind-pill ${active ? "active" : ""}`}
+                    onClick={() => onKindChange(k.id)}
+                  >
+                    {active && <motion.span layoutId="lib-kind-active" className="lib-kind-pill-bg" transition={spring} />}
+                    <span>{t(k.label)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
 
-          {checkedIds.length > 0 && (
-          <div className="lib-batch-bar">
+          <Collapse open={checkedIds.length > 0}>
+            <div className="lib-batch-bar">
             <span className="lib-batch-count">{t("lib.selectedCount", { count: checkedIds.length })}</span>
             <div className="lib-batch-actions">
               <button
@@ -387,7 +400,7 @@ export function LibraryList({
               </button>
             </div>
           </div>
-        )}
+          </Collapse>
         </div>
       )}
 
@@ -456,6 +469,7 @@ export function LibraryList({
                     key={item.id}
                     type="button"
                     draggable
+                    aria-current={active ? "page" : undefined}
                     className={`lib-item-row ${active ? "active" : ""} ${checked ? "multi-selected" : ""} ${item.parent_id ? "subpage" : ""}`}
                     style={useVirtual ? { height: ROW_HEIGHT - 2 } : undefined}
                     onClick={(e) => handleRowClick(e, item)}

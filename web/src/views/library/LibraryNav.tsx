@@ -1,5 +1,5 @@
-import { AnimatePresence } from "motion/react";
-import { useState } from "react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
+import { useState, type Ref } from "react";
 import { errorText, library, type LibraryTree } from "../../api";
 import {
   ChevronRightIcon,
@@ -15,6 +15,7 @@ import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { Collapse } from "../../components/ui";
 import { useT } from "../../i18n";
+import { glide } from "../../lib/motion";
 
 export type LibraryScope =
   | { mode: "all" }
@@ -28,15 +29,16 @@ const SECTION_COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ec4899", "#3b82f6", "
 export const DRAG_MIME = "application/x-oort-library-items";
 
 interface Props {
+  navRef?: Ref<HTMLElement>;
   tree: LibraryTree | null;
   scope: LibraryScope;
-  onSelectScope: (scope: LibraryScope) => void;
+  onSelectScope: (scope: LibraryScope, trigger?: HTMLElement | null) => void;
   onReloadTree: () => void;
   onDropItems: (itemIds: string[], sectionId: string, sectionLabel: string) => void;
   onCloseMobile?: () => void;
 }
 
-export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropItems, onCloseMobile }: Props) {
+export function LibraryNav({ navRef, tree, scope, onSelectScope, onReloadTree, onDropItems, onCloseMobile }: Props) {
   const t = useT();
   const toast = useToast();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -55,22 +57,19 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
   const isExpanded = (id: string) => expanded[id] !== false;
   const toggleExpanded = (id: string) => setExpanded((prev) => ({ ...prev, [id]: !isExpanded(id) }));
 
-  const pickScope = (next: LibraryScope) => {
-    onSelectScope(next);
-    onCloseMobile?.();
+  const pickScope = (next: LibraryScope, trigger?: HTMLElement | null) => {
+    onSelectScope(next, trigger ?? null);
   };
 
   const handleCreateNotebook = async () => {
+    if (!creatingNb) return;
     const name = newNbName.trim();
-    if (!name) {
-      setCreatingNb(false);
-      return;
-    }
+    setCreatingNb(false);
+    if (!name) return;
     try {
       const color = SECTION_COLORS[(tree?.notebooks.length ?? 0) % SECTION_COLORS.length];
       const created = await library.createNotebook({ name, color });
       setNewNbName("");
-      setCreatingNb(false);
       onReloadTree();
       pickScope({ mode: "notebook", notebookId: created.id });
     } catch (e) {
@@ -79,16 +78,14 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
   };
 
   const handleCreateSection = async (notebookId: string, existingCount: number) => {
+    if (creatingSecFor !== notebookId) return;
     const name = newSecName.trim();
-    if (!name) {
-      setCreatingSecFor(null);
-      return;
-    }
+    setCreatingSecFor(null);
+    if (!name) return;
     try {
       const color = SECTION_COLORS[existingCount % SECTION_COLORS.length];
       const created = await library.createSection({ notebook_id: notebookId, name, color });
       setNewSecName("");
-      setCreatingSecFor(null);
       setExpanded((prev) => ({ ...prev, [notebookId]: true }));
       onReloadTree();
       pickScope({ mode: "section", notebookId, sectionId: created.id });
@@ -171,7 +168,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
   });
 
   return (
-    <aside className="lib-nav" aria-label={t("lib.title")}>
+    <aside ref={navRef} className="lib-nav" aria-label={t("lib.title")}>
       <div className="lib-nav-head">
         <span className="lib-nav-title">{t("lib.title")}</span>
         {onCloseMobile && (
@@ -186,13 +183,16 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
         )}
       </div>
 
+      <LayoutGroup id="lib-nav">
       <div className="lib-nav-scroll">
         <div className="lib-nav-group">
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "all" ? "active" : ""}`}
-            onClick={() => pickScope({ mode: "all" })}
+            aria-current={scope.mode === "all" ? "page" : undefined}
+            onClick={(e) => pickScope({ mode: "all" }, e.currentTarget)}
           >
+            {scope.mode === "all" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
             <LayersIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.all")}</span>
             <span className="lib-nav-count">{tree?.total_items ?? 0}</span>
@@ -201,8 +201,10 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "pinned" ? "active" : ""}`}
-            onClick={() => pickScope({ mode: "pinned" })}
+            aria-current={scope.mode === "pinned" ? "page" : undefined}
+            onClick={(e) => pickScope({ mode: "pinned" }, e.currentTarget)}
           >
+            {scope.mode === "pinned" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
             <PinIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.pinned")}</span>
             <span className="lib-nav-count">{tree?.pinned_items ?? 0}</span>
@@ -211,9 +213,11 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "inbox" ? "active" : ""} ${dragOverSec === inboxSectionId ? "drop-target" : ""}`}
-            onClick={() => pickScope({ mode: "inbox" })}
+            aria-current={scope.mode === "inbox" ? "page" : undefined}
+            onClick={(e) => pickScope({ mode: "inbox" }, e.currentTarget)}
             {...dropHandlers(inboxSectionId, t("lib.view.inbox"))}
           >
+            {scope.mode === "inbox" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
             <FolderIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.inbox")}</span>
             <span className="lib-nav-count">{inboxNb?.item_count ?? 0}</span>
@@ -222,8 +226,10 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "recent" ? "active" : ""}`}
-            onClick={() => pickScope({ mode: "recent" })}
+            aria-current={scope.mode === "recent" ? "page" : undefined}
+            onClick={(e) => pickScope({ mode: "recent" }, e.currentTarget)}
           >
+            {scope.mode === "recent" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
             <LayersIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.recentCanvases")}</span>
             <span className="lib-nav-count">{tree?.recent_canvases_count ?? 0}</span>
@@ -246,10 +252,10 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           </button>
         </div>
 
-        {creatingNb && (
+        <Collapse open={creatingNb}>
           <div className="lib-inline-create">
             <input
-              autoFocus
+              autoFocus={creatingNb}
               value={newNbName}
               placeholder={t("lib.notebookPlaceholder")}
               onChange={(e) => setNewNbName(e.target.value)}
@@ -260,7 +266,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
               onBlur={() => void handleCreateNotebook()}
             />
           </div>
-        )}
+        </Collapse>
 
         <div className="lib-nav-group">
           {userNotebooks.map((nb) => {
@@ -288,12 +294,14 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                     <button
                       type="button"
                       className={`lib-nav-btn ${nbActive ? "active" : ""} ${dragOverSec === `nb:${nb.id}` ? "drop-target" : ""}`}
-                      onClick={() => pickScope({ mode: "notebook", notebookId: nb.id })}
+                      aria-current={nbActive ? "page" : undefined}
+                      onClick={(e) => pickScope({ mode: "notebook", notebookId: nb.id }, e.currentTarget)}
                       onDoubleClick={() => setRenaming({ kind: "notebook", id: nb.id, value: nb.name })}
                       {...(defaultSec
                         ? dropHandlers(defaultSec.id, `${nb.name} / ${defaultSec.name}`, `nb:${nb.id}`)
                         : {})}
                     >
+                      {nbActive && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
                       <span
                         style={{
                           display: "inline-flex",
@@ -373,10 +381,12 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                           <button
                             type="button"
                             className={`lib-nav-btn ${secActive ? "active" : ""} ${dragOverSec === sec.id ? "drop-target" : ""}`}
-                            onClick={() => pickScope({ mode: "section", notebookId: nb.id, sectionId: sec.id })}
+                            aria-current={secActive ? "page" : undefined}
+                            onClick={(e) => pickScope({ mode: "section", notebookId: nb.id, sectionId: sec.id }, e.currentTarget)}
                             onDoubleClick={() => setRenaming({ kind: "section", id: sec.id, value: sec.name })}
                             {...dropHandlers(sec.id, `${nb.name} / ${sec.name}`)}
                           >
+                            {secActive && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
                             <span
                               className="lib-sec-dot"
                               style={{ background: sec.color || nb.color || "var(--accent)" }}
@@ -409,10 +419,10 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                         </div>
                       );
                     })}
-                    {creatingSecFor === nb.id && (
+                    <Collapse open={creatingSecFor === nb.id}>
                       <div className="lib-inline-create">
                         <input
-                          autoFocus
+                          autoFocus={creatingSecFor === nb.id}
                           value={newSecName}
                           placeholder={t("lib.sectionPlaceholder")}
                           onChange={(e) => setNewSecName(e.target.value)}
@@ -423,7 +433,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                           onBlur={() => void handleCreateSection(nb.id, nb.sections.length)}
                         />
                       </div>
-                    )}
+                    </Collapse>
                   </div>
                 </Collapse>
               </div>
@@ -431,6 +441,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           })}
         </div>
       </div>
+      </LayoutGroup>
 
       <AnimatePresence>
         {confirmDelete && (
