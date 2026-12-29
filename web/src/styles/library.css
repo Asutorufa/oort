@@ -2,15 +2,30 @@
 
 .lib-shell {
   display: grid;
-  grid-template-columns: 220px 280px minmax(0, 1fr);
+  grid-template-columns: 210px 268px minmax(0, 1fr);
   height: 100%;
   min-height: 0;
+  min-width: 0;
   background: var(--bg-canvas);
   color: var(--text-primary);
+  transition: grid-template-columns 160ms ease;
 }
 
 .lib-shell.nav-collapsed {
-  grid-template-columns: 0px 280px minmax(0, 1fr);
+  grid-template-columns: 0px 268px minmax(0, 1fr);
+}
+
+.lib-shell.nav-collapsed .lib-nav {
+  border-right: none;
+}
+
+.lib-shell.stage-maximized {
+  grid-template-columns: 0px 0px minmax(0, 1fr);
+}
+
+.lib-shell.stage-maximized .lib-nav,
+.lib-shell.stage-maximized .lib-list-pane {
+  border-right: none;
 }
 
 /* Left nav rail: virtual views + OneNote-style Notebook -> Section tree */
@@ -114,15 +129,19 @@
   gap: 4px;
 }
 
-.lib-nb-row .lib-nb-actions {
+.lib-nb-row .lib-nb-actions,
+.lib-sec-row .lib-nb-actions {
   opacity: 0;
   display: flex;
   gap: 2px;
+  flex-shrink: 0;
   transition: opacity 120ms ease;
 }
 
 .lib-nb-row:hover .lib-nb-actions,
-.lib-sec-row:hover .lib-nb-actions {
+.lib-sec-row:hover .lib-nb-actions,
+.lib-nb-row:focus-within .lib-nb-actions,
+.lib-sec-row:focus-within .lib-nb-actions {
   opacity: 1;
 }
 
@@ -168,7 +187,9 @@
 .lib-list-pane {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
   border-right: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
 }
@@ -224,15 +245,23 @@
 .lib-list-scroll {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 6px;
 }
 
 .lib-item-row {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   gap: 3px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 9px 10px;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -289,6 +318,9 @@
 }
 
 .lib-item-excerpt {
+  display: block;
+  width: 100%;
+  min-width: 0;
   font-size: 12px;
   color: var(--text-muted);
   overflow: hidden;
@@ -299,9 +331,19 @@
 .lib-item-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.lib-item-meta > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .lib-empty {
@@ -331,78 +373,86 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 14px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  flex-wrap: wrap;
-}
-
-.lib-stage-left,
-.lib-stage-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-wrap: nowrap;
   min-width: 0;
 }
 
-.lib-breadcrumb {
-  font-size: 12px;
-  color: var(--text-muted);
+.lib-stage-left {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
+  min-width: 0;
 }
 
-.lib-breadcrumb select {
-  font-size: 12px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-}
-
-.lib-stage-header {
+.lib-stage-right {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 18px 8px;
-  border-bottom: 1px solid var(--border-subtle);
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
-.lib-title-input {
-  width: 100%;
+.lib-title-inline {
+  flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 20px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
   outline: none;
+  padding: 2px 4px;
+  border-radius: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.lib-meta-strip {
+.lib-title-inline:focus {
+  background: var(--bg-surface);
+}
+
+.lib-stage-subbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 12px;
+  gap: 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 11.5px;
   color: var(--text-muted);
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.lib-stage-subbar select {
+  font-size: 11.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  max-width: 170px;
 }
 
 .lib-tags-input {
+  flex: 1;
+  min-width: 120px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
   padding: 2px 6px;
   border-radius: 5px;
-  min-width: 160px;
 }
 
 .lib-tags-input:focus {
   outline: none;
   border-color: var(--border-default);
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
 }
 
 .lib-stage-body {

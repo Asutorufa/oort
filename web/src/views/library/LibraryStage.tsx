@@ -9,10 +9,13 @@ import {
 import {
   ArrowLeftIcon,
   ChatBubbleIcon,
+  MaximizeIcon,
+  MinimizeIcon,
   PencilIcon,
   PinIcon,
   PlusIcon,
   ShareIcon,
+  SidebarIcon,
   TrashIcon,
 } from "../../brand/Icons";
 import { buildCanvasSrcdoc, type CanvasThemeTokens } from "../../components/canvas/srcdoc";
@@ -42,13 +45,28 @@ function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeT
 interface Props {
   item: LibraryItemDetail | null;
   tree: LibraryTree | null;
+  navCollapsed: boolean;
+  maximized: boolean;
+  onToggleNav: () => void;
+  onToggleMaximize: () => void;
   onUpdated: (detail: LibraryItemDetail) => void;
   onDeleted: (id: string) => void;
   onAddSubpage: (parent: LibraryItemDetail) => void;
   onBackMobile: () => void;
 }
 
-export function LibraryStage({ item, tree, onUpdated, onDeleted, onAddSubpage, onBackMobile }: Props) {
+export function LibraryStage({
+  item,
+  tree,
+  navCollapsed,
+  maximized,
+  onToggleNav,
+  onToggleMaximize,
+  onUpdated,
+  onDeleted,
+  onAddSubpage,
+  onBackMobile,
+}: Props) {
   const t = useT();
   const toast = useToast();
   const { mode, theme } = useTheme();
@@ -218,6 +236,30 @@ export function LibraryStage({ item, tree, onUpdated, onDeleted, onAddSubpage, o
   if (!item) {
     return (
       <main className="lib-stage">
+        <div className="lib-stage-bar">
+          <div className="lib-stage-left">
+            <button
+              type="button"
+              className={`btn-icon sm ${navCollapsed ? "on" : ""}`}
+              title={t("lib.toggleNav")}
+              aria-label={t("lib.toggleNav")}
+              onClick={onToggleNav}
+            >
+              <SidebarIcon size={14} />
+            </button>
+          </div>
+          <div className="lib-stage-right">
+            <button
+              type="button"
+              className={`btn-icon sm ${maximized ? "on" : ""}`}
+              title={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
+              aria-label={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
+              onClick={onToggleMaximize}
+            >
+              {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+            </button>
+          </div>
+        </div>
         <div className="lib-empty">{t("lib.emptyStage")}</div>
       </main>
     );
@@ -316,43 +358,26 @@ export function LibraryStage({ item, tree, onUpdated, onDeleted, onAddSubpage, o
             <span>{t("lib.backToList")}</span>
           </button>
 
-          <div className="lib-breadcrumb">
-            <select
-              aria-label={t("lib.moveTo")}
-              value={item.section_id}
-              onChange={(e) => void handleMoveSection(e.target.value)}
-            >
-              {allSections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
+          <button
+            type="button"
+            className={`btn-icon sm ${navCollapsed && !maximized ? "on" : ""}`}
+            title={t("lib.toggleNav")}
+            aria-label={t("lib.toggleNav")}
+            onClick={onToggleNav}
+          >
+            <SidebarIcon size={14} />
+          </button>
 
-            {versions.length > 0 && (
-              <select
-                aria-label={t("lib.versions")}
-                value={viewingVersion ?? item.current_version}
-                onChange={(e) => void handleSelectVersion(Number(e.target.value))}
-              >
-                {versions.map((v) => (
-                  <option key={v.version} value={v.version}>
-                    v{v.version} · {v.author_kind === "agent" ? "AI" : "You"}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {viewingVersion !== null && viewingVersion !== item.current_version && (
-              <button
-                type="button"
-                className="btn primary sm"
-                onClick={() => void handleRestoreVersion(viewingVersion)}
-              >
-                {t("lib.restoreVersion", { version: viewingVersion })}
-              </button>
-            )}
-          </div>
+          <input
+            className="lib-title-inline"
+            value={title}
+            placeholder={t("lib.titlePlaceholder")}
+            onChange={(e) => {
+              const next = e.target.value;
+              setTitle(next);
+              scheduleAutosave(next, content, tagsText);
+            }}
+          />
         </div>
 
         <div className="lib-stage-right">
@@ -372,31 +397,19 @@ export function LibraryStage({ item, tree, onUpdated, onDeleted, onAddSubpage, o
             <span>{editing ? t("lib.preview") : t("lib.edit")}</span>
           </button>
 
-          {!item.parent_id && (
-            <button
-              type="button"
-              className="btn ghost sm"
-              title={t("lib.addSubpage")}
-              onClick={() => onAddSubpage(item)}
-            >
-              <PlusIcon size={13} />
-              <span>{t("lib.addSubpage")}</span>
-            </button>
-          )}
-
           <button
             type="button"
-            className="btn ghost sm"
+            className="btn-icon sm"
             title={t("lib.editInChat")}
+            aria-label={t("lib.editInChat")}
             onClick={handleEditInChat}
           >
-            <ChatBubbleIcon size={13} />
-            <span>{t("lib.editInChat")}</span>
+            <ChatBubbleIcon size={14} />
           </button>
 
           <button
             type="button"
-            className="btn-icon sm"
+            className={`btn-icon sm ${item.pinned ? "on" : ""}`}
             title={item.pinned ? t("lib.unpin") : t("lib.pin")}
             aria-label={item.pinned ? t("lib.unpin") : t("lib.pin")}
             onClick={() => void handleTogglePin()}
@@ -416,6 +429,16 @@ export function LibraryStage({ item, tree, onUpdated, onDeleted, onAddSubpage, o
 
           <button
             type="button"
+            className={`btn-icon sm ${maximized ? "on" : ""}`}
+            title={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
+            aria-label={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
+            onClick={onToggleMaximize}
+          >
+            {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+          </button>
+
+          <button
+            type="button"
             className="btn-icon sm"
             title={t("lib.deleteItem")}
             aria-label={t("lib.deleteItem")}
@@ -426,40 +449,78 @@ export function LibraryStage({ item, tree, onUpdated, onDeleted, onAddSubpage, o
         </div>
       </div>
 
-      <div className="lib-stage-header">
+      <div className="lib-stage-subbar">
+        <select
+          aria-label={t("lib.moveTo")}
+          value={item.section_id}
+          onChange={(e) => void handleMoveSection(e.target.value)}
+        >
+          {allSections.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+
+        {versions.length > 0 && (
+          <select
+            aria-label={t("lib.versions")}
+            value={viewingVersion ?? item.current_version}
+            onChange={(e) => void handleSelectVersion(Number(e.target.value))}
+          >
+            {versions.map((v) => (
+              <option key={v.version} value={v.version}>
+                v{v.version} · {v.author_kind === "agent" ? "AI" : "You"}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {viewingVersion !== null && viewingVersion !== item.current_version && (
+          <button
+            type="button"
+            className="btn primary xs"
+            onClick={() => void handleRestoreVersion(viewingVersion)}
+          >
+            {t("lib.restoreVersion", { version: viewingVersion })}
+          </button>
+        )}
+
+        <span className="lib-kind-badge">{item.kind}</span>
+        <span>{item.updated_by === "agent" ? t("lib.byAgent") : t("lib.byUser")}</span>
+
+        {item.source_session_id && (
+          <button
+            type="button"
+            className="btn ghost xs"
+            onClick={() => navigate("chat", item.source_session_id!)}
+          >
+            {t("lib.openChat")}
+          </button>
+        )}
+
+        {!item.parent_id && (
+          <button
+            type="button"
+            className="btn ghost xs"
+            title={t("lib.addSubpage")}
+            onClick={() => onAddSubpage(item)}
+          >
+            <PlusIcon size={11} />
+            <span>{t("lib.addSubpage")}</span>
+          </button>
+        )}
+
         <input
-          className="lib-title-input"
-          value={title}
-          placeholder={t("lib.titlePlaceholder")}
+          className="lib-tags-input"
+          value={tagsText}
+          placeholder={t("lib.tagsPlaceholder")}
           onChange={(e) => {
             const next = e.target.value;
-            setTitle(next);
-            scheduleAutosave(next, content, tagsText);
+            setTagsText(next);
+            scheduleAutosave(title, content, next);
           }}
         />
-        <div className="lib-meta-strip">
-          <span className="lib-kind-badge">{item.kind}</span>
-          <span>{item.updated_by === "agent" ? t("lib.byAgent") : t("lib.byUser")}</span>
-          {item.source_session_id && (
-            <button
-              type="button"
-              className="btn ghost xs"
-              onClick={() => navigate("chat", item.source_session_id!)}
-            >
-              {t("lib.openChat")}
-            </button>
-          )}
-          <input
-            className="lib-tags-input"
-            value={tagsText}
-            placeholder={t("lib.tagsPlaceholder")}
-            onChange={(e) => {
-              const next = e.target.value;
-              setTagsText(next);
-              scheduleAutosave(title, content, next);
-            }}
-          />
-        </div>
       </div>
 
       <div className="lib-stage-body">

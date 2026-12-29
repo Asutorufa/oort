@@ -61,6 +61,9 @@ export const libraryEn = {
   "lib.byAgent": "Updated by AI",
   "lib.promote": "Save",
   "lib.openInLibrary": "Open",
+  "lib.toggleNav": "Toggle notebooks sidebar",
+  "lib.maximize": "Focus mode (hide sidebars)",
+  "lib.restoreLayout": "Show sidebars",
 } as const;
 
 export type LibraryKey = keyof typeof libraryEn;
@@ -125,6 +128,9 @@ export const libraryJa: Record<LibraryKey, Message> = {
   "lib.byAgent": "AI が更新",
   "lib.promote": "保存",
   "lib.openInLibrary": "開く",
+  "lib.toggleNav": "ノートブック欄を切替",
+  "lib.maximize": "集中モード（サイドバーを隠す）",
+  "lib.restoreLayout": "サイドバーを表示",
 };
 
 export const libraryKo: Record<LibraryKey, Message> = {
@@ -187,4 +193,7 @@ export const libraryKo: Record<LibraryKey, Message> = {
   "lib.byAgent": "AI가 업데이트함",
   "lib.promote": "저장",
   "lib.openInLibrary": "열기",
+  "lib.toggleNav": "노트북 사이드바 토글",
+  "lib.maximize": "집중 모드 (사이드바 숨기기)",
+  "lib.restoreLayout": "사이드바 표시",
 };

@@ -242,6 +242,7 @@ impl LocalTool for ReadLibraryItem {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let id = args
             .get("id")
+            .or_else(|| args.get("item_id"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -387,6 +388,7 @@ impl LocalTool for SaveLibraryItem {
 
         let id = obj
             .get("id")
+            .or_else(|| obj.get("item_id"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
@@ -492,7 +494,19 @@ impl LocalTool for SaveLibraryItem {
             )));
         }
 
-        // Create mode
+        // Create mode: never fall through when update-only fields were provided without `id`.
+        let has_update_only_fields = obj.get("patches").is_some_and(|v| !v.is_null())
+            || obj.get("append").is_some_and(|v| !v.is_null())
+            || obj.get("prepend").is_some_and(|v| !v.is_null())
+            || obj.get("base_version").is_some_and(|v| !v.is_null());
+        if has_update_only_fields {
+            return Err(ToolError::InvalidArguments(
+                "`id` is required when using `patches`, `append`, `prepend`, or `base_version` \
+                 (pass the existing item's `id` to update it in place)"
+                    .into(),
+            ));
+        }
+
         let title = obj
             .get("title")
             .and_then(Value::as_str)
@@ -545,5 +559,103 @@ impl LocalTool for SaveLibraryItem {
             created.summary.notebook_name,
             created.summary.section_name
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oort_storage::SqliteSessionStore;
+
+    fn test_ctx() -> ToolContext {
+        ToolContext {
+            call_id: "call_test".into(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            output: None,
+            prompter: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn save_library_item_patch_updates_in_place_without_title_or_content() {
+        let store: Arc<dyn LibraryStore> = Arc::new(
+            SqliteSessionStore::connect("sqlite::memory:")
+                .await
+                .unwrap(),
+        );
+        let tool = SaveLibraryItem {
+            store: store.clone(),
+            session_id: Some("sess_1".into()),
+            bot_id: None,
+        };
+
+        // 1. Create
+        let created = store
+            .create_library_item(CreateLibraryItemRequest {
+                section_id: None,
+                parent_id: None,
+                title: "Notes".into(),
+                kind: "markdown".into(),
+                content: "line 1\nline 2".into(),
+                pinned: false,
+                tags: vec![],
+                source_session_id: None,
+                source_canvas_id: None,
+                source_bot_id: None,
+                author_kind: "agent".into(),
+                summary: String::new(),
+                state_json: None,
+            })
+            .await
+            .unwrap();
+        let id = created.summary.id.clone();
+
+        // 2. Patch with id + base_version + patches (no title, no content)
+        let out = tool
+            .run(
+                json!({
+                    "id": id,
+                    "base_version": 1,
+                    "patches": [{ "search": "line 2", "replace": "line 2 (patched)" }]
+                }),
+                test_ctx(),
+            )
+            .await
+            .unwrap();
+        assert!(out.content.contains("version=v2"));
+
+        let loaded = store.get_library_item(&id).await.unwrap();
+        assert_eq!(loaded.summary.current_version, 2);
+        assert_eq!(loaded.content, "line 1\nline 2 (patched)");
+
+        // 3. Patch with `item_id` alias also updates in place (v2 -> v3)
+        let out2 = tool
+            .run(
+                json!({
+                    "item_id": id,
+                    "base_version": 2,
+                    "patches": [{ "search": "line 1", "replace": "LINE 1" }]
+                }),
+                test_ctx(),
+            )
+            .await
+            .unwrap();
+        assert!(out2.content.contains("version=v3"));
+
+        // 4. Patch without id must fail with InvalidArguments instead of falling into Create
+        let err = tool
+            .run(
+                json!({
+                    "base_version": 3,
+                    "patches": [{ "search": "LINE 1", "replace": "x" }]
+                }),
+                test_ctx(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("`id` is required"),
+            "unexpected error: {err}"
+        );
     }
 }

@@ -30,6 +30,8 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
   const [loadingList, setLoadingList] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(routeId ?? null);
   const [detail, setDetail] = useState<LibraryItemDetail | null>(null);
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const searchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -224,8 +226,16 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
     }
   };
 
+  const shellClass = [
+    "lib-shell",
+    selectedId ? "has-selection" : "",
+    maximized ? "stage-maximized" : navCollapsed ? "nav-collapsed" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <div className={`lib-shell ${selectedId ? "has-selection" : ""}`}>
+    <div className={shellClass}>
       <LibraryNav
         tree={tree}
         scope={scope}
@@ -262,6 +272,17 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
       <LibraryStage
         item={detail}
         tree={tree}
+        navCollapsed={navCollapsed}
+        maximized={maximized}
+        onToggleNav={() => {
+          if (maximized) {
+            setMaximized(false);
+            setNavCollapsed(false);
+          } else {
+            setNavCollapsed((v) => !v);
+          }
+        }}
+        onToggleMaximize={() => setMaximized((v) => !v)}
         onUpdated={handleUpdated}
         onDeleted={handleDeleted}
         onAddSubpage={(parent) => void handleAddSubpage(parent)}
