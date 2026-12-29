@@ -64,6 +64,7 @@ export const libraryEn = {
   "lib.toggleNav": "Toggle notebooks sidebar",
   "lib.maximize": "Focus mode (hide sidebars)",
   "lib.restoreLayout": "Show sidebars",
+  "lib.more": "More actions",
 } as const;
 
 export type LibraryKey = keyof typeof libraryEn;
@@ -131,6 +132,7 @@ export const libraryJa: Record<LibraryKey, Message> = {
   "lib.toggleNav": "ノートブック欄を切替",
   "lib.maximize": "集中モード（サイドバーを隠す）",
   "lib.restoreLayout": "サイドバーを表示",
+  "lib.more": "その他の操作",
 };
 
 export const libraryKo: Record<LibraryKey, Message> = {
@@ -196,4 +198,5 @@ export const libraryKo: Record<LibraryKey, Message> = {
   "lib.toggleNav": "노트북 사이드바 토글",
   "lib.maximize": "집중 모드 (사이드바 숨기기)",
   "lib.restoreLayout": "사이드바 표시",
+  "lib.more": "더 많은 작업",
 };

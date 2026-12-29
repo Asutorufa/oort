@@ -417,51 +417,94 @@
 .lib-stage-subbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
   padding: 4px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  font-size: 11.5px;
+  background: var(--bg-canvas);
+  font-size: 12px;
   color: var(--text-muted);
-  overflow-x: auto;
-  flex-wrap: nowrap;
   min-width: 0;
+  min-height: 34px;
 }
 
-.lib-stage-subbar > * {
+.lib-subbar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.lib-subbar-left > * {
   flex-shrink: 0;
   white-space: nowrap;
 }
 
-.lib-stage-subbar > .lib-tags-input {
-  flex-shrink: 1;
+.lib-subbar-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border-subtle);
 }
 
-.lib-stage-subbar select {
+.lib-subbar-muted {
   font-size: 11.5px;
-  padding: 2px 6px;
-  border-radius: 5px;
+  color: var(--text-muted);
+}
+
+.lib-subbar-tags {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+.lib-tags-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-muted);
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.lib-tags-trigger:hover {
+  background: var(--bg-hover);
+}
+
+.lib-tag-chip {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  max-width: 170px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.lib-tag-add {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .lib-tags-input {
-  flex: 1;
-  min-width: 120px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
+  width: 200px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   font-size: 11.5px;
-  padding: 2px 6px;
-  border-radius: 5px;
-}
-
-.lib-tags-input:focus {
+  padding: 2px 8px;
+  border-radius: 6px;
   outline: none;
-  border-color: var(--border-default);
-  background: var(--bg-canvas);
 }
 
 .lib-stage-body {

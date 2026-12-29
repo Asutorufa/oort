@@ -9,12 +9,14 @@ import {
 import {
   ArrowLeftIcon,
   ChatBubbleIcon,
+  FolderIcon,
+  HistoryIcon,
   MaximizeIcon,
   MinimizeIcon,
+  MoreIcon,
   PencilIcon,
   PinIcon,
   PlusIcon,
-  ShareIcon,
   SidebarIcon,
   TrashIcon,
 } from "../../brand/Icons";
@@ -22,7 +24,8 @@ import { buildCanvasSrcdoc, type CanvasThemeTokens } from "../../components/canv
 import { Markdown } from "../../components/chat/LazyMarkdown";
 import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
-import { openShare } from "../../components/share/events";
+import { CanvasShare } from "../../components/share/CanvasShare";
+import { Popover, Select } from "../../components/ui";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
@@ -81,6 +84,9 @@ export function LibraryStage({
   const [viewingContent, setViewingContent] = useState<string | null>(null);
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [editingTags, setEditingTags] = useState(false);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
   const dirtyRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const itemRef = useRef<LibraryItemDetail | null>(item);
@@ -204,15 +210,34 @@ export function LibraryStage({
     }, 800);
   };
 
-  const allSections = useMemo(() => {
+  const sectionOptions = useMemo(() => {
     if (!tree) return [];
     return tree.notebooks.flatMap((nb) =>
       nb.sections.map((sec) => ({
-        id: sec.id,
+        value: sec.id,
         label: `${nb.name} / ${sec.name}`,
       })),
     );
   }, [tree]);
+
+  const versionOptions = useMemo(
+    () =>
+      versions.map((v) => ({
+        value: String(v.version),
+        label: `v${v.version}`,
+        description: `${v.author_kind === "agent" ? "AI" : "You"}${v.summary ? ` · ${v.summary}` : ""}`,
+      })),
+    [versions],
+  );
+
+  const parsedTags = useMemo(
+    () =>
+      tagsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [tagsText],
+  );
 
   const initialAppState = useMemo(() => {
     if (!itemStateJson) return undefined;
@@ -323,19 +348,6 @@ export function LibraryStage({
     navigate("chat", "new");
   };
 
-  const handleShare = () => {
-    openShare({
-      type: "link",
-      title: item.title,
-      source: {
-        type: "inline",
-        title: item.title,
-        kind: item.kind,
-        content: activeContent,
-      },
-    });
-  };
-
   const handleDelete = async () => {
     try {
       await library.deleteItem(item.id);
@@ -400,7 +412,7 @@ export function LibraryStage({
 
           <button
             type="button"
-            className="btn-icon sm"
+            className="insp-icon"
             title={t("lib.editInChat")}
             aria-label={t("lib.editInChat")}
             onClick={handleEditInChat}
@@ -410,7 +422,7 @@ export function LibraryStage({
 
           <button
             type="button"
-            className={`btn-icon sm ${item.pinned ? "on" : ""}`}
+            className={`insp-icon ${item.pinned ? "on" : ""}`}
             title={item.pinned ? t("lib.unpin") : t("lib.pin")}
             aria-label={item.pinned ? t("lib.unpin") : t("lib.pin")}
             onClick={() => void handleTogglePin()}
@@ -418,19 +430,20 @@ export function LibraryStage({
             <PinIcon size={14} />
           </button>
 
-          <button
-            type="button"
-            className="btn-icon sm"
-            title={t("share.title")}
-            aria-label={t("share.title")}
-            onClick={handleShare}
-          >
-            <ShareIcon size={14} />
-          </button>
+          <CanvasShare
+            sessionId={item.source_session_id ?? ""}
+            canvasId={item.id}
+            version={viewingVersion ?? item.current_version}
+            inline
+            kind={item.kind}
+            title={item.title}
+            content={activeContent}
+            disabled={!activeContent.trim()}
+          />
 
           <button
             type="button"
-            className={`btn-icon sm ${maximized ? "on" : ""}`}
+            className={`insp-icon ${maximized ? "on" : ""}`}
             title={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
             aria-label={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
             onClick={onToggleMaximize}
@@ -439,89 +452,153 @@ export function LibraryStage({
           </button>
 
           <button
+            ref={moreBtnRef}
             type="button"
-            className="btn-icon sm"
-            title={t("lib.deleteItem")}
-            aria-label={t("lib.deleteItem")}
-            onClick={() => setConfirmDelete(true)}
+            className={`insp-icon ${moreOpen ? "on" : ""}`}
+            title={t("lib.more")}
+            aria-label={t("lib.more")}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((o) => !o)}
           >
-            <TrashIcon size={14} />
+            <MoreIcon size={14} />
           </button>
+          <Popover
+            anchor={moreBtnRef}
+            open={moreOpen}
+            onClose={() => setMoreOpen(false)}
+            placement="bottom"
+            align="end"
+            className="menu-pop"
+            role="menu"
+          >
+            <div className="menu-list">
+              {!item.parent_id && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onAddSubpage(item);
+                  }}
+                >
+                  <span className="menu-item-icon"><PlusIcon size={14} /></span>
+                  <span className="menu-item-label">{t("lib.addSubpage")}</span>
+                </button>
+              )}
+              {item.source_session_id && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    navigate("chat", item.source_session_id!);
+                  }}
+                >
+                  <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
+                  <span className="menu-item-label">{t("lib.openChat")}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item danger"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setConfirmDelete(true);
+                }}
+              >
+                <span className="menu-item-icon"><TrashIcon size={14} /></span>
+                <span className="menu-item-label">{t("lib.deleteItem")}</span>
+              </button>
+            </div>
+          </Popover>
         </div>
       </div>
 
       <div className="lib-stage-subbar">
-        <select
-          aria-label={t("lib.moveTo")}
-          value={item.section_id}
-          onChange={(e) => void handleMoveSection(e.target.value)}
-        >
-          {allSections.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+        <div className="lib-subbar-left">
+          <Select
+            variant="tool"
+            ariaLabel={t("lib.moveTo")}
+            icon={<FolderIcon size={12} />}
+            value={item.section_id}
+            options={sectionOptions}
+            onChange={(v) => void handleMoveSection(v)}
+          />
 
-        {versions.length > 0 && (
-          <select
-            aria-label={t("lib.versions")}
-            value={viewingVersion ?? item.current_version}
-            onChange={(e) => void handleSelectVersion(Number(e.target.value))}
-          >
-            {versions.map((v) => (
-              <option key={v.version} value={v.version}>
-                v{v.version} · {v.author_kind === "agent" ? "AI" : "You"}
-              </option>
-            ))}
-          </select>
-        )}
+          {versionOptions.length > 0 && (
+            <>
+              <span className="lib-subbar-sep" aria-hidden="true" />
+              <Select
+                variant="tool"
+                ariaLabel={t("lib.versions")}
+                icon={<HistoryIcon size={12} />}
+                value={String(viewingVersion ?? item.current_version)}
+                options={versionOptions}
+                onChange={(v) => void handleSelectVersion(Number(v))}
+              />
+            </>
+          )}
 
-        {viewingVersion !== null && viewingVersion !== item.current_version && (
-          <button
-            type="button"
-            className="btn primary xs"
-            onClick={() => void handleRestoreVersion(viewingVersion)}
-          >
-            {t("lib.restoreVersion", { version: viewingVersion })}
-          </button>
-        )}
+          {viewingVersion !== null && viewingVersion !== item.current_version && (
+            <button
+              type="button"
+              className="btn primary xs"
+              onClick={() => void handleRestoreVersion(viewingVersion)}
+            >
+              {t("lib.restoreVersion", { version: viewingVersion })}
+            </button>
+          )}
 
-        <span className="lib-kind-badge">{item.kind}</span>
-        <span>{item.updated_by === "agent" ? t("lib.byAgent") : t("lib.byUser")}</span>
+          <span className="lib-subbar-sep" aria-hidden="true" />
+          <span className="lib-kind-badge">{item.kind}</span>
+          <span className="lib-subbar-muted">
+            {item.updated_by === "agent" ? t("lib.byAgent") : t("lib.byUser")}
+          </span>
+        </div>
 
-        {item.source_session_id && (
-          <button
-            type="button"
-            className="btn ghost xs"
-            onClick={() => navigate("chat", item.source_session_id!)}
-          >
-            {t("lib.openChat")}
-          </button>
-        )}
-
-        {!item.parent_id && (
-          <button
-            type="button"
-            className="btn ghost xs"
-            title={t("lib.addSubpage")}
-            onClick={() => onAddSubpage(item)}
-          >
-            <PlusIcon size={11} />
-            <span>{t("lib.addSubpage")}</span>
-          </button>
-        )}
-
-        <input
-          className="lib-tags-input"
-          value={tagsText}
-          placeholder={t("lib.tagsPlaceholder")}
-          onChange={(e) => {
-            const next = e.target.value;
-            setTagsText(next);
-            scheduleAutosave(title, content, next);
-          }}
-        />
+        <div className="lib-subbar-tags">
+          {editingTags ? (
+            <input
+              autoFocus
+              className="lib-tags-input"
+              value={tagsText}
+              placeholder={t("lib.tagsPlaceholder")}
+              onChange={(e) => {
+                const next = e.target.value;
+                setTagsText(next);
+                scheduleAutosave(title, content, next);
+              }}
+              onBlur={() => setEditingTags(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === "Escape") setEditingTags(false);
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="lib-tags-trigger"
+              title={t("lib.tagsPlaceholder")}
+              onClick={() => setEditingTags(true)}
+            >
+              {parsedTags.length > 0 ? (
+                parsedTags.slice(0, 4).map((tag) => (
+                  <span key={tag} className="lib-tag-chip">
+                    #{tag}
+                  </span>
+                ))
+              ) : (
+                <span className="lib-tag-add">+ tag</span>
+              )}
+              {parsedTags.length > 4 && (
+                <span className="lib-tag-chip">+{parsedTags.length - 4}</span>
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="lib-stage-body">

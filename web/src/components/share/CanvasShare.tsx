@@ -20,7 +20,7 @@ export function CanvasShare({ sessionId, canvasId, version, inline, kind, title,
   const [open, setOpen] = useState(false);
   const { busy, run, copyPng, savePng, copyHtml } = useShareActions();
   const stem = fileStem(title, "canvas");
-  const source: CanvasSource = inline ? { type: "inline", session_id: sessionId, title, kind, content } : { type: "canvas", session_id: sessionId, canvas_id: canvasId, version: version ?? undefined };
+  const source: CanvasSource = inline ? { type: "inline", session_id: sessionId || undefined, title, kind, content } : { type: "canvas", session_id: sessionId, canvas_id: canvasId, version: version ?? undefined };
   // A page is drawn as wide as a desktop shows it, text in a column that is easy to read.
   const draw = () => drawCanvas(source, mode, kind === "html" ? 1200 : 820, theme);
   const pick = (action: () => unknown) => () => {
