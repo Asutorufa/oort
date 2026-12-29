@@ -94,23 +94,26 @@ export function LibraryList({
   const [viewportH, setViewportH] = useState(640);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [lastAnchorId, setLastAnchorId] = useState<string | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; targetIds: string[]; page: "main" | "move" } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    targetIds: string[];
+    page: "main" | "notebooks" | "sections";
+    notebookId?: string;
+  } | null>(null);
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  const [batchMoveNotebookId, setBatchMoveNotebookId] = useState<string | null>(null);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState<string[] | null>(null);
 
   const ordered = useMemo(() => orderWithSubpages(items), [items]);
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
-  const allSections = useMemo(
-    () =>
-      (tree?.notebooks ?? []).flatMap((nb) =>
-        nb.sections.map((sec) => ({
-          id: sec.id,
-          label: `${nb.name} / ${sec.name}`,
-          color: sec.color || nb.color || "var(--accent)",
-        })),
-      ),
-    [tree],
-  );
+  const notebooks = tree?.notebooks ?? [];
+  const ctxNotebook = ctxMenu?.notebookId
+    ? (notebooks.find((n) => n.id === ctxMenu.notebookId) ?? null)
+    : null;
+  const batchNotebook = batchMoveNotebookId
+    ? (notebooks.find((n) => n.id === batchMoveNotebookId) ?? null)
+    : null;
 
   // Close context menu on outside click or Escape.
   useEffect(() => {
@@ -255,21 +258,58 @@ export function LibraryList({
 
         {batchMoveOpen && checkedIds.length > 0 && (
           <div className="lib-batch-move-list">
-            {allSections.map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                className="lib-ctx-item"
-                onClick={() => {
-                  onMoveItems(checkedIds, sec.id, sec.label);
-                  setCheckedIds([]);
-                  setBatchMoveOpen(false);
-                }}
-              >
-                <span className="lib-sec-dot" style={{ background: sec.color }} />
-                <span>{sec.label}</span>
-              </button>
-            ))}
+            {batchNotebook ? (
+              <>
+                <button
+                  type="button"
+                  className="lib-ctx-item lib-ver-back"
+                  onClick={() => setBatchMoveNotebookId(null)}
+                >
+                  <ArrowLeftIcon size={12} />
+                  <span>{batchNotebook.name}</span>
+                </button>
+                <div className="lib-ctx-divider" />
+                {batchNotebook.sections.map((sec) => (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    className="lib-ctx-item"
+                    onClick={() => {
+                      onMoveItems(checkedIds, sec.id, `${batchNotebook.name} / ${sec.name}`);
+                      setCheckedIds([]);
+                      setBatchMoveOpen(false);
+                      setBatchMoveNotebookId(null);
+                    }}
+                  >
+                    <span className="lib-sec-dot" style={{ background: sec.color || batchNotebook.color || "var(--accent)" }} />
+                    <span>{sec.name}</span>
+                  </button>
+                ))}
+              </>
+            ) : (
+              notebooks.map((nb) => (
+                <button
+                  key={nb.id}
+                  type="button"
+                  className="lib-ctx-item"
+                  onClick={() => {
+                    if (nb.sections.length === 1) {
+                      const only = nb.sections[0];
+                      onMoveItems(checkedIds, only.id, nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`);
+                      setCheckedIds([]);
+                      setBatchMoveOpen(false);
+                      setBatchMoveNotebookId(null);
+                    } else {
+                      setBatchMoveNotebookId(nb.id);
+                    }
+                  }}
+                >
+                  <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
+                  <span style={{ flex: 1 }}>{nb.name}</span>
+                  {nb.sections.length > 1 && <ChevronRightIcon size={12} />}
+                </button>
+              ))
+            )}
           </div>
         )}
       </div>
@@ -391,7 +431,7 @@ export function LibraryList({
                 type="button"
                 role="menuitem"
                 className="menu-item"
-                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "move" } : null))}
+                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))}
               >
                 <span className="menu-item-icon"><FolderIcon size={14} /></span>
                 <span className="menu-item-label">
@@ -419,33 +459,83 @@ export function LibraryList({
                 </span>
               </button>
             </div>
-          ) : (
+          ) : ctxMenu.page === "notebooks" ? (
             <div className="menu-list">
               <button
                 type="button"
                 role="menuitem"
                 className="menu-item lib-ver-back"
-                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "main" } : null))}
+                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "main", notebookId: undefined } : null))}
               >
                 <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
                 <span className="menu-item-label">{t("lib.moveTo")}</span>
               </button>
               <div className="lib-ctx-divider" />
               <div className="lib-ctx-sections">
-                {allSections.map((sec) => (
+                {notebooks.map((nb) => (
+                  <button
+                    key={nb.id}
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      if (nb.sections.length === 1) {
+                        const only = nb.sections[0];
+                        onMoveItems(
+                          ctxMenu.targetIds,
+                          only.id,
+                          nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`,
+                        );
+                        setCheckedIds([]);
+                        setCtxMenu(null);
+                      } else {
+                        setCtxMenu((prev) =>
+                          prev ? { ...prev, page: "sections", notebookId: nb.id } : null,
+                        );
+                      }
+                    }}
+                  >
+                    <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
+                    <span className="menu-item-label">{nb.name}</span>
+                    {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="menu-list">
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item lib-ver-back"
+                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))}
+              >
+                <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                <span className="menu-item-label">{ctxNotebook?.name ?? t("lib.notebooks")}</span>
+              </button>
+              <div className="lib-ctx-divider" />
+              <div className="lib-ctx-sections">
+                {(ctxNotebook?.sections ?? []).map((sec) => (
                   <button
                     key={sec.id}
                     type="button"
                     role="menuitem"
                     className="menu-item"
                     onClick={() => {
-                      onMoveItems(ctxMenu.targetIds, sec.id, sec.label);
+                      onMoveItems(
+                        ctxMenu.targetIds,
+                        sec.id,
+                        `${ctxNotebook?.name ?? ""} / ${sec.name}`,
+                      );
                       setCheckedIds([]);
                       setCtxMenu(null);
                     }}
                   >
-                    <span className="lib-sec-dot" style={{ background: sec.color }} />
-                    <span className="menu-item-label">{sec.label}</span>
+                    <span
+                      className="lib-sec-dot"
+                      style={{ background: sec.color || ctxNotebook?.color || "var(--accent)" }}
+                    />
+                    <span className="menu-item-label">{sec.name}</span>
                   </button>
                 ))}
               </div>
