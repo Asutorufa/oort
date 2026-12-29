@@ -33,6 +33,8 @@ import {
   canvasExtension,
   computeLineDiff,
   formatCanvasAnnotation,
+  formatCanvasQuote,
+  formatCanvasSelectionSuggestion,
   formatConsoleFixPrompt,
   type AdhocCanvas,
   type CanvasDocument,
@@ -57,10 +59,9 @@ interface ConsoleEntry {
   message: string;
 }
 
-interface PickedElement {
-  selector: string;
-  snippet: string;
-}
+type AnnotateTarget =
+  | { kind: "element"; selector: string; snippet: string }
+  | { kind: "selection"; text: string };
 
 function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
   const dark = mode === "dark";
@@ -88,6 +89,7 @@ export interface CanvasPaneProps {
   onSelectCanvas: (id: string, version?: number) => void;
   onReloadWorkspaceFile?: (path: string) => Promise<void>;
   onAsk: (prompt: string) => Promise<void>;
+  onQuote?: (text: string) => void;
   onClose: () => void;
   /** On tablet viewports, whether Canvas is expanded to full screen instead of split view. */
   maximized?: boolean;
@@ -104,6 +106,7 @@ export function CanvasPane({
   onSelectCanvas,
   onReloadWorkspaceFile,
   onAsk,
+  onQuote,
   onClose,
   maximized = false,
   onToggleMaximize,
@@ -163,7 +166,7 @@ export function CanvasPane({
   };
   const [viewport, setViewport] = useState<ViewportPreset>("desktop");
   const [pickMode, setPickMode] = useState(false);
-  const [picked, setPicked] = useState<PickedElement | null>(null);
+  const [picked, setPicked] = useState<AnnotateTarget | null>(null);
   const [annotation, setAnnotation] = useState("");
   const [sendingAnnotation, setSendingAnnotation] = useState(false);
 
@@ -312,9 +315,23 @@ export function CanvasPane({
   }, [kind, content, streaming, mode, themeTokens, reactId]);
 
   const handleMarkdownPick = useCallback((p: PickedMarkdownElement) => {
-    setPicked(p);
+    setPicked({ kind: "element", selector: p.selector, snippet: p.snippet });
     setAnnotation("");
   }, []);
+
+  const handleMarkdownSuggest = useCallback((text: string) => {
+    setPicked({ kind: "selection", text });
+    setAnnotation("");
+  }, []);
+
+  const handleMarkdownQuote = useCallback(
+    (text: string) => {
+      if (!onQuote) return;
+      onQuote(formatCanvasQuote(canvasId, versionNum, text));
+      toast(t("wb.quoteToChat"));
+    },
+    [onQuote, canvasId, versionNum, toast, t],
+  );
 
   const srcdoc = useMemo(() => {
     if (streaming || kind === "markdown") return "";
@@ -363,7 +380,7 @@ export function CanvasPane({
       } else if (d.type === "oort:canvas:picked") {
         const selector = typeof d.selector === "string" ? d.selector : "element";
         const snippet = typeof d.snippet === "string" ? d.snippet : "";
-        setPicked({ selector, snippet });
+        setPicked({ kind: "element", selector, snippet });
         setAnnotation("");
       } else if (d.type === "oort:canvas:ask") {
         const prompt = typeof d.prompt === "string" ? d.prompt.trim() : "";
@@ -428,7 +445,10 @@ export function CanvasPane({
     if (!picked || !annotation.trim() || sendingAnnotation) return;
     setSendingAnnotation(true);
     try {
-      const msg = formatCanvasAnnotation(canvasId, versionNum, picked.selector, picked.snippet, annotation);
+      const msg =
+        picked.kind === "selection"
+          ? formatCanvasSelectionSuggestion(canvasId, versionNum, picked.text, annotation)
+          : formatCanvasAnnotation(canvasId, versionNum, picked.selector, picked.snippet, annotation);
       await onAsk(msg);
       clearPicked();
       setPickMode(false);
@@ -777,8 +797,11 @@ export function CanvasPane({
                 <CanvasMarkdownView
                   content={content}
                   pickMode={pickMode && view === "preview"}
-                  hasPicked={picked !== null}
+                  hasPicked={picked?.kind === "element"}
+                  isTouch={isCoarse}
                   onPick={handleMarkdownPick}
+                  onQuote={onQuote ? handleMarkdownQuote : undefined}
+                  onSuggestEdit={handleMarkdownSuggest}
                 />
               ) : (
                 <iframe
@@ -799,10 +822,17 @@ export function CanvasPane({
             </div>
 
             {picked && (
-              <div className="canvas-annotate-popover" role="dialog" aria-label={t("canvas.annotateTitle")}>
+              <div
+                className="canvas-annotate-popover"
+                role="dialog"
+                aria-label={t(picked.kind === "selection" ? "canvas.suggestTitle" : "canvas.annotateTitle")}
+              >
                 <div className="canvas-annotate-head">
-                  <span className="canvas-annotate-target" title={picked.snippet}>
-                    {picked.selector}
+                  <span
+                    className="canvas-annotate-target"
+                    title={picked.kind === "selection" ? picked.text : picked.snippet}
+                  >
+                    {picked.kind === "selection" ? t("canvas.suggestTitle") : picked.selector}
                   </span>
                   <button
                     type="button"
@@ -813,14 +843,18 @@ export function CanvasPane({
                     <XIcon size={13} />
                   </button>
                 </div>
-                {picked.snippet && <code className="canvas-annotate-snippet">{picked.snippet}</code>}
+                {picked.kind === "selection" ? (
+                  <blockquote className="canvas-annotate-quote">{picked.text}</blockquote>
+                ) : (
+                  picked.snippet && <code className="canvas-annotate-snippet">{picked.snippet}</code>
+                )}
                 <textarea
                   autoFocus
                   {...NO_AUTOFILL_PROPS}
                   className="canvas-annotate-input"
                   rows={2}
                   value={annotation}
-                  placeholder={t("canvas.annotatePlaceholder")}
+                  placeholder={t(picked.kind === "selection" ? "canvas.suggestPlaceholder" : "canvas.annotatePlaceholder")}
                   disabled={sendingAnnotation}
                   onChange={(e) => setAnnotation(e.target.value)}
                   onKeyDown={(e) => {

@@ -376,6 +376,28 @@ export function formatCanvasAnnotation(
   return `${header}\n${targetLine}\nInstruction: ${instruction.trim()}`;
 }
 
+/** Formats a quoted passage from a Canvas for the chat composer's quote chips. */
+export function formatCanvasQuote(canvasId: string, version: number | null, selectedText: string): string {
+  const header = version != null ? `[Canvas: ${canvasId} (v${version})]` : `[Canvas: ${canvasId}]`;
+  return `${header}\n${selectedText.trim()}`;
+}
+
+/** Formats a text-selection edit suggestion from a Markdown Canvas sent directly to the Agent. */
+export function formatCanvasSelectionSuggestion(
+  canvasId: string,
+  version: number | null,
+  selectedText: string,
+  instruction: string,
+): string {
+  const header = version != null ? `[Canvas Edit Suggestion: ${canvasId} (v${version})]` : `[Canvas Edit Suggestion: ${canvasId}]`;
+  const quoted = selectedText
+    .trim()
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  return `${header}\nSelected text:\n${quoted}\nInstruction: ${instruction.trim()}`;
+}
+
 /** Formats a "Send to Agent to Fix" message from captured iframe console/runtime errors. */
 export function formatConsoleFixPrompt(
   canvasId: string,

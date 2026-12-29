@@ -3,6 +3,7 @@ import { errorText } from "../../api";
 import { useT } from "../../i18n";
 import { PNG_SCALE, type Picture } from "../../lib/share/capture";
 import { copyPicture, saveBlob } from "../../lib/share/save";
+import { copyText } from "../common";
 import { useToast } from "../common/Toast";
 
 /** Runs one action at a time, names it while it runs and says how it went. */
@@ -38,5 +39,10 @@ export function useShareActions() {
       saveBlob(p.blob, name);
       noteSize(p);
     });
-  return { busy, run, copyPng, savePng };
+  const copyHtml = (getHtml: () => Promise<string>) =>
+    run("copyHtml", async () => {
+      await copyText(await getHtml());
+      toast(t("share.copiedHtml"));
+    });
+  return { busy, run, copyPng, savePng, copyHtml };
 }

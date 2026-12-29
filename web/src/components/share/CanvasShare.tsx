@@ -18,7 +18,7 @@ export function CanvasShare({ sessionId, canvasId, version, inline, kind, title,
   const { mode, theme } = useTheme();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const { busy, run, copyPng, savePng } = useShareActions();
+  const { busy, run, copyPng, savePng, copyHtml } = useShareActions();
   const stem = fileStem(title, "canvas");
   const source: CanvasSource = inline ? { type: "inline", session_id: sessionId, title, kind, content } : { type: "canvas", session_id: sessionId, canvas_id: canvasId, version: version ?? undefined };
   // A page is drawn as wide as a desktop shows it, text in a column that is easy to read.
@@ -50,6 +50,7 @@ export function CanvasShare({ sessionId, canvasId, version, inline, kind, title,
                 if (svg) saveText(svg, `${stem}.svg`, "image/svg+xml");
               }),
             )}
+          {item(<CopyIcon size={14} />, t("share.copyHtml"), () => copyHtml(async () => share.html(await withDiagram(source, kind, mode, theme))))}
           {item(<DownloadIcon size={14} />, t("share.html"), () => run("html", async () => saveText(await share.html(await withDiagram(source, kind, mode, theme)), `${stem}.html`, "text/html")))}
           {kind === "markdown" && item(<DownloadIcon size={14} />, t("share.md"), () => run("md", async () => saveText((await share.canvas(source)).content, `${stem}.md`, "text/markdown")))}
           {!isPrivateSession(sessionId) &&

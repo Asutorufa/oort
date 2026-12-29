@@ -480,6 +480,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.canvas-annotate-quote {
+  margin: 0;
+  padding: 6px 9px;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 84px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.canvas-selection-bar {
+  position: sticky;
+  bottom: 12px;
+  margin: 12px auto 0;
+  width: fit-content;
+  z-index: 6;
+}
 .canvas-annotate-input {
   width: 100%;
   padding: 7px 9px;

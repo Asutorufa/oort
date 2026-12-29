@@ -5,6 +5,8 @@ import {
   computeLineDiff,
   deriveCanvases,
   formatCanvasAnnotation,
+  formatCanvasQuote,
+  formatCanvasSelectionSuggestion,
   formatConsoleFixPrompt,
   inferCanvasKindFromPath,
   RENDER_CANVAS,
@@ -149,6 +151,15 @@ describe("canvas model", () => {
     ]);
     assert.ok(fix.includes("[Canvas Runtime Error: loan-calculator (v2)]"));
     assert.ok(fix.includes("ReferenceError: x is not defined"));
+
+    assert.equal(
+      formatCanvasQuote("report", 3, "Line A\nLine B"),
+      "[Canvas: report (v3)]\nLine A\nLine B",
+    );
+    assert.equal(
+      formatCanvasSelectionSuggestion("report", 3, "Line A\nLine B", "Make this more concise."),
+      "[Canvas Edit Suggestion: report (v3)]\nSelected text:\n> Line A\n> Line B\nInstruction: Make this more concise.",
+    );
   });
 
   it("infers canvas kinds from local file paths", () => {

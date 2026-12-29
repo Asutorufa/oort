@@ -1,4 +1,10 @@
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useT } from "../../i18n";
+import { popover } from "../../lib/motion";
+import { readSelection, type Selected } from "../../lib/selectionMarkdown";
+import { useScopeLook } from "../../theme/ThemeProvider";
 import { Markdown } from "../chat/LazyMarkdown";
 
 export interface PickedMarkdownElement {
@@ -17,6 +23,17 @@ interface OverlayBox {
 }
 
 const TOUCH_DRAG_THRESHOLD = 10;
+const POPOVER_HEIGHT = 36;
+const POPOVER_HALF_WIDTH = 130;
+
+const ownSelectionControl = (target: EventTarget | null) =>
+  target instanceof Element && !!target.closest("[data-selection-ui]");
+
+const keepSelection = {
+  "data-selection-ui": "",
+  onPointerDown: (e: { preventDefault: () => void }) => e.preventDefault(),
+  onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
+};
 
 function buildSelector(el: Element): string {
   let sel = el.tagName.toLowerCase();
@@ -30,23 +47,37 @@ function buildSelector(el: Element): string {
 /**
  * Renders a Markdown Canvas using the same `Markdown` pipeline as chat messages
  * (GFM, KaTeX math, syntax highlighting, and interactive Mermaid diagrams),
- * while preserving Canvas's Point-to-Edit element picker.
+ * with both Point-to-Edit element picking and text-selection Quote / Suggest-edit actions.
  */
 export function CanvasMarkdownView({
   content,
   pickMode,
   hasPicked,
+  isTouch,
   onPick,
+  onQuote,
+  onSuggestEdit,
 }: {
   content: string;
   pickMode: boolean;
   hasPicked: boolean;
+  isTouch: boolean;
   onPick: (picked: PickedMarkdownElement) => void;
+  onQuote?: (selectedText: string) => void;
+  onSuggestEdit: (selectedText: string) => void;
 }) {
+  const t = useT();
+  const look = useScopeLook();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const lockedRef = useRef<Element | null>(null);
   const [overlay, setOverlay] = useState<OverlayBox | null>(null);
+  const [selected, setSelected] = useState<Selected | null>(null);
+
+  const clearSelection = useCallback(() => {
+    window.getSelection()?.removeAllRanges();
+    setSelected(null);
+  }, []);
 
   const isPickable = useCallback((el: Element | null): el is Element => {
     const article = articleRef.current;
@@ -83,6 +114,82 @@ export function CanvasMarkdownView({
       if (!pickMode) setOverlay(null);
     }
   }, [pickMode, hasPicked]);
+
+  // Track text selection inside the rendered Markdown when not in pick mode.
+  useEffect(() => {
+    if (pickMode) {
+      setSelected(null);
+      return;
+    }
+    let down = false;
+    let timer: number | undefined;
+    let shown = false;
+
+    const onMove = () => shown && schedule(0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !shown) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setShown(false);
+      clearSelection();
+    };
+    const setShown = (next: boolean) => {
+      if (next === shown) return;
+      shown = next;
+      if (shown) {
+        document.addEventListener("scroll", onMove, { capture: true, passive: true });
+        window.addEventListener("resize", onMove);
+        window.addEventListener("keydown", onKey, true);
+      } else {
+        document.removeEventListener("scroll", onMove, true);
+        window.removeEventListener("resize", onMove);
+        window.removeEventListener("keydown", onKey, true);
+      }
+    };
+    const read = () => {
+      const container = containerRef.current;
+      let next = container ? readSelection(container) : null;
+      if (next && container && !isTouch) {
+        const view = container.getBoundingClientRect();
+        if (next.rect.bottom < view.top || next.rect.top > view.bottom) next = null;
+      }
+      setShown(next !== null);
+      setSelected(next);
+    };
+    const schedule = (ms: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(read, ms);
+    };
+    const onChange = () => {
+      if (isTouch) schedule(200);
+      else if (!down) schedule(80);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (isTouch || e.button !== 0 || ownSelectionControl(e.target)) return;
+      down = true;
+      window.clearTimeout(timer);
+      setShown(false);
+      setSelected(null);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (isTouch || ownSelectionControl(e.target)) return;
+      down = false;
+      schedule(0);
+    };
+
+    document.addEventListener("selectionchange", onChange);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onUp, true);
+    return () => {
+      window.clearTimeout(timer);
+      setShown(false);
+      document.removeEventListener("selectionchange", onChange);
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onUp, true);
+    };
+  }, [pickMode, isTouch, clearSelection]);
 
   // Point-to-Edit capture listeners on the markdown container.
   useEffect(() => {
@@ -199,14 +306,103 @@ export function CanvasMarkdownView({
     };
   }, [pickMode, computeOverlay, isPickable, onPick]);
 
+  let popStyle: { left?: number; top?: number } = {};
+  let popBelow = false;
+  if (selected && !isTouch) {
+    const { rect } = selected;
+    popBelow = rect.top < POPOVER_HEIGHT + 56;
+    const middle = Math.min(
+      Math.max(rect.left + rect.width / 2, POPOVER_HALF_WIDTH),
+      window.innerWidth - POPOVER_HALF_WIDTH,
+    );
+    popStyle = { left: middle, top: popBelow ? rect.bottom + 8 : rect.top - POPOVER_HEIGHT - 8 };
+  }
+
+  const actionButtons = selected && (
+    <>
+      <button
+        type="button"
+        className="primary-action"
+        onClick={() => {
+          const text = selected.text;
+          clearSelection();
+          onSuggestEdit(text);
+        }}
+      >
+        {t("canvas.suggestEdit")}
+      </button>
+      {onQuote && (
+        <button
+          type="button"
+          onClick={() => {
+            const text = selected.text;
+            clearSelection();
+            onQuote(text);
+          }}
+        >
+          {t("quote.quote")}
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div
       ref={containerRef}
       className={`canvas-markdown-view${pickMode ? " pick-mode" : ""}`}
     >
-      <article ref={articleRef} className="canvas-markdown-article">
+      <article
+        ref={articleRef}
+        className="canvas-markdown-article"
+        data-quote-message=""
+        data-quote-content=""
+      >
         <Markdown text={content} />
       </article>
+
+      {!isTouch &&
+        createPortal(
+          <AnimatePresence>
+            {selected && (
+              <div className="selection-anchor" style={popStyle}>
+                <motion.div
+                  className="selection-pop"
+                  {...look}
+                  role="toolbar"
+                  aria-label={t("quote.actions")}
+                  variants={popover(popBelow ? "top" : "bottom")}
+                  initial="hidden"
+                  animate="shown"
+                  exit="exit"
+                  {...keepSelection}
+                >
+                  {actionButtons}
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
+
+      {isTouch && (
+        <AnimatePresence>
+          {selected && (
+            <motion.div
+              className="selection-bar canvas-selection-bar"
+              role="toolbar"
+              aria-label={t("quote.actions")}
+              variants={popover("bottom")}
+              initial="hidden"
+              animate="shown"
+              exit="exit"
+              {...keepSelection}
+            >
+              {actionButtons}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
+
       {pickMode && overlay && (
         <>
           <div

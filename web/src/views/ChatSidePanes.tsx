@@ -300,6 +300,7 @@ export function ChatSidePanes({
               onSelectCanvas={openCanvasDoc}
               onReloadWorkspaceFile={openWorkspaceFileInCanvas}
               onAsk={(prompt) => send({ type: "steer", text: prompt })}
+              onQuote={takesInput ? addQuote : undefined}
               onClose={closeCanvas}
               maximized={isTablet && canvasMaximized}
               onToggleMaximize={isTablet ? () => setCanvasMaximized((m) => !m) : undefined}
