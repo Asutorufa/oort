@@ -3,13 +3,11 @@ import {
   errorText,
   library,
   type LibraryItemDetail,
-  type LibraryTree,
   type LibraryVersionMeta,
 } from "../../api";
 import {
   ArrowLeftIcon,
   ChatBubbleIcon,
-  FolderIcon,
   HistoryIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -48,7 +46,6 @@ function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeT
 
 interface Props {
   item: LibraryItemDetail | null;
-  tree: LibraryTree | null;
   navCollapsed: boolean;
   maximized: boolean;
   onToggleNav: () => void;
@@ -61,7 +58,6 @@ interface Props {
 
 export function LibraryStage({
   item,
-  tree,
   navCollapsed,
   maximized,
   onToggleNav,
@@ -210,16 +206,6 @@ export function LibraryStage({
     }, 800);
   };
 
-  const sectionOptions = useMemo(() => {
-    if (!tree) return [];
-    return tree.notebooks.flatMap((nb) =>
-      nb.sections.map((sec) => ({
-        value: sec.id,
-        label: `${nb.name} / ${sec.name}`,
-      })),
-    );
-  }, [tree]);
-
   const versionOptions = useMemo(
     () =>
       versions.map((v) => ({
@@ -290,15 +276,6 @@ export function LibraryStage({
       </main>
     );
   }
-
-  const handleMoveSection = async (sectionId: string) => {
-    try {
-      const updated = await library.updateItem(item.id, { section_id: sectionId });
-      onUpdated(updated);
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
 
   const handleTogglePin = async () => {
     try {
@@ -520,14 +497,9 @@ export function LibraryStage({
 
       <div className="lib-stage-subbar">
         <div className="lib-subbar-left">
-          <Select
-            variant="tool"
-            ariaLabel={t("lib.moveTo")}
-            icon={<FolderIcon size={12} />}
-            value={item.section_id}
-            options={sectionOptions}
-            onChange={(v) => void handleMoveSection(v)}
-          />
+          <span className="lib-subbar-path">
+            {item.notebook_name} / {item.section_name}
+          </span>
 
           {versionOptions.length > 0 && (
             <>

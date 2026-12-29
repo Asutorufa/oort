@@ -226,6 +226,36 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
     }
   };
 
+  const handleMoveItems = async (itemIds: string[], sectionId: string, sectionLabel: string) => {
+    try {
+      const results = await Promise.all(itemIds.map((id) => library.updateItem(id, { section_id: sectionId })));
+      if (detail && itemIds.includes(detail.id)) {
+        const updated = results.find((r) => r.id === detail.id);
+        if (updated) setDetail(updated);
+      }
+      toast(t("lib.movedToast", { count: itemIds.length, section: sectionLabel }));
+      void loadTree();
+      void loadItems(null);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const handleDeleteItems = async (itemIds: string[]) => {
+    try {
+      await Promise.all(itemIds.map((id) => library.deleteItem(id)));
+      setItems((prev) => prev.filter((it) => !itemIds.includes(it.id)));
+      if (selectedId && itemIds.includes(selectedId)) {
+        setSelectedId(null);
+        setDetail(null);
+        navigate("library");
+      }
+      void loadTree();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
   const shellClass = [
     "lib-shell",
     selectedId ? "has-selection" : "",
@@ -246,10 +276,12 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
           }
         }}
         onReloadTree={() => void loadTree()}
+        onDropItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}
       />
 
       <LibraryList
         isRecentMode={scope.mode === "recent"}
+        tree={tree}
         items={items}
         recentCanvases={recentCanvases}
         selectedId={selectedId}
@@ -267,11 +299,12 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
           setScope({ mode: "all" });
           handleSelectItem(id);
         }}
+        onMoveItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}
+        onDeleteItems={(ids) => void handleDeleteItems(ids)}
       />
 
       <LibraryStage
         item={detail}
-        tree={tree}
         navCollapsed={navCollapsed}
         maximized={maximized}
         onToggleNav={() => {

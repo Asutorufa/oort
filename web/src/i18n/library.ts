@@ -65,6 +65,11 @@ export const libraryEn = {
   "lib.maximize": "Focus mode (hide sidebars)",
   "lib.restoreLayout": "Show sidebars",
   "lib.more": "More actions",
+  "lib.selectedCount": "{{count}} selected",
+  "lib.clearSelection": "Clear",
+  "lib.movedToast": { one: "Moved 1 item to {{section}}", other: "Moved {{count}} items to {{section}}" },
+  "lib.deleteSelected": "Delete selected ({{count}})",
+  "lib.deleteSelectedConfirm": "Delete {{count}} selected items and their version history? This cannot be undone.",
 } as const;
 
 export type LibraryKey = keyof typeof libraryEn;
@@ -133,6 +138,11 @@ export const libraryJa: Record<LibraryKey, Message> = {
   "lib.maximize": "集中モード（サイドバーを隠す）",
   "lib.restoreLayout": "サイドバーを表示",
   "lib.more": "その他の操作",
+  "lib.selectedCount": "{{count}} 件選択中",
+  "lib.clearSelection": "解除",
+  "lib.movedToast": { other: "{{count}} 件を「{{section}}」へ移動しました" },
+  "lib.deleteSelected": "選択項目を削除 ({{count}})",
+  "lib.deleteSelectedConfirm": "選択した {{count}} 件とその履歴を削除しますか？元に戻せません。",
 };
 
 export const libraryKo: Record<LibraryKey, Message> = {
@@ -199,4 +209,9 @@ export const libraryKo: Record<LibraryKey, Message> = {
   "lib.maximize": "집중 모드 (사이드바 숨기기)",
   "lib.restoreLayout": "사이드바 표시",
   "lib.more": "더 많은 작업",
+  "lib.selectedCount": "{{count}}개 선택됨",
+  "lib.clearSelection": "해제",
+  "lib.movedToast": { other: "{{count}}개 항목을 '{{section}}'으로 이동했습니다" },
+  "lib.deleteSelected": "선택 항목 삭제 ({{count}})",
+  "lib.deleteSelectedConfirm": "선택한 {{count}}개 항목과 버전 기록을 삭제할까요? 되돌릴 수 없습니다.",
 };

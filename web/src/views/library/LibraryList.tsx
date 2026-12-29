@@ -1,7 +1,9 @@
-import { useMemo, useRef, useState } from "react";
-import type { LibraryItemSummary, LibraryKind, RecentCanvasEntry } from "../../api";
-import { PinIcon, PlusIcon } from "../../brand/Icons";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { LibraryItemSummary, LibraryKind, LibraryTree, RecentCanvasEntry } from "../../api";
+import { FolderIcon, PinIcon, PlusIcon, TrashIcon } from "../../brand/Icons";
+import { ConfirmModal } from "../../components/common";
 import { useT } from "../../i18n";
+import { DRAG_MIME } from "./LibraryNav";
 
 const KINDS: { id: LibraryKind | ""; label: "lib.kind.all" | "lib.kind.markdown" | "lib.kind.html" | "lib.kind.svg" | "lib.kind.mermaid" }[] = [
   { id: "", label: "lib.kind.all" },
@@ -16,6 +18,7 @@ const OVERSCAN = 8;
 
 interface Props {
   isRecentMode: boolean;
+  tree: LibraryTree | null;
   items: LibraryItemSummary[];
   recentCanvases: RecentCanvasEntry[];
   selectedId: string | null;
@@ -30,6 +33,8 @@ interface Props {
   onLoadMore: () => void;
   onPromoteRecent: (entry: RecentCanvasEntry) => void;
   onOpenLibraryItem: (id: string) => void;
+  onMoveItems: (itemIds: string[], sectionId: string, sectionLabel: string) => void;
+  onDeleteItems: (itemIds: string[]) => void;
 }
 
 /** Order items so 1-level sub-pages appear right below their parent when both are loaded. */
@@ -65,6 +70,7 @@ function formatDate(ts: number): string {
 
 export function LibraryList({
   isRecentMode,
+  tree,
   items,
   recentCanvases,
   selectedId,
@@ -79,13 +85,95 @@ export function LibraryList({
   onLoadMore,
   onPromoteRecent,
   onOpenLibraryItem,
+  onMoveItems,
+  onDeleteItems,
 }: Props) {
   const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(640);
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [lastAnchorId, setLastAnchorId] = useState<string | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; targetIds: string[] } | null>(null);
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState<string[] | null>(null);
 
   const ordered = useMemo(() => orderWithSubpages(items), [items]);
+  const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
+  const allSections = useMemo(
+    () =>
+      (tree?.notebooks ?? []).flatMap((nb) =>
+        nb.sections.map((sec) => ({
+          id: sec.id,
+          label: `${nb.name} / ${sec.name}`,
+          color: sec.color || nb.color || "var(--accent)",
+        })),
+      ),
+    [tree],
+  );
+
+  // Close context menu on outside click or Escape.
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxMenu]);
+
+  // Clear stale checked ids when items list changes.
+  useEffect(() => {
+    const valid = new Set(items.map((i) => i.id));
+    setCheckedIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [items]);
+
+  const handleRowClick = (e: React.MouseEvent, item: LibraryItemSummary) => {
+    if (e.shiftKey && lastAnchorId) {
+      e.preventDefault();
+      const a = ordered.findIndex((x) => x.id === lastAnchorId);
+      const b = ordered.findIndex((x) => x.id === item.id);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        const range = ordered.slice(lo, hi + 1).map((x) => x.id);
+        setCheckedIds((prev) => Array.from(new Set([...prev, ...range])));
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey) {
+      e.preventDefault();
+      setCheckedIds((prev) =>
+        prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id],
+      );
+      setLastAnchorId(item.id);
+      return;
+    }
+    setCheckedIds([]);
+    setLastAnchorId(item.id);
+    onSelectItem(item.id);
+  };
+
+  const handleRowContextMenu = (e: React.MouseEvent, item: LibraryItemSummary) => {
+    e.preventDefault();
+    const targetIds = checkedSet.has(item.id) ? checkedIds : [item.id];
+    const x = Math.min(e.clientX, window.innerWidth - 230);
+    const y = Math.min(e.clientY, window.innerHeight - 260);
+    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), targetIds });
+  };
+
+  const handleDragStart = (e: React.DragEvent, item: LibraryItemSummary) => {
+    const dragIds = checkedSet.has(item.id) ? checkedIds : [item.id];
+    e.dataTransfer.setData(DRAG_MIME, JSON.stringify(dragIds));
+    e.dataTransfer.effectAllowed = "move";
+  };
   const useVirtual = ordered.length > 80;
   const startIdx = useVirtual ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN) : 0;
   const endIdx = useVirtual
@@ -127,6 +215,59 @@ export function LibraryList({
                 onClick={() => onKindChange(k.id)}
               >
                 {t(k.label)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!isRecentMode && checkedIds.length > 0 && (
+          <div className="lib-batch-bar">
+            <span className="lib-batch-count">{t("lib.selectedCount", { count: checkedIds.length })}</span>
+            <div className="lib-batch-actions">
+              <button
+                type="button"
+                className="btn ghost xs"
+                onClick={() => setBatchMoveOpen((o) => !o)}
+              >
+                <FolderIcon size={12} />
+                <span>{t("lib.moveTo")}</span>
+              </button>
+              <button
+                type="button"
+                className="btn ghost xs"
+                onClick={() => setConfirmBatchDelete(checkedIds)}
+              >
+                <TrashIcon size={12} />
+              </button>
+              <button
+                type="button"
+                className="btn ghost xs"
+                onClick={() => {
+                  setCheckedIds([]);
+                  setBatchMoveOpen(false);
+                }}
+              >
+                {t("lib.clearSelection")}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {batchMoveOpen && checkedIds.length > 0 && (
+          <div className="lib-batch-move-list">
+            {allSections.map((sec) => (
+              <button
+                key={sec.id}
+                type="button"
+                className="lib-ctx-item"
+                onClick={() => {
+                  onMoveItems(checkedIds, sec.id, sec.label);
+                  setCheckedIds([]);
+                  setBatchMoveOpen(false);
+                }}
+              >
+                <span className="lib-sec-dot" style={{ background: sec.color }} />
+                <span>{sec.label}</span>
               </button>
             ))}
           </div>
@@ -192,13 +333,17 @@ export function LibraryList({
             <div style={useVirtual ? { transform: `translateY(${startIdx * ROW_HEIGHT}px)` } : undefined}>
               {visible.map((item) => {
                 const active = item.id === selectedId;
+                const checked = checkedSet.has(item.id);
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className={`lib-item-row ${active ? "active" : ""} ${item.parent_id ? "subpage" : ""}`}
+                    draggable
+                    className={`lib-item-row ${active ? "active" : ""} ${checked ? "multi-selected" : ""} ${item.parent_id ? "subpage" : ""}`}
                     style={useVirtual ? { height: ROW_HEIGHT - 2 } : undefined}
-                    onClick={() => onSelectItem(item.id)}
+                    onClick={(e) => handleRowClick(e, item)}
+                    onContextMenu={(e) => handleRowContextMenu(e, item)}
+                    onDragStart={(e) => handleDragStart(e, item)}
                   >
                     <div className="lib-item-top">
                       {item.pinned && <PinIcon size={11} />}
@@ -232,6 +377,73 @@ export function LibraryList({
           </div>
         )}
       </div>
+
+      {ctxMenu && (
+        <div
+          className="lib-ctx-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="lib-ctx-heading">
+            {t("lib.moveTo")}
+            {ctxMenu.targetIds.length > 1 ? ` (${ctxMenu.targetIds.length})` : ""}
+          </div>
+          <div className="lib-ctx-sections">
+            {allSections.map((sec) => (
+              <button
+                key={sec.id}
+                type="button"
+                role="menuitem"
+                className="lib-ctx-item"
+                onClick={() => {
+                  onMoveItems(ctxMenu.targetIds, sec.id, sec.label);
+                  setCheckedIds([]);
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="lib-sec-dot" style={{ background: sec.color }} />
+                <span>{sec.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="lib-ctx-divider" />
+          <button
+            type="button"
+            role="menuitem"
+            className="lib-ctx-item danger"
+            onClick={() => {
+              const ids = ctxMenu.targetIds;
+              setCtxMenu(null);
+              setConfirmBatchDelete(ids);
+            }}
+          >
+            <TrashIcon size={13} />
+            <span>
+              {ctxMenu.targetIds.length > 1
+                ? t("lib.deleteSelected", { count: ctxMenu.targetIds.length })
+                : t("lib.deleteItem")}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {confirmBatchDelete && (
+        <ConfirmModal
+          title={t("lib.deleteItem")}
+          body={t("lib.deleteSelectedConfirm", { count: confirmBatchDelete.length })}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
+          danger
+          onConfirm={() => {
+            const ids = confirmBatchDelete;
+            setConfirmBatchDelete(null);
+            setCheckedIds([]);
+            onDeleteItems(ids);
+          }}
+          onClose={() => setConfirmBatchDelete(null)}
+        />
+      )}
     </section>
   );
 }

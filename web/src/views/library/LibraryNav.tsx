@@ -14,18 +14,21 @@ export type LibraryScope =
   | { mode: "section"; notebookId: string; sectionId: string };
 
 const SECTION_COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ec4899", "#3b82f6", "#8b5cf6", "#14b8a6"];
+export const DRAG_MIME = "application/x-oort-library-items";
 
 interface Props {
   tree: LibraryTree | null;
   scope: LibraryScope;
   onSelectScope: (scope: LibraryScope) => void;
   onReloadTree: () => void;
+  onDropItems: (itemIds: string[], sectionId: string, sectionLabel: string) => void;
 }
 
-export function LibraryNav({ tree, scope, onSelectScope, onReloadTree }: Props) {
+export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropItems }: Props) {
   const t = useT();
   const toast = useToast();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [dragOverSec, setDragOverSec] = useState<string | null>(null);
   const [creatingNb, setCreatingNb] = useState(false);
   const [newNbName, setNewNbName] = useState("");
   const [creatingSecFor, setCreatingSecFor] = useState<string | null>(null);
@@ -100,7 +103,34 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree }: Props) 
   };
 
   const inboxNb = tree?.notebooks.find((n) => n.is_inbox);
+  const inboxSectionId = inboxNb?.sections[0]?.id ?? "inbox-general";
   const userNotebooks = (tree?.notebooks ?? []).filter((n) => !n.is_inbox);
+
+  const dropHandlers = (sectionId: string, label: string) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (dragOverSec !== sectionId) setDragOverSec(sectionId);
+    },
+    onDragLeave: () => {
+      if (dragOverSec === sectionId) setDragOverSec(null);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setDragOverSec(null);
+      const raw = e.dataTransfer.getData(DRAG_MIME);
+      if (!raw) return;
+      try {
+        const ids = JSON.parse(raw) as string[];
+        if (Array.isArray(ids) && ids.length > 0) {
+          onDropItems(ids, sectionId, label);
+        }
+      } catch {
+        // ignore invalid payload
+      }
+    },
+  });
 
   return (
     <aside className="lib-nav" aria-label={t("lib.title")}>
@@ -132,8 +162,9 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree }: Props) 
 
           <button
             type="button"
-            className={`lib-nav-btn ${scope.mode === "inbox" ? "active" : ""}`}
+            className={`lib-nav-btn ${scope.mode === "inbox" ? "active" : ""} ${dragOverSec === inboxSectionId ? "drop-target" : ""}`}
             onClick={() => onSelectScope({ mode: "inbox" })}
+            {...dropHandlers(inboxSectionId, t("lib.view.inbox"))}
           >
             <FolderIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.inbox")}</span>
@@ -246,8 +277,9 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree }: Props) 
                         <div key={sec.id} className="lib-sec-row">
                           <button
                             type="button"
-                            className={`lib-nav-btn ${secActive ? "active" : ""}`}
+                            className={`lib-nav-btn ${secActive ? "active" : ""} ${dragOverSec === sec.id ? "drop-target" : ""}`}
                             onClick={() => onSelectScope({ mode: "section", notebookId: nb.id, sectionId: sec.id })}
+                            {...dropHandlers(sec.id, `${nb.name} / ${sec.name}`)}
                           >
                             <span
                               className="lib-sec-dot"
