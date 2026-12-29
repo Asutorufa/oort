@@ -529,6 +529,23 @@ pub async fn render_mentions_multi_root_with_sessions(
     }
 
     for norm in non_session_paths {
+        if let Some(lib_ref) = norm
+            .strip_prefix('@')
+            .unwrap_or(&norm)
+            .strip_prefix("library:")
+            .or_else(|| {
+                norm.strip_prefix('@')
+                    .unwrap_or(&norm)
+                    .strip_prefix("note:")
+            })
+        {
+            let reg = registry.ok_or_else(|| {
+                ApiError::BadRequest("@library mentions require an active registry".into())
+            })?;
+            blocks
+                .push(crate::library::render_library_mention(reg.library.as_ref(), lib_ref).await?);
+            continue;
+        }
         if let Some(doc_ref) = norm.strip_prefix("@").unwrap_or(&norm).strip_prefix("doc:") {
             let ctx = session_ctx
                 .ok_or_else(|| ApiError::BadRequest("@doc mentions require a session".into()))?;

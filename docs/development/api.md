@@ -112,3 +112,13 @@ channels that take webhooks) if the server is reachable from the internet. Featu
 | `POST /api/settings/web-search/test` | One search with the saved settings (or unsaved ones in the body, `query?`) → `{ok, backend, results, error}` |
 | `GET /api/apps/preflight?runtime=npx\|uvx&chrome=bool` | Whether a local connector can start here: `{ok, runtime: {found, path, install_url}, chrome?: {…}}` (Chrome / Chromium on `PATH` or in its usual install place) |
 | `PUT /api/approval-reviewer` | Update optional `ToolApprovalReviewer` settings (`enabled`, `kind`, `provider_id?`, `model?`, `endpoint_url?`, `max_arg_bytes`) |
+| `GET /api/library/tree` | Notes & Artifacts Library (#318): `Notebook → Section` tree with item counts |
+| `POST /api/library/notebooks`, `PUT \| DELETE /api/library/notebooks/{id}` | Create, update, or delete Library notebooks |
+| `POST /api/library/sections`, `PUT \| DELETE /api/library/sections/{id}` | Create, update, or delete Library sections |
+| `GET \| POST /api/library/items` | Keyset-paginated Library item metadata list / create item |
+| `GET /api/library/items/search?q=&kind=&notebook_id=&section_id=&limit=` | FTS5 trigram search over Library items |
+| `GET /api/library/items/by-canvas?session_id=&canvas_id=` | Look up a saved Library item for a session canvas |
+| `GET \| PUT \| DELETE /api/library/items/{id}` | Read (with `ETag`), update (`content` / atomic `patches` / `append` / metadata), or delete an item |
+| `GET /api/library/items/{id}/versions`, `GET /api/library/items/{id}/versions/{version}`, `POST …/restore` | List, inspect, and restore item versions |
+| `PUT /api/library/items/{id}/state` | Persist `window.oort.saveState` JSON for a saved HTML micro-app |
+| `GET /api/library/recent-canvases`, `POST /api/library/promote-canvas` | List recent indexed session canvases and promote/update one into the Library |

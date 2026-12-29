@@ -162,6 +162,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::mcp_skills::routes())
         .merge(crate::fs_api::routes())
         .merge(crate::handoff::routes())
+        .merge(crate::library::routes())
         .merge(crate::mission_control::routes())
         .merge(crate::plan_mode::routes())
         .merge(crate::plugins::api::routes())

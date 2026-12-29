@@ -32,6 +32,7 @@ pub mod external_agent;
 pub mod fs_api;
 pub mod handoff;
 pub mod hub;
+pub mod library;
 pub mod listener;
 pub mod manager;
 pub mod mcp_relay;

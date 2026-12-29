@@ -106,6 +106,8 @@ const REPORT_BLOCK = /<subagent_result skill="([^"]+)"([^>]*)>\n?([\s\S]*?)\n?<\
 const MENTION_BLOCK = /<referenced_file path="([^"]+)">[\s\S]*?<\/referenced_file>\s*/g;
 /** `@doc` mentions of project documents (#109); shown as `doc:<filename>` chips. */
 const DOC_MENTION_BLOCK = /<referenced_project_doc\s+id="[^"]*"\s+filename="([^"]*)"[^>]*>[\s\S]*?<\/referenced_project_doc>\s*/g;
+/** `@library` mentions of Library items (#318); shown as `library:<title>` chips. */
+const LIBRARY_MENTION_BLOCK = /<referenced_library_item\s+id="[^"]*"\s+title="([^"]*)"[^>]*>[\s\S]*?<\/referenced_library_item>\s*/g;
 
 const unescapeXmlAttr = (s: string) =>
   s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -143,6 +145,10 @@ function parseUserText(text: string) {
   });
   rest = rest.replace(DOC_MENTION_BLOCK, (_m, filename: string) => {
     mentions.push(`doc:${unescapeXmlAttr(filename)}`);
+    return "";
+  });
+  rest = rest.replace(LIBRARY_MENTION_BLOCK, (_m, title: string) => {
+    mentions.push(`library:${unescapeXmlAttr(title)}`);
     return "";
   });
   rest = rest.replace(SKILL_BLOCK, (_m, a?: string, b?: string) => {

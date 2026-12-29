@@ -576,6 +576,14 @@ impl SessionManager {
                 .await,
             );
         }
+        out.extend(
+            crate::library::library_mention_entries(
+                self.registry.library.as_ref(),
+                query,
+                limit.min(10),
+            )
+            .await,
+        );
 
         let session_limit = limit.min(10);
         if let Ok(sessions) = crate::session_mentions::list_session_mention_candidates(

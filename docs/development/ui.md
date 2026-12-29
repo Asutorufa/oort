@@ -187,6 +187,14 @@ A Bot is a preset with `is_bot` (`views/bots/`: roster, editor and starter templ
 
 `#/memories` (Everyday sidebar → Memory, Workbench → Settings → Memory; `views/MemoriesView.tsx`, `views/memories/`, `lib/memories.ts`) lists every memory unfiltered: category tabs (only those that hold something), a "Visible to" bot filter (`GET /api/memories?bot=`), full-text search, and per entry an on/off switch, category, project scope, tags, "Who can see this" (every assistant, or chosen bots: one bot is `bot_only`, more is `selected_bots`), who wrote it last and a "From conversation" link to `source_session_id`. **Add note** creates one by hand. Saving an edit to what a memory says marks it `updated_by: user`; `memory_save` then refuses to overwrite it unless the user asked (`user_requested`). Agents never see a switched-off memory or one their bot may not read (`bots::MemoryPolicy`, applied to every builtin tool context). After a successful `memory_save` the chat shows a non-blocking "Remembered: … · Edit" chip (`components/chat/plugins/RememberedChips.tsx`) that opens the entry.
 
+## Notes & Artifacts Library (#318)
+
+`#/library` (`views/library/`, `api/library.ts`, `crates/storage/src/library/`, `crates/server/src/library/`) unifies persistent Markdown notes and promoted Canvas artifacts (`markdown`, `html`, `svg`, `mermaid`) in a OneNote-style `Notebook → Section → Page` hierarchy (with 1-level sub-pages and a seeded `Inbox` for one-click saving).
+
+- **Hot/cold SQLite storage:** `library_items` stores compact metadata and a short excerpt; versioned bodies live in `library_versions` (manual edits within 5 minutes coalesce into the current version), indexed by FTS5 `trigram` (`library_items_fts`) and paginated by keyset cursor.
+- **Chat & Canvas integration:** Canvas headers offer **Save to Library / Update in Library** (`CanvasSaveToLibrary.tsx`); message actions offer **Save as note**; Composer `@` mentions resolve `@library:<id>` / `@note:<id>` into `<referenced_library_item>` blocks; HTML micro-apps persist `window.oort.saveState` per `library_item_id`; `session_canvas_index` backs the **Recent Canvases** recovery view without scanning `messages`.
+- **Agent tools:** Sessions with discovery enabled get `list_library_notebooks`, `search_library`, `read_library_item` (line ranges + outline), and `save_library_item` (Create, atomic `patches`, `append`/`prepend`, metadata-only, or Replace, with `base_version` optimistic locking and `updated_by: user` overwrite protection; read-only in private chats).
+
 ## Code navigation and language servers (#268)
 
 The editor of the workspace pane is a `<textarea>` under a highlighted layer. Language servers come from plugins ([`[[language_servers]]`](plugins.md#plugins-43)) and only the features the running server announces are offered. Completion, signature help, inlay hints and code actions are left out on purpose.

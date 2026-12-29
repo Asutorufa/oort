@@ -156,8 +156,12 @@ async fn skills_are_disclosed_progressively_without_touching_the_prefix() {
         [
             "call_mcp_tool",
             "channel_react",
+            "list_library_notebooks",
             "load_skill",
+            "read_library_item",
             "read_tool_output",
+            "save_library_item",
+            "search_library",
             "search_mcp_tools",
             "search_skills"
         ]

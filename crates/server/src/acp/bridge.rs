@@ -165,6 +165,11 @@ fn executor(
                 m.registry().loopback_url,
                 grant.session_id
             )),
+            canvas_index: Some(crate::session_tools::CanvasIndexTarget {
+                library: m.registry().library.clone(),
+                session_id: grant.session_id.clone(),
+                bot_id: None,
+            }),
         }))
         .with_tool(Arc::new(ReadCanvas {
             target: Some(CanvasReadTarget {

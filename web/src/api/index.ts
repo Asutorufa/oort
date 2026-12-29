@@ -406,3 +406,21 @@ export const presets = {
   /** The scene the bot made for itself; `version` only makes browsers load a new one. */
   sceneUrl: (id: string, version: number) => `/api/presets/${id}/scene?v=${version}`,
 };
+
+export { library, LIBRARY_CHANGED, notifyLibraryChanged, invalidateLibraryCache } from "./library";
+export type {
+  LibraryKind,
+  LibraryNotebook,
+  LibrarySection,
+  LibraryNotebookNode,
+  LibraryTree,
+  LibraryItemSummary,
+  LibraryItemDetail,
+  LibraryVersionMeta,
+  LibraryVersionDetail,
+  LibrarySearchHit,
+  LibraryItemPage,
+  RecentCanvasEntry,
+  LibraryPatch,
+  LibraryListParams,
+} from "./library";

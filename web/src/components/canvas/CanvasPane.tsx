@@ -44,6 +44,7 @@ import { buildCanvasSrcdoc, type CanvasThemeTokens } from "./srcdoc";
 import { loadCanvasState, saveCanvasState } from "./canvasState";
 import { LiveFileNote } from "./LiveFileNote";
 import { CanvasShare } from "../share/CanvasShare";
+import { CanvasSaveToLibrary } from "./CanvasSaveToLibrary";
 import { useLiveCanvasFile } from "./useLiveCanvasFile";
 import { CanvasDiffView, CanvasSourceView } from "./CanvasSourceView";
 import { CanvasMarkdownView, type PickedMarkdownElement } from "./CanvasMarkdownView";
@@ -535,6 +536,7 @@ export function CanvasPane({
         </div>
 
         <div className="canvas-head-right">
+          <CanvasSaveToLibrary sessionId={sessionId} canvasId={canvasId} title={title} kind={kind} content={content} inline={adhoc !== null} disabled={streaming || !content.trim()} />
           <CanvasShare sessionId={sessionId} canvasId={canvasId} version={versionNum} inline={adhoc !== null} kind={kind} title={title} content={content} disabled={streaming || !content.trim()} />
           {isPhone ? (
             <>

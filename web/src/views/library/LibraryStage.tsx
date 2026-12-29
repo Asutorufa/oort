@@ -1,0 +1,513 @@
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  errorText,
+  library,
+  type LibraryItemDetail,
+  type LibraryTree,
+  type LibraryVersionMeta,
+} from "../../api";
+import {
+  ArrowLeftIcon,
+  ChatBubbleIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  ShareIcon,
+  TrashIcon,
+} from "../../brand/Icons";
+import { buildCanvasSrcdoc, type CanvasThemeTokens } from "../../components/canvas/srcdoc";
+import { Markdown } from "../../components/chat/LazyMarkdown";
+import { ConfirmModal } from "../../components/common";
+import { useToast } from "../../components/common/Toast";
+import { openShare } from "../../components/share/events";
+import { navigate } from "../../hooks/useHashRoute";
+import { useT } from "../../i18n";
+import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
+import { loadMermaid } from "../../lib/mermaid";
+import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
+
+function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
+  const dark = mode === "dark";
+  return {
+    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
+    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
+    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
+    textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
+    textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
+    border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+    accent: token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52"),
+  };
+}
+
+interface Props {
+  item: LibraryItemDetail | null;
+  tree: LibraryTree | null;
+  onUpdated: (detail: LibraryItemDetail) => void;
+  onDeleted: (id: string) => void;
+  onAddSubpage: (parent: LibraryItemDetail) => void;
+  onBackMobile: () => void;
+}
+
+export function LibraryStage({ item, tree, onUpdated, onDeleted, onAddSubpage, onBackMobile }: Props) {
+  const t = useT();
+  const toast = useToast();
+  const { mode, theme } = useTheme();
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [tagsText, setTagsText] = useState("");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [versions, setVersions] = useState<LibraryVersionMeta[]>([]);
+  const [viewingVersion, setViewingVersion] = useState<number | null>(null);
+  const [viewingContent, setViewingContent] = useState<string | null>(null);
+  const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const dirtyRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const itemRef = useRef<LibraryItemDetail | null>(item);
+  itemRef.current = item;
+
+  const itemId = item?.id ?? null;
+  const itemKind = item?.kind ?? null;
+  const itemStateJson = item?.state_json ?? null;
+
+  // Sync local buffer when switching items.
+  useEffect(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    dirtyRef.current = false;
+    setSaveStatus("idle");
+    setViewingVersion(null);
+    setViewingContent(null);
+    const cur = itemRef.current;
+    if (!itemId || !cur) {
+      setTitle("");
+      setContent("");
+      setTagsText("");
+      setVersions([]);
+      setEditing(false);
+      return;
+    }
+    setTitle(cur.title);
+    setContent(cur.content);
+    setTagsText(cur.tags.join(", "));
+    // Default new empty markdown notes into edit mode; non-markdown into preview mode.
+    setEditing(cur.kind === "markdown" && cur.content.trim().length === 0);
+    void library
+      .listVersions(itemId)
+      .then(setVersions)
+      .catch(() => setVersions([]));
+  }, [itemId]);
+
+  // Persist window.oort.saveState / handle window.oort.ask from HTML micro-app iframe.
+  useEffect(() => {
+    if (!itemId || itemKind !== "html") return;
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data;
+      if (!d || typeof d !== "object") return;
+      if (d.type === "oort:canvas:save-state") {
+        try {
+          const serialized = JSON.stringify(d.data ?? null);
+          void library.saveState(itemId, serialized);
+        } catch {
+          // ignore non-serializable payload
+        }
+      } else if (d.type === "oort:canvas:ask" && typeof d.prompt === "string" && d.prompt.trim()) {
+        const ref = `library:${itemId}`;
+        const prompt = d.prompt.trim();
+        updateDraft(NEW_DRAFT, (cur) => ({
+          text: prompt,
+          mentions: cur.mentions.includes(ref) ? cur.mentions : [...cur.mentions, ref],
+        }));
+        navigate("chat", "new");
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [itemId, itemKind]);
+
+  const activeContent = viewingContent ?? content;
+  const deferredContent = useDeferredValue(activeContent);
+
+  // Render Mermaid diagrams when previewing mermaid items.
+  useEffect(() => {
+    if (!itemId || itemKind !== "mermaid" || editing) {
+      setMermaidSvg(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const m = await loadMermaid();
+        const { svg } = await m.render(`lib-mmd-${itemId}-${Date.now()}`, deferredContent);
+        if (!cancelled) setMermaidSvg(svg);
+      } catch {
+        if (!cancelled) setMermaidSvg(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [itemId, itemKind, editing, deferredContent, mode]);
+
+  const flushSave = async (nextTitle: string, nextContent: string, nextTagsText: string) => {
+    const cur = itemRef.current;
+    if (!cur) return;
+    setSaveStatus("saving");
+    try {
+      const parsedTags = nextTagsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await library.updateItem(cur.id, {
+        title: nextTitle.trim() || cur.title,
+        content: nextContent,
+        tags: parsedTags,
+      });
+      dirtyRef.current = false;
+      setSaveStatus("saved");
+      onUpdated(updated);
+    } catch (e) {
+      setSaveStatus("idle");
+      toast(errorText(e), "error");
+    }
+  };
+
+  const scheduleAutosave = (nextTitle: string, nextContent: string, nextTagsText: string) => {
+    dirtyRef.current = true;
+    setSaveStatus("idle");
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void flushSave(nextTitle, nextContent, nextTagsText);
+    }, 800);
+  };
+
+  const allSections = useMemo(() => {
+    if (!tree) return [];
+    return tree.notebooks.flatMap((nb) =>
+      nb.sections.map((sec) => ({
+        id: sec.id,
+        label: `${nb.name} / ${sec.name}`,
+      })),
+    );
+  }, [tree]);
+
+  const initialAppState = useMemo(() => {
+    if (!itemStateJson) return undefined;
+    try {
+      return JSON.parse(itemStateJson);
+    } catch {
+      return undefined;
+    }
+  }, [itemStateJson]);
+
+  const iframeSrcdoc = useMemo(() => {
+    if (itemKind !== "html" && itemKind !== "svg") return null;
+    return buildCanvasSrcdoc({
+      kind: itemKind,
+      content: deferredContent,
+      mode,
+      tokens: readThemeTokens(mode, theme),
+      initialState: initialAppState,
+    });
+  }, [itemKind, deferredContent, mode, theme, initialAppState]);
+
+  if (!item) {
+    return (
+      <main className="lib-stage">
+        <div className="lib-empty">{t("lib.emptyStage")}</div>
+      </main>
+    );
+  }
+
+  const handleMoveSection = async (sectionId: string) => {
+    try {
+      const updated = await library.updateItem(item.id, { section_id: sectionId });
+      onUpdated(updated);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const handleTogglePin = async () => {
+    try {
+      const updated = await library.updateItem(item.id, { pinned: !item.pinned });
+      onUpdated(updated);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const handleSelectVersion = async (ver: number) => {
+    if (ver === item.current_version) {
+      setViewingVersion(null);
+      setViewingContent(null);
+      return;
+    }
+    try {
+      const detail = await library.getVersion(item.id, ver);
+      setViewingVersion(ver);
+      setViewingContent(detail.content);
+      setEditing(false);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const handleRestoreVersion = async (ver: number) => {
+    try {
+      const restored = await library.restoreVersion(item.id, ver);
+      setViewingVersion(null);
+      setViewingContent(null);
+      setContent(restored.content);
+      onUpdated(restored);
+      toast(t("lib.restoredToast", { version: ver }));
+      const list = await library.listVersions(item.id);
+      setVersions(list);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const handleEditInChat = () => {
+    const ref = `library:${item.id}`;
+    updateDraft(NEW_DRAFT, (cur) => ({
+      mentions: cur.mentions.includes(ref) ? cur.mentions : [...cur.mentions, ref],
+    }));
+    navigate("chat", "new");
+  };
+
+  const handleShare = () => {
+    openShare({
+      type: "link",
+      title: item.title,
+      source: {
+        type: "inline",
+        title: item.title,
+        kind: item.kind,
+        content: activeContent,
+      },
+    });
+  };
+
+  const handleDelete = async () => {
+    try {
+      await library.deleteItem(item.id);
+      setConfirmDelete(false);
+      onDeleted(item.id);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  return (
+    <main className="lib-stage">
+      <div className="lib-stage-bar">
+        <div className="lib-stage-left">
+          <button
+            type="button"
+            className="btn ghost sm lib-mobile-back"
+            onClick={onBackMobile}
+          >
+            <ArrowLeftIcon size={14} />
+            <span>{t("lib.backToList")}</span>
+          </button>
+
+          <div className="lib-breadcrumb">
+            <select
+              aria-label={t("lib.moveTo")}
+              value={item.section_id}
+              onChange={(e) => void handleMoveSection(e.target.value)}
+            >
+              {allSections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+
+            {versions.length > 0 && (
+              <select
+                aria-label={t("lib.versions")}
+                value={viewingVersion ?? item.current_version}
+                onChange={(e) => void handleSelectVersion(Number(e.target.value))}
+              >
+                {versions.map((v) => (
+                  <option key={v.version} value={v.version}>
+                    v{v.version} · {v.author_kind === "agent" ? "AI" : "You"}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {viewingVersion !== null && viewingVersion !== item.current_version && (
+              <button
+                type="button"
+                className="btn primary sm"
+                onClick={() => void handleRestoreVersion(viewingVersion)}
+              >
+                {t("lib.restoreVersion", { version: viewingVersion })}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="lib-stage-right">
+          {saveStatus === "saving" && <span className="lib-nav-count">{t("lib.saving")}</span>}
+          {saveStatus === "saved" && <span className="lib-nav-count">{t("lib.saved")}</span>}
+
+          <button
+            type="button"
+            className={`btn ghost sm ${editing ? "active" : ""}`}
+            onClick={() => {
+              setViewingVersion(null);
+              setViewingContent(null);
+              setEditing((v) => !v);
+            }}
+          >
+            <PencilIcon size={13} />
+            <span>{editing ? t("lib.preview") : t("lib.edit")}</span>
+          </button>
+
+          {!item.parent_id && (
+            <button
+              type="button"
+              className="btn ghost sm"
+              title={t("lib.addSubpage")}
+              onClick={() => onAddSubpage(item)}
+            >
+              <PlusIcon size={13} />
+              <span>{t("lib.addSubpage")}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="btn ghost sm"
+            title={t("lib.editInChat")}
+            onClick={handleEditInChat}
+          >
+            <ChatBubbleIcon size={13} />
+            <span>{t("lib.editInChat")}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn-icon sm"
+            title={item.pinned ? t("lib.unpin") : t("lib.pin")}
+            aria-label={item.pinned ? t("lib.unpin") : t("lib.pin")}
+            onClick={() => void handleTogglePin()}
+          >
+            <PinIcon size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="btn-icon sm"
+            title={t("share.title")}
+            aria-label={t("share.title")}
+            onClick={handleShare}
+          >
+            <ShareIcon size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="btn-icon sm"
+            title={t("lib.deleteItem")}
+            aria-label={t("lib.deleteItem")}
+            onClick={() => setConfirmDelete(true)}
+          >
+            <TrashIcon size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div className="lib-stage-header">
+        <input
+          className="lib-title-input"
+          value={title}
+          placeholder={t("lib.titlePlaceholder")}
+          onChange={(e) => {
+            const next = e.target.value;
+            setTitle(next);
+            scheduleAutosave(next, content, tagsText);
+          }}
+        />
+        <div className="lib-meta-strip">
+          <span className="lib-kind-badge">{item.kind}</span>
+          <span>{item.updated_by === "agent" ? t("lib.byAgent") : t("lib.byUser")}</span>
+          {item.source_session_id && (
+            <button
+              type="button"
+              className="btn ghost xs"
+              onClick={() => navigate("chat", item.source_session_id!)}
+            >
+              {t("lib.openChat")}
+            </button>
+          )}
+          <input
+            className="lib-tags-input"
+            value={tagsText}
+            placeholder={t("lib.tagsPlaceholder")}
+            onChange={(e) => {
+              const next = e.target.value;
+              setTagsText(next);
+              scheduleAutosave(title, content, next);
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="lib-stage-body">
+        {editing ? (
+          <textarea
+            className="lib-editor-textarea"
+            value={content}
+            placeholder={t("lib.contentPlaceholder")}
+            onChange={(e) => {
+              const next = e.target.value;
+              setContent(next);
+              scheduleAutosave(title, next, tagsText);
+            }}
+          />
+        ) : item.kind === "markdown" ? (
+          <div className="lib-preview-wrap markdown">
+            <Markdown text={deferredContent} />
+          </div>
+        ) : item.kind === "mermaid" ? (
+          <div className="lib-svg-preview">
+            {mermaidSvg ? (
+              <div dangerouslySetInnerHTML={{ __html: mermaidSvg }} />
+            ) : (
+              <pre>{deferredContent}</pre>
+            )}
+          </div>
+        ) : (
+          <iframe
+            key={`${item.id}-${viewingVersion ?? item.current_version}`}
+            className="lib-iframe"
+            sandbox="allow-scripts"
+            title={item.title}
+            srcDoc={iframeSrcdoc ?? ""}
+          />
+        )}
+      </div>
+
+      {confirmDelete && (
+        <ConfirmModal
+          title={t("lib.deleteItem")}
+          body={t("lib.deleteItemConfirm", { title: item.title })}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
+          danger
+          onConfirm={() => void handleDelete()}
+          onClose={() => setConfirmDelete(false)}
+        />
+      )}
+    </main>
+  );
+}

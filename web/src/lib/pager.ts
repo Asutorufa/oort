@@ -1,5 +1,5 @@
 /** Pages of the shell from top to bottom, like the navigation; settings stand below all of them. */
-export const SHELL_PAGES = ["chat", "mission", "bots", "apps"] as const;
+export const SHELL_PAGES = ["chat", "mission", "library", "bots", "apps"] as const;
 export type ShellPage = (typeof SHELL_PAGES)[number];
 
 /** How a column of pages is moving; positions count from the top. */

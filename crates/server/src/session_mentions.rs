@@ -126,6 +126,7 @@ static NESTED_TAG_BLOCKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"(?s)<referenced_resource\b[^>]*>.*?</referenced_resource>\s*",
         r"(?s)<referenced_session\b[^>]*>.*?</referenced_session>\s*",
         r"(?s)<referenced_project_doc\b[^>]*>.*?</referenced_project_doc>\s*",
+        r"(?s)<referenced_library_item\b[^>]*>.*?</referenced_library_item>\s*",
         r"(?s)<attached_context\b[^>]*>.*?</attached_context>\s*",
         r"(?s)<active_skill\b[^>]*>.*?</active_skill>\s*",
         r"(?s)<skill\b[^>]*>.*?</skill>\s*",
