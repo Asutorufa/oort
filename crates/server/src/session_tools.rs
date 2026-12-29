@@ -23,6 +23,8 @@ use crate::canvas;
 use crate::deliverables::{Delivered, DeliveryOptions, read_workspace_file};
 use oort_widgets as widgets;
 
+pub use crate::canvas::{CanvasReadTarget, READ_CANVAS, ReadCanvas};
+
 pub const RENDER_WIDGET: &str = "render_widget";
 pub const RENDER_CANVAS: &str = "render_canvas";
 pub const LOAD_SKILL: &str = "load_skill";
@@ -905,6 +907,7 @@ pub fn executor(
     history: Option<HistoryToolsConfig>,
     workspace: Option<Arc<oort_tools::WorkspaceSet>>,
     canvas_preview_base: Option<String>,
+    canvas_read_target: Option<CanvasReadTarget>,
 ) -> LocalToolExecutor {
     let mut ex = LocalToolExecutor::new();
     if let Some(tool) = present_file {
@@ -920,8 +923,12 @@ pub fn executor(
     if widgets {
         ex = ex.with_tool(Arc::new(RenderWidget));
         ex = ex.with_tool(Arc::new(RenderCanvas {
-            workspace,
+            workspace: workspace.clone(),
             preview_base: canvas_preview_base,
+        }));
+        ex = ex.with_tool(Arc::new(ReadCanvas {
+            target: canvas_read_target,
+            workspace,
         }));
     }
     if let Some(registry) = skills {

@@ -39,7 +39,8 @@ use crate::session_control_tools::{
     StopSessionTool, WAIT_SESSION, WaitSessionTool,
 };
 use crate::session_tools::{
-    READ_SESSION_MESSAGES, RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget,
+    CanvasReadTarget, READ_CANVAS, READ_SESSION_MESSAGES, RENDER_CANVAS, RENDER_WIDGET, ReadCanvas,
+    RenderCanvas, RenderWidget,
 };
 use crate::stickers::sticker_scope_from_store;
 use oort_stickers::{SEARCH_STICKERS, SearchStickers, StickerScope};
@@ -60,11 +61,12 @@ const BASE_INSTRUCTIONS: &str = "Oort's own tools: proactively search (`memory_s
     Plugins before they run).";
 
 /// Tool names exposed, in `tools/list` order (deterministic for prompt prefix caching).
-pub const TOOLS: [&str; 19] = [
+pub const TOOLS: [&str; 20] = [
     "memory_search",
     "memory_save",
     "render_widget",
     "render_canvas",
+    READ_CANVAS,
     SEARCH_STICKERS,
     LIST_PLUGINS,
     READ_PLUGIN,
@@ -163,6 +165,13 @@ fn executor(
                 m.registry().loopback_url,
                 grant.session_id
             )),
+        }))
+        .with_tool(Arc::new(ReadCanvas {
+            target: Some(CanvasReadTarget {
+                store: Arc::clone(m.store()) as Arc<dyn oort_agent::SessionStore>,
+                session_id: grant.session_id.clone(),
+            }),
+            workspace: workspace.clone(),
         }))
         .with_tool(Arc::new(ChannelReact {
             target: Some((Arc::clone(&m.registry().channels), grant.session_id.clone())),

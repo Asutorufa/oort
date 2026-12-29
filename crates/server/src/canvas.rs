@@ -5,8 +5,17 @@
 //! Everything here is deterministic: the schema is frozen into the session's tool catalog and
 //! canvas state/version history is derived directly from append-only `tool_call` payloads.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use oort_agent::{LocalTool, SessionStore, Tool, ToolContext, ToolError, ToolOutput};
+use oort_llm::ToolDefinition;
 pub use oort_share::canvas::{CANVAS_KINDS, kind_for_path};
+use oort_share::canvas::{CanvasSource, CanvasVersion, derive_versions};
 use serde_json::{Value, json};
+
+pub const READ_CANVAS: &str = "read_canvas";
 
 pub const DESCRIPTION: &str = r#"Render or incrementally update a standalone interactive Canvas artifact in the side pane.
 
@@ -14,7 +23,7 @@ Use `render_canvas` (NOT `render_widget`) for standalone interactive apps, full 
 
 Three modes (reuse the same `id` across turns to create versions `v1 -> v2 -> v3`):
 1. Full creation / replacement: provide `id`, `title`, `kind` (`html` | `svg` | `mermaid` | `markdown`), and `content`.
-2. Incremental patch (fast, low-token, cache-friendly): provide `id`, `title`, and `patches: [{"search": "...", "replace": "..."}]` (each `search` string must match the current version's source).
+2. Incremental patch (fast, low-token, cache-friendly): provide `id`, `title`, and `patches: [{"search": "...", "replace": "..."}]` (each `search` string must match the current version's source). If an earlier canvas's source is no longer in context (e.g. after compaction), call `read_canvas` first to inspect the canvas list or exact source before patching.
 3. Live workspace file: provide `id`, `title`, and `path` (relative to the workspace; `root` picks a folder in a multi-folder workspace). `kind` is inferred from `.html`/`.htm`, `.svg`, `.mmd`/`.mermaid`, `.md`/`.markdown`. Edit the file with `write_file` / `edit_file` / scripts and the pane reloads by itself: call `render_canvas` once, not after every edit, and never paste the file's source into `content`.
 
 Sandbox & Theme:
@@ -227,6 +236,191 @@ pub fn validate(args: &Value) -> Result<ValidatedCanvas<'_>, String> {
         path: None,
         root: None,
     })
+}
+
+// ----- read_canvas ---------------------------------------------------------------------------
+
+pub const READ_DESCRIPTION: &str = r#"List canvases created in the current conversation or read the exact source of a specific canvas.
+
+- Omit `id` to list all canvases in this conversation (with their `id`, `title`, `kind`, latest version number, and source type).
+- Provide `id` (and optional 1-based `version`, defaulting to the latest) to read the exact source code — useful before applying `render_canvas` `patches` when the canvas source is no longer in context (e.g. after compaction)."#;
+
+pub fn read_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": "Canvas `id` to read. Omit to list all canvases created in the current conversation."
+            },
+            "version": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional 1-based version number to read when `id` is provided (defaults to the latest version)."
+            }
+        }
+    })
+}
+
+#[derive(Clone)]
+pub struct CanvasReadTarget {
+    pub store: Arc<dyn SessionStore>,
+    pub session_id: String,
+}
+
+#[derive(Default)]
+pub struct ReadCanvas {
+    pub target: Option<CanvasReadTarget>,
+    pub workspace: Option<Arc<oort_tools::WorkspaceSet>>,
+}
+
+impl Tool for ReadCanvas {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::new(READ_CANVAS, READ_DESCRIPTION, read_schema())
+    }
+
+    fn is_read_only(&self) -> bool {
+        true
+    }
+}
+
+fn format_canvas_list(versions: &[CanvasVersion]) -> String {
+    let mut order: Vec<&str> = Vec::new();
+    let mut latest: HashMap<&str, &CanvasVersion> = HashMap::new();
+    for v in versions {
+        if !latest.contains_key(v.canvas_id.as_str()) {
+            order.push(v.canvas_id.as_str());
+        }
+        latest.insert(v.canvas_id.as_str(), v);
+    }
+    if order.is_empty() {
+        return "No canvases have been created in this conversation yet.".into();
+    }
+    let mut lines = Vec::with_capacity(order.len() + 2);
+    lines.push(format!("Canvases in this conversation ({}):", order.len()));
+    for id in order {
+        let v = latest[id];
+        let src = match &v.source {
+            CanvasSource::Inline(s) => format!("inline, {} bytes", s.len()),
+            CanvasSource::LiveFile(live) => match &live.root {
+                Some(r) => format!("workspace file: {r}/{}", live.path),
+                None => format!("workspace file: {}", live.path),
+            },
+        };
+        lines.push(format!(
+            "- id={} | title={:?} | kind={} | v{} | {}",
+            v.canvas_id, v.title, v.kind, v.version, src
+        ));
+    }
+    lines.push("Call read_canvas(id=\"<id>\") to read a canvas's full source.".into());
+    lines.join("\n")
+}
+
+#[async_trait]
+impl LocalTool for ReadCanvas {
+    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+        let obj = args
+            .as_object()
+            .ok_or_else(|| ToolError::InvalidArguments("arguments must be an object".into()))?;
+        let id = opt_str(obj, "id").map_err(ToolError::InvalidArguments)?;
+        let version_arg = match obj.get("version") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let n = v.as_u64().ok_or_else(|| {
+                    ToolError::InvalidArguments("`version` must be a positive integer".into())
+                })?;
+                if n == 0 {
+                    return Err(ToolError::InvalidArguments("`version` must be >= 1".into()));
+                }
+                Some(n as usize)
+            }
+        };
+        if id.is_none() && version_arg.is_some() {
+            return Err(ToolError::InvalidArguments(
+                "`version` requires `id`".into(),
+            ));
+        }
+
+        let target = self
+            .target
+            .as_ref()
+            .ok_or_else(|| ToolError::Failed("canvas storage is unavailable".into()))?;
+        let stored = target
+            .store
+            .load_state(&target.session_id)
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let all_versions = derive_versions(stored.state.messages());
+
+        let Some(canvas_id) = id else {
+            return Ok(ToolOutput::ok(format_canvas_list(&all_versions)));
+        };
+
+        let matching: Vec<&CanvasVersion> = all_versions
+            .iter()
+            .filter(|v| v.canvas_id == canvas_id)
+            .collect();
+        if matching.is_empty() {
+            let mut ids: Vec<&str> = Vec::new();
+            for v in &all_versions {
+                if !ids.contains(&v.canvas_id.as_str()) {
+                    ids.push(v.canvas_id.as_str());
+                }
+            }
+            let hint = if ids.is_empty() {
+                "No canvases exist in this conversation.".to_string()
+            } else {
+                format!("Available canvas ids: {}", ids.join(", "))
+            };
+            return Err(ToolError::Failed(format!(
+                "canvas `{canvas_id}` not found. {hint}"
+            )));
+        }
+
+        let total = matching.len();
+        let selected = match version_arg {
+            Some(v) => matching.get(v - 1).copied().ok_or_else(|| {
+                ToolError::InvalidArguments(format!(
+                    "canvas `{canvas_id}` has {total} version(s); requested v{v}"
+                ))
+            })?,
+            None => *matching.last().expect("non-empty"),
+        };
+
+        let (source_desc, content) = match &selected.source {
+            CanvasSource::Inline(s) => ("inline".to_string(), s.clone()),
+            CanvasSource::LiveFile(live) => {
+                let file = crate::canvas_file::read(
+                    self.workspace.as_deref(),
+                    live.root.as_deref(),
+                    &live.path,
+                    None,
+                )
+                .await
+                .map_err(ToolError::Failed)?;
+                let shown = if file.root.is_empty() {
+                    file.path
+                } else {
+                    format!("{}/{}", file.root, file.path)
+                };
+                (
+                    format!("workspace file: {shown}"),
+                    file.content.unwrap_or_default(),
+                )
+            }
+        };
+
+        Ok(ToolOutput::ok(format!(
+            "Canvas {:?} (id={}, kind={}, v{}/{}, {})\n\n{}",
+            selected.title,
+            selected.canvas_id,
+            selected.kind,
+            selected.version,
+            total,
+            source_desc,
+            content
+        )))
+    }
 }
 
 #[cfg(test)]

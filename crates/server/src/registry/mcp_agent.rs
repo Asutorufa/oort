@@ -202,6 +202,13 @@ impl Registry {
                     self.loopback_url, r.session_id
                 )
             });
+            let canvas_read_target =
+                sel.runtime
+                    .as_ref()
+                    .map(|r| session_tools::CanvasReadTarget {
+                        store: Arc::clone(&r.store),
+                        session_id: r.session_id.clone(),
+                    });
             b = b.add(
                 Namespace::None,
                 Arc::new(session_tools::executor(
@@ -211,6 +218,7 @@ impl Registry {
                     history,
                     workspace_set,
                     canvas_preview_base,
+                    canvas_read_target,
                 )),
             );
         }

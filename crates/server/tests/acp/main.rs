@@ -379,7 +379,7 @@ pub(crate) async fn an_agent_without_http_mcp_reaches_the_bridge_over_stdio() {
     let text = assistant_text(&d);
     assert!(
         text.contains(
-            "Relay: tools: memory_search,memory_save,render_widget,render_canvas,list_plugins,read_plugin,save_plugin,list_bots,get_bot,save_bot,save_attachment,channel_react · saved: ok"
+            "Relay: tools: memory_search,memory_save,render_widget,render_canvas,read_canvas,list_plugins,read_plugin,save_plugin,list_bots,get_bot,save_bot,save_attachment,channel_react · saved: ok"
         ),
         "{text}"
     );
@@ -433,6 +433,7 @@ pub(crate) async fn the_internal_mcp_bridge_answers_with_a_session_token() {
             "memory_save",
             "render_widget",
             "render_canvas",
+            "read_canvas",
             "list_plugins",
             "read_plugin",
             "save_plugin",
@@ -538,6 +539,7 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "memory_save",
             "render_widget",
             "render_canvas",
+            "read_canvas",
             "search_stickers",
             "list_plugins",
             "read_plugin",
@@ -606,6 +608,7 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "memory_save",
             "render_widget",
             "render_canvas",
+            "read_canvas",
             "list_plugins",
             "read_plugin",
             "save_plugin",
