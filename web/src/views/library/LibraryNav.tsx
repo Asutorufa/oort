@@ -15,7 +15,7 @@ import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { Collapse } from "../../components/ui";
 import { useT } from "../../i18n";
-import { glide } from "../../lib/motion";
+import { glide, unfold } from "../../lib/motion";
 
 export type LibraryScope =
   | { mode: "all" }
@@ -71,7 +71,12 @@ export function LibraryNav({ navRef, tree, scope, onSelectScope, onReloadTree, o
       const created = await library.createNotebook({ name, color });
       setNewNbName("");
       onReloadTree();
-      pickScope({ mode: "notebook", notebookId: created.id });
+      const firstSec = created.sections[0];
+      if (firstSec) {
+        pickScope({ mode: "section", notebookId: created.id, sectionId: firstSec.id });
+      } else {
+        pickScope({ mode: "notebook", notebookId: created.id });
+      }
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -294,27 +299,24 @@ export function LibraryNav({ navRef, tree, scope, onSelectScope, onReloadTree, o
                     <button
                       type="button"
                       className={`lib-nav-btn ${nbActive ? "active" : ""} ${dragOverSec === `nb:${nb.id}` ? "drop-target" : ""}`}
+                      aria-expanded={open}
                       aria-current={nbActive ? "page" : undefined}
-                      onClick={(e) => pickScope({ mode: "notebook", notebookId: nb.id }, e.currentTarget)}
+                      onClick={() => toggleExpanded(nb.id)}
                       onDoubleClick={() => setRenaming({ kind: "notebook", id: nb.id, value: nb.name })}
                       {...(defaultSec
                         ? dropHandlers(defaultSec.id, `${nb.name} / ${defaultSec.name}`, `nb:${nb.id}`)
                         : {})}
                     >
                       {nbActive && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          transform: open ? "rotate(90deg)" : "none",
-                          transition: "transform 140ms ease",
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleExpanded(nb.id);
-                        }}
+                      <motion.span
+                        style={{ display: "inline-flex" }}
+                        aria-hidden="true"
+                        initial={false}
+                        animate={{ rotate: open ? 90 : 0 }}
+                        transition={unfold}
                       >
                         <ChevronRightIcon size={12} />
-                      </span>
+                      </motion.span>
                       <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
                       <span className="lib-nav-btn-label">{nb.name}</span>
                       <span className="lib-nav-count">{nb.item_count}</span>
