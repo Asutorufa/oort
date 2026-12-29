@@ -263,6 +263,26 @@ export function LibraryView({
     }
   };
 
+  const scopeLabel = (() => {
+    switch (scope.mode) {
+      case "all":
+        return t("lib.view.all");
+      case "pinned":
+        return t("lib.view.pinned");
+      case "inbox":
+        return t("lib.view.inbox");
+      case "recent":
+        return t("lib.view.recentCanvases");
+      case "notebook":
+        return tree?.notebooks.find((n) => n.id === scope.notebookId)?.name ?? t("lib.notebooks");
+      case "section": {
+        const nb = tree?.notebooks.find((n) => n.id === scope.notebookId);
+        const sec = nb?.sections.find((s) => s.id === scope.sectionId);
+        return nb && sec ? `${nb.name} / ${sec.name}` : sec?.name ?? t("lib.notebooks");
+      }
+    }
+  })();
+
   const shellClass = [
     "lib-shell",
     selectedId ? "has-selection" : "",
@@ -290,6 +310,7 @@ export function LibraryView({
 
       <LibraryList
         isRecentMode={scope.mode === "recent"}
+        scopeLabel={scopeLabel}
         tree={tree}
         items={items}
         recentCanvases={recentCanvases}
@@ -316,6 +337,7 @@ export function LibraryView({
 
       <LibraryStage
         item={detail}
+        tree={tree}
         navCollapsed={navCollapsed}
         maximized={maximized}
         onToggleNav={() => {
@@ -329,6 +351,7 @@ export function LibraryView({
         onToggleMaximize={() => setMaximized((v) => !v)}
         onUpdated={handleUpdated}
         onDeleted={handleDeleted}
+        onMoveItem={(id, sectionId, label) => void handleMoveItems([id], sectionId, label)}
         onAddSubpage={(parent) => void handleAddSubpage(parent)}
         onBackMobile={() => {
           setSelectedId(null);

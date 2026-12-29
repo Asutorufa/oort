@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import type { LibraryItemSummary, LibraryKind, LibraryTree, RecentCanvasEntry } from "../../api";
 import {
   ArrowLeftIcon,
+  ChevronDown,
   ChevronRightIcon,
   FolderIcon,
   MenuIcon,
@@ -43,6 +44,7 @@ type CtxState = {
 
 interface Props {
   isRecentMode: boolean;
+  scopeLabel: string;
   tree: LibraryTree | null;
   items: LibraryItemSummary[];
   recentCanvases: RecentCanvasEntry[];
@@ -97,6 +99,7 @@ function formatDate(ts: number): string {
 
 export function LibraryList({
   isRecentMode,
+  scopeLabel,
   tree,
   items,
   recentCanvases,
@@ -199,30 +202,40 @@ export function LibraryList({
 
   return (
     <section className="lib-list-pane" aria-label={t("lib.title")}>
-      <div className="lib-list-head">
-        <div className="lib-search-row">
-          {onOpenMenu && (
-            <button
-              type="button"
-              className="insp-icon mobile-menu-btn"
-              aria-label={t("sidebar.openMenu")}
-              onClick={onOpenMenu}
-            >
-              <MenuIcon size={16} />
-            </button>
-          )}
-          {onOpenMobileNav && (
-            <button
-              type="button"
-              className="insp-icon lib-mobile-nav-btn"
-              title={t("lib.notebooks")}
-              aria-label={t("lib.notebooks")}
-              onClick={onOpenMobileNav}
-            >
-              <FolderIcon size={15} />
-            </button>
-          )}
-          {!isRecentMode && (
+      <div className="lib-mobile-header">
+        {onOpenMenu && (
+          <button
+            type="button"
+            className="insp-icon mobile-menu-btn"
+            aria-label={t("sidebar.openMenu")}
+            onClick={onOpenMenu}
+          >
+            <MenuIcon size={17} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="lib-mobile-scope-btn"
+          onClick={onOpenMobileNav}
+        >
+          <FolderIcon size={14} />
+          <span>{scopeLabel}</span>
+          <ChevronDown size={13} />
+        </button>
+        <button
+          type="button"
+          className="btn primary sm"
+          title={t("lib.newNote")}
+          onClick={onNewNote}
+        >
+          <PlusIcon size={14} />
+          <span>{t("lib.newNote")}</span>
+        </button>
+      </div>
+
+      {!isRecentMode && (
+        <div className="lib-list-head">
+          <div className="lib-search-row">
             <input
               type="search"
               className="lib-search-input"
@@ -230,19 +243,17 @@ export function LibraryList({
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
             />
-          )}
-          <button
-            type="button"
-            className="btn primary sm"
-            title={t("lib.newNote")}
-            onClick={onNewNote}
-          >
-            <PlusIcon size={13} />
-            <span>{t("lib.newNote")}</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              className="btn primary sm lib-desktop-only"
+              title={t("lib.newNote")}
+              onClick={onNewNote}
+            >
+              <PlusIcon size={13} />
+              <span>{t("lib.newNote")}</span>
+            </button>
+          </div>
 
-        {!isRecentMode && (
           <div className="lib-kind-pills">
             {KINDS.map((k) => (
               <button
@@ -255,9 +266,8 @@ export function LibraryList({
               </button>
             ))}
           </div>
-        )}
 
-        {!isRecentMode && checkedIds.length > 0 && (
+          {checkedIds.length > 0 && (
           <div className="lib-batch-bar">
             <span className="lib-batch-count">{t("lib.selectedCount", { count: checkedIds.length })}</span>
             <div className="lib-batch-actions">
@@ -378,7 +388,8 @@ export function LibraryList({
             </div>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       <div
         ref={scrollRef}

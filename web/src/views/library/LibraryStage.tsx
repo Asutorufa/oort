@@ -4,6 +4,7 @@ import {
   errorText,
   library,
   type LibraryItemDetail,
+  type LibraryTree,
   type LibraryVersionMeta,
 } from "../../api";
 import {
@@ -11,6 +12,7 @@ import {
   ChatBubbleIcon,
   CheckIcon,
   ChevronRightIcon,
+  FolderIcon,
   HistoryIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -71,24 +73,28 @@ interface PendingEdit {
 
 interface Props {
   item: LibraryItemDetail | null;
+  tree: LibraryTree | null;
   navCollapsed: boolean;
   maximized: boolean;
   onToggleNav: () => void;
   onToggleMaximize: () => void;
   onUpdated: (detail: LibraryItemDetail) => void;
   onDeleted: (id: string) => void;
+  onMoveItem: (id: string, sectionId: string, sectionLabel: string) => void;
   onAddSubpage: (parent: LibraryItemDetail) => void;
   onBackMobile: () => void;
 }
 
 export function LibraryStage({
   item,
+  tree,
   navCollapsed,
   maximized,
   onToggleNav,
   onToggleMaximize,
   onUpdated,
   onDeleted,
+  onMoveItem,
   onAddSubpage,
   onBackMobile,
 }: Props) {
@@ -108,7 +114,8 @@ export function LibraryStage({
   const [mermaidError, setMermaidError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [morePage, setMorePage] = useState<"main" | "versions">("main");
+  const [morePage, setMorePage] = useState<"main" | "versions" | "move-notebooks" | "move-sections">("main");
+  const [moveNotebookId, setMoveNotebookId] = useState<string | null>(null);
   const [tagsModalOpen, setTagsModalOpen] = useState(false);
   const [draftTags, setDraftTags] = useState<string[]>([]);
   const [tagDraftInput, setTagDraftInput] = useState("");
@@ -459,16 +466,17 @@ export function LibraryStage({
         <div className="lib-stage-left">
           <button
             type="button"
-            className="btn ghost sm lib-mobile-back"
+            className="insp-icon lib-mobile-back"
+            title={t("lib.backToList")}
+            aria-label={t("lib.backToList")}
             onClick={onBackMobile}
           >
-            <ArrowLeftIcon size={14} />
-            <span>{t("lib.backToList")}</span>
+            <ArrowLeftIcon size={16} />
           </button>
 
           <button
             type="button"
-            className={`insp-icon ${navCollapsed && !maximized ? "on" : ""}`}
+            className={`insp-icon lib-desktop-only ${navCollapsed && !maximized ? "on" : ""}`}
             title={t("lib.toggleNav")}
             aria-label={t("lib.toggleNav")}
             onClick={onToggleNav}
@@ -512,8 +520,8 @@ export function LibraryStage({
             </div>
           )}
 
-          {saveStatus === "saving" && <span className="lib-nav-count">{t("lib.saving")}</span>}
-          {saveStatus === "saved" && <span className="lib-nav-count">{t("lib.saved")}</span>}
+          {saveStatus === "saving" && <span className="lib-nav-count lib-desktop-only">{t("lib.saving")}</span>}
+          {saveStatus === "saved" && <span className="lib-nav-count lib-desktop-only">{t("lib.saved")}</span>}
 
           <SegmentedControl<"preview" | "edit">
             value={editing ? "edit" : "preview"}
@@ -535,7 +543,7 @@ export function LibraryStage({
 
           <button
             type="button"
-            className="insp-icon"
+            className="insp-icon lib-desktop-only"
             title={t("lib.editInChat")}
             aria-label={t("lib.editInChat")}
             onClick={handleEditInChat}
@@ -545,7 +553,7 @@ export function LibraryStage({
 
           <button
             type="button"
-            className={`insp-icon ${item.pinned ? "on" : ""}`}
+            className={`insp-icon lib-desktop-only ${item.pinned ? "on" : ""}`}
             title={item.pinned ? t("lib.unpin") : t("lib.pin")}
             aria-label={item.pinned ? t("lib.unpin") : t("lib.pin")}
             onClick={() => void handleTogglePin()}
@@ -566,7 +574,7 @@ export function LibraryStage({
 
           <button
             type="button"
-            className={`insp-icon ${maximized ? "on" : ""}`}
+            className={`insp-icon lib-desktop-only ${maximized ? "on" : ""}`}
             title={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
             aria-label={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
             onClick={onToggleMaximize}
@@ -584,6 +592,7 @@ export function LibraryStage({
             aria-expanded={moreOpen}
             onClick={() => {
               setMorePage("main");
+              setMoveNotebookId(null);
               setMoreOpen((o) => !o);
             }}
           >
@@ -595,15 +604,56 @@ export function LibraryStage({
             onClose={() => {
               setMoreOpen(false);
               setMorePage("main");
+              setMoveNotebookId(null);
             }}
             placement="bottom"
             align="end"
             className="menu-pop lib-slide-pop"
             role="menu"
           >
-            <SlideSwap id={morePage} at={morePage === "versions" ? 1 : 0}>
+            <SlideSwap
+              id={`${morePage}:${moveNotebookId ?? ""}`}
+              at={morePage === "move-sections" ? 2 : morePage === "main" ? 0 : 1}
+            >
               {morePage === "main" ? (
                 <div className="menu-list">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item lib-mobile-only"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      handleEditInChat();
+                    }}
+                  >
+                    <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
+                    <span className="menu-item-label">{t("lib.editInChat")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item lib-mobile-only"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void handleTogglePin();
+                    }}
+                  >
+                    <span className="menu-item-icon"><PinIcon size={14} /></span>
+                    <span className="menu-item-label">{item.pinned ? t("lib.unpin") : t("lib.pin")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setMoveNotebookId(null);
+                      setMorePage("move-notebooks");
+                    }}
+                  >
+                    <span className="menu-item-icon"><FolderIcon size={14} /></span>
+                    <span className="menu-item-label">{t("lib.moveTo")}</span>
+                    <ChevronRightIcon size={13} />
+                  </button>
                   {versions.length > 0 && (
                     <button
                       type="button"
@@ -672,7 +722,7 @@ export function LibraryStage({
                     <span className="menu-item-label">{t("lib.deleteItem")}</span>
                   </button>
                 </div>
-              ) : (
+              ) : morePage === "versions" ? (
                 <div className="menu-list lib-ver-submenu">
                   <button
                     type="button"
@@ -712,6 +762,88 @@ export function LibraryStage({
                     })}
                   </div>
                 </div>
+              ) : morePage === "move-notebooks" ? (
+                <div className="menu-list lib-ver-submenu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item lib-ver-back"
+                    onClick={() => setMorePage("main")}
+                  >
+                    <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                    <span className="menu-item-label">{t("lib.moveTo")}</span>
+                  </button>
+                  <div className="lib-ctx-divider" />
+                  <div className="lib-ver-list">
+                    {(tree?.notebooks ?? []).map((nb) => (
+                      <button
+                        key={nb.id}
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        onClick={() => {
+                          if (nb.sections.length === 1) {
+                            const only = nb.sections[0];
+                            onMoveItem(item.id, only.id, nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`);
+                            setMoreOpen(false);
+                            setMorePage("main");
+                          } else {
+                            setMoveNotebookId(nb.id);
+                            setMorePage("move-sections");
+                          }
+                        }}
+                      >
+                        <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
+                        <span className="menu-item-label">{nb.name}</span>
+                        {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                (() => {
+                  const nb = (tree?.notebooks ?? []).find((n) => n.id === moveNotebookId);
+                  return (
+                    <div className="menu-list lib-ver-submenu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item lib-ver-back"
+                        onClick={() => {
+                          setMoveNotebookId(null);
+                          setMorePage("move-notebooks");
+                        }}
+                      >
+                        <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                        <span className="menu-item-label">{nb?.name ?? t("lib.notebooks")}</span>
+                      </button>
+                      <div className="lib-ctx-divider" />
+                      <div className="lib-ver-list">
+                        {(nb?.sections ?? []).map((sec) => (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            role="menuitem"
+                            className="menu-item"
+                            onClick={() => {
+                              onMoveItem(item.id, sec.id, `${nb?.name ?? ""} / ${sec.name}`);
+                              setMoreOpen(false);
+                              setMorePage("main");
+                              setMoveNotebookId(null);
+                            }}
+                          >
+                            <span
+                              className="lib-sec-dot"
+                              style={{ background: sec.color || nb?.color || "var(--accent)" }}
+                            />
+                            <span className="menu-item-label">{sec.name}</span>
+                            {sec.id === item.section_id && <CheckIcon size={13} />}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()
               )}
             </SlideSwap>
           </Popover>
