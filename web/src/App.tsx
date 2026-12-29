@@ -318,7 +318,7 @@ export function App() {
             {shownMain && (
               <PagerPane key={shownMain} at={pageAt} slide={slide} className="view-pane">
                 {shownMain === "mission" && <MissionControl visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
-                {shownMain === "library" && <Library selectedId={behind.current.id} />}
+                {shownMain === "library" && <Library selectedId={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
                 {shownMain === "apps" && <ConnectApps id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
                 {shownMain === "bots" && <BotRoster id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
               </PagerPane>

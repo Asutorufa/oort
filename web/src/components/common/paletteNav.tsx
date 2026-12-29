@@ -46,6 +46,14 @@ export function navItems({ t, uiMode, presets, onClose }: { t: T; uiMode: UiMode
       onSelect: go(() => navigate("mission")),
     },
     {
+      id: "nav:library",
+      section: actions,
+      label: t("lib.nav"),
+      icon: <LayersIcon size={15} />,
+      keywords: "library notes artifacts canvas documents notebooks sections",
+      onSelect: go(() => navigate("library")),
+    },
+    {
       id: "nav:bots",
       section: actions,
       label: t("everyday.nav.bots"),

@@ -16,7 +16,13 @@ import { LibraryList } from "./LibraryList";
 import { LibraryNav, type LibraryScope } from "./LibraryNav";
 import { LibraryStage } from "./LibraryStage";
 
-export function LibraryView({ selectedId: routeId }: { selectedId?: string | null }) {
+export function LibraryView({
+  selectedId: routeId,
+  onOpenMenu,
+}: {
+  selectedId?: string | null;
+  onOpenMenu?: () => void;
+}) {
   const t = useT();
   const toast = useToast();
   const [tree, setTree] = useState<LibraryTree | null>(null);
@@ -32,6 +38,7 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
   const [detail, setDetail] = useState<LibraryItemDetail | null>(null);
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const searchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -259,6 +266,7 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
   const shellClass = [
     "lib-shell",
     selectedId ? "has-selection" : "",
+    mobileNavOpen ? "mobile-nav-open" : "",
     maximized ? "stage-maximized" : navCollapsed ? "nav-collapsed" : "",
   ]
     .filter(Boolean)
@@ -277,6 +285,7 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
         }}
         onReloadTree={() => void loadTree()}
         onDropItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}
+        onCloseMobile={mobileNavOpen ? () => setMobileNavOpen(false) : undefined}
       />
 
       <LibraryList
@@ -301,6 +310,8 @@ export function LibraryView({ selectedId: routeId }: { selectedId?: string | nul
         }}
         onMoveItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}
         onDeleteItems={(ids) => void handleDeleteItems(ids)}
+        onOpenMenu={onOpenMenu}
+        onOpenMobileNav={() => setMobileNavOpen(true)}
       />
 
       <LibraryStage

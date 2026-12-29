@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   errorText,
   library,
@@ -27,13 +27,26 @@ import { Markdown } from "../../components/chat/LazyMarkdown";
 import { ConfirmModal, Modal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { CanvasShare } from "../../components/share/CanvasShare";
-import { Popover } from "../../components/ui";
+import { Popover, SegmentedControl, SlideSwap } from "../../components/ui";
+import { CodeEditor } from "../../components/workspace/workbench/CodeEditor";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
 import { loadMermaid } from "../../lib/mermaid";
 import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
-import { CodeEditor } from "../../components/workspace/workbench/CodeEditor";
+
+function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
+  const dark = mode === "dark";
+  return {
+    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
+    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
+    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
+    textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
+    textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
+    border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+    accent: token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52"),
+  };
+}
 
 function extForKind(kind: LibraryItemDetail["kind"]): string {
   switch (kind) {
@@ -48,17 +61,12 @@ function extForKind(kind: LibraryItemDetail["kind"]): string {
   }
 }
 
-function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
-  const dark = mode === "dark";
-  return {
-    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
-    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
-    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
-    textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
-    textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
-    border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
-    accent: token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52"),
-  };
+interface PendingEdit {
+  id: string;
+  fallbackTitle: string;
+  title: string;
+  content: string;
+  tagsText: string;
 }
 
 interface Props {
@@ -86,6 +94,7 @@ export function LibraryStage({
 }: Props) {
   const t = useT();
   const toast = useToast();
+  const reactId = useId().replace(/:/g, "");
   const { mode, theme } = useTheme();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
@@ -96,6 +105,7 @@ export function LibraryStage({
   const [viewingVersion, setViewingVersion] = useState<number | null>(null);
   const [viewingContent, setViewingContent] = useState<string | null>(null);
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
+  const [mermaidError, setMermaidError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [morePage, setMorePage] = useState<"main" | "versions">("main");
@@ -103,7 +113,7 @@ export function LibraryStage({
   const [draftTags, setDraftTags] = useState<string[]>([]);
   const [tagDraftInput, setTagDraftInput] = useState("");
   const moreBtnRef = useRef<HTMLButtonElement>(null);
-  const dirtyRef = useRef(false);
+  const pendingRef = useRef<PendingEdit | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const itemRef = useRef<LibraryItemDetail | null>(item);
   itemRef.current = item;
@@ -111,17 +121,55 @@ export function LibraryStage({
   const itemId = item?.id ?? null;
   const itemKind = item?.kind ?? null;
   const itemStateJson = item?.state_json ?? null;
+  const themeTokens = useMemo(() => readThemeTokens(mode, theme), [mode, theme]);
+
+  const flushPending = useCallback(
+    async (explicit?: PendingEdit) => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      const target = explicit ?? pendingRef.current;
+      pendingRef.current = null;
+      if (!target) return;
+      const isCurrent = itemRef.current?.id === target.id;
+      if (isCurrent) setSaveStatus("saving");
+      try {
+        const parsedTags = target.tagsText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const updated = await library.updateItem(target.id, {
+          title: target.title.trim() || target.fallbackTitle,
+          content: target.content,
+          tags: parsedTags,
+        });
+        if (itemRef.current?.id === target.id) {
+          setSaveStatus("saved");
+          onUpdated(updated);
+        }
+      } catch (e) {
+        if (itemRef.current?.id === target.id) setSaveStatus("idle");
+        toast(errorText(e), "error");
+      }
+    },
+    [onUpdated, toast],
+  );
+
+  // Flush any pending unsaved edit when switching items or unmounting so no keystrokes are lost.
+  useEffect(() => {
+    return () => {
+      if (pendingRef.current) void flushPending();
+    };
+  }, [itemId, flushPending]);
 
   // Sync local buffer when switching items.
   useEffect(() => {
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    dirtyRef.current = false;
     setSaveStatus("idle");
     setViewingVersion(null);
     setViewingContent(null);
+    setMoreOpen(false);
+    setMorePage("main");
     const cur = itemRef.current;
     if (!itemId || !cur) {
       setTitle("");
@@ -134,7 +182,6 @@ export function LibraryStage({
     setTitle(cur.title);
     setContent(cur.content);
     setTagsText(cur.tags.join(", "));
-    // Default new empty markdown notes into edit mode; non-markdown into preview mode.
     setEditing(cur.kind === "markdown" && cur.content.trim().length === 0);
     void library
       .listVersions(itemId)
@@ -172,57 +219,71 @@ export function LibraryStage({
   const activeContent = viewingContent ?? content;
   const deferredContent = useDeferredValue(activeContent);
 
-  // Render Mermaid diagrams when previewing mermaid items.
+  // Compile Mermaid diagrams with Oort's theme tokens (matching CanvasPane).
   useEffect(() => {
-    if (!itemId || itemKind !== "mermaid" || editing) {
+    if (!itemId || itemKind !== "mermaid" || editing || !deferredContent.trim()) {
       setMermaidSvg(null);
+      setMermaidError(null);
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
         const m = await loadMermaid();
-        const { svg } = await m.render(`lib-mmd-${itemId}-${Date.now()}`, deferredContent);
-        if (!cancelled) setMermaidSvg(svg);
-      } catch {
-        if (!cancelled) setMermaidSvg(null);
+        if (cancelled) return;
+        m.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          suppressErrorRendering: true,
+          theme: "base",
+          themeVariables: {
+            background: themeTokens.bg,
+            edgeLabelBackground: themeTokens.bg,
+            darkMode: mode === "dark",
+            primaryColor: themeTokens.surface,
+            primaryTextColor: themeTokens.text,
+            primaryBorderColor: themeTokens.border,
+            lineColor: themeTokens.textMuted,
+            textColor: themeTokens.text,
+            mainBkg: themeTokens.surface,
+            nodeBorder: themeTokens.border,
+            activeTaskBkgColor: themeTokens.accent,
+            activeTaskBorderColor: themeTokens.accent,
+          },
+        });
+        await m.parse(deferredContent);
+        const { svg } = await m.render(`lib_mmd_${reactId}_${Date.now()}`, deferredContent);
+        if (!cancelled) {
+          setMermaidSvg(svg);
+          setMermaidError(null);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setMermaidSvg(null);
+          setMermaidError(errorText(e));
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [itemId, itemKind, editing, deferredContent, mode]);
-
-  const flushSave = async (nextTitle: string, nextContent: string, nextTagsText: string) => {
-    const cur = itemRef.current;
-    if (!cur) return;
-    setSaveStatus("saving");
-    try {
-      const parsedTags = nextTagsText
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const updated = await library.updateItem(cur.id, {
-        title: nextTitle.trim() || cur.title,
-        content: nextContent,
-        tags: parsedTags,
-      });
-      dirtyRef.current = false;
-      setSaveStatus("saved");
-      onUpdated(updated);
-    } catch (e) {
-      setSaveStatus("idle");
-      toast(errorText(e), "error");
-    }
-  };
+  }, [itemId, itemKind, editing, deferredContent, mode, themeTokens, reactId]);
 
   const scheduleAutosave = (nextTitle: string, nextContent: string, nextTagsText: string) => {
-    dirtyRef.current = true;
+    const cur = itemRef.current;
+    if (!cur) return;
+    pendingRef.current = {
+      id: cur.id,
+      fallbackTitle: cur.title,
+      title: nextTitle,
+      content: nextContent,
+      tagsText: nextTagsText,
+    };
     setSaveStatus("idle");
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      void flushSave(nextTitle, nextContent, nextTagsText);
+      void flushPending();
     }, 800);
   };
 
@@ -245,15 +306,17 @@ export function LibraryStage({
   }, [itemStateJson]);
 
   const iframeSrcdoc = useMemo(() => {
-    if (itemKind !== "html" && itemKind !== "svg") return null;
+    if (itemKind !== "html" && itemKind !== "svg" && itemKind !== "mermaid") return null;
     return buildCanvasSrcdoc({
       kind: itemKind,
       content: deferredContent,
       mode,
-      tokens: readThemeTokens(mode, theme),
+      tokens: themeTokens,
       initialState: initialAppState,
+      mermaidSvg: itemKind === "mermaid" ? mermaidSvg : null,
+      mermaidError: itemKind === "mermaid" ? mermaidError : null,
     });
-  }, [itemKind, deferredContent, mode, theme, initialAppState]);
+  }, [itemKind, deferredContent, mode, themeTokens, initialAppState, mermaidSvg, mermaidError]);
 
   if (!item) {
     return (
@@ -262,7 +325,7 @@ export function LibraryStage({
           <div className="lib-stage-left">
             <button
               type="button"
-              className={`btn-icon sm ${navCollapsed ? "on" : ""}`}
+              className={`insp-icon ${navCollapsed ? "on" : ""}`}
               title={t("lib.toggleNav")}
               aria-label={t("lib.toggleNav")}
               onClick={onToggleNav}
@@ -273,7 +336,7 @@ export function LibraryStage({
           <div className="lib-stage-right">
             <button
               type="button"
-              className={`btn-icon sm ${maximized ? "on" : ""}`}
+              className={`insp-icon ${maximized ? "on" : ""}`}
               title={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
               aria-label={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
               onClick={onToggleMaximize}
@@ -339,6 +402,7 @@ export function LibraryStage({
     setDraftTags(parsedTags);
     setTagDraftInput("");
     setMoreOpen(false);
+    setMorePage("main");
     setTagsModalOpen(true);
   };
 
@@ -380,6 +444,7 @@ export function LibraryStage({
 
   const handleDelete = async () => {
     try {
+      pendingRef.current = null;
       await library.deleteItem(item.id);
       setConfirmDelete(false);
       onDeleted(item.id);
@@ -403,7 +468,7 @@ export function LibraryStage({
 
           <button
             type="button"
-            className={`btn-icon sm ${navCollapsed && !maximized ? "on" : ""}`}
+            className={`insp-icon ${navCollapsed && !maximized ? "on" : ""}`}
             title={t("lib.toggleNav")}
             aria-label={t("lib.toggleNav")}
             onClick={onToggleNav}
@@ -450,18 +515,23 @@ export function LibraryStage({
           {saveStatus === "saving" && <span className="lib-nav-count">{t("lib.saving")}</span>}
           {saveStatus === "saved" && <span className="lib-nav-count">{t("lib.saved")}</span>}
 
-          <button
-            type="button"
-            className={`btn ghost sm ${editing ? "active" : ""}`}
-            onClick={() => {
-              setViewingVersion(null);
-              setViewingContent(null);
-              setEditing((v) => !v);
+          <SegmentedControl<"preview" | "edit">
+            value={editing ? "edit" : "preview"}
+            options={[
+              { value: "preview", label: t("lib.preview") },
+              { value: "edit", label: t("lib.edit") },
+            ]}
+            onChange={(modeVal) => {
+              if (modeVal === "edit") {
+                setViewingVersion(null);
+                setViewingContent(null);
+                setEditing(true);
+              } else {
+                setEditing(false);
+              }
             }}
-          >
-            <PencilIcon size={13} />
-            <span>{editing ? t("lib.preview") : t("lib.edit")}</span>
-          </button>
+            ariaLabel={t("lib.edit")}
+          />
 
           <button
             type="button"
@@ -528,120 +598,122 @@ export function LibraryStage({
             }}
             placement="bottom"
             align="end"
-            className="menu-pop"
+            className="menu-pop lib-slide-pop"
             role="menu"
           >
-            {morePage === "main" ? (
-              <div className="menu-list">
-                {versions.length > 0 && (
+            <SlideSwap id={morePage} at={morePage === "versions" ? 1 : 0}>
+              {morePage === "main" ? (
+                <div className="menu-list">
+                  {versions.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() => setMorePage("versions")}
+                    >
+                      <span className="menu-item-icon"><HistoryIcon size={14} /></span>
+                      <span className="menu-item-label">
+                        {t("lib.versions")} (v{viewingVersion ?? item.current_version})
+                      </span>
+                      <ChevronRightIcon size={13} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
                     className="menu-item"
-                    onClick={() => setMorePage("versions")}
+                    onClick={openTagsModal}
                   >
-                    <span className="menu-item-icon"><HistoryIcon size={14} /></span>
+                    <span className="menu-item-icon"><PencilIcon size={14} /></span>
                     <span className="menu-item-label">
-                      {t("lib.versions")} (v{viewingVersion ?? item.current_version})
+                      {t("lib.editTags")}
+                      {parsedTags.length > 0 ? ` (${parsedTags.length})` : ""}
                     </span>
-                    <ChevronRightIcon size={13} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item"
-                  onClick={openTagsModal}
-                >
-                  <span className="menu-item-icon"><PencilIcon size={14} /></span>
-                  <span className="menu-item-label">
-                    {t("lib.editTags")}
-                    {parsedTags.length > 0 ? ` (${parsedTags.length})` : ""}
-                  </span>
-                </button>
-                {!item.parent_id && (
+                  {!item.parent_id && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onAddSubpage(item);
+                      }}
+                    >
+                      <span className="menu-item-icon"><PlusIcon size={14} /></span>
+                      <span className="menu-item-label">{t("lib.addSubpage")}</span>
+                    </button>
+                  )}
+                  {item.source_session_id && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        navigate("chat", item.source_session_id!);
+                      }}
+                    >
+                      <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
+                      <span className="menu-item-label">{t("lib.openChat")}</span>
+                    </button>
+                  )}
+                  <div className="lib-ctx-divider" />
                   <button
                     type="button"
                     role="menuitem"
-                    className="menu-item"
+                    className="menu-item danger-item"
                     onClick={() => {
                       setMoreOpen(false);
-                      onAddSubpage(item);
+                      setConfirmDelete(true);
                     }}
                   >
-                    <span className="menu-item-icon"><PlusIcon size={14} /></span>
-                    <span className="menu-item-label">{t("lib.addSubpage")}</span>
+                    <span className="menu-item-icon"><TrashIcon size={14} /></span>
+                    <span className="menu-item-label">{t("lib.deleteItem")}</span>
                   </button>
-                )}
-                {item.source_session_id && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      navigate("chat", item.source_session_id!);
-                    }}
-                  >
-                    <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
-                    <span className="menu-item-label">{t("lib.openChat")}</span>
-                  </button>
-                )}
-                <div className="lib-ctx-divider" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item danger-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setConfirmDelete(true);
-                  }}
-                >
-                  <span className="menu-item-icon"><TrashIcon size={14} /></span>
-                  <span className="menu-item-label">{t("lib.deleteItem")}</span>
-                </button>
-              </div>
-            ) : (
-              <div className="menu-list lib-ver-submenu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item lib-ver-back"
-                  onClick={() => setMorePage("main")}
-                >
-                  <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                  <span className="menu-item-label">{t("lib.versions")}</span>
-                </button>
-                <div className="lib-ctx-divider" />
-                <div className="lib-ver-list">
-                  {versions.map((v) => {
-                    const active = (viewingVersion ?? item.current_version) === v.version;
-                    return (
-                      <button
-                        key={v.version}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={active}
-                        className={`menu-item ${active ? "active" : ""}`}
-                        onClick={() => {
-                          setMoreOpen(false);
-                          setMorePage("main");
-                          void handleSelectVersion(v.version);
-                        }}
-                      >
-                        <span className="menu-item-icon">
-                          {active ? <CheckIcon size={13} /> : <HistoryIcon size={13} />}
-                        </span>
-                        <span className="menu-item-label">
-                          v{v.version} · {v.author_kind === "agent" ? "AI" : "You"}
-                          {v.summary ? ` — ${v.summary}` : ""}
-                        </span>
-                      </button>
-                    );
-                  })}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="menu-list lib-ver-submenu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item lib-ver-back"
+                    onClick={() => setMorePage("main")}
+                  >
+                    <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                    <span className="menu-item-label">{t("lib.versions")}</span>
+                  </button>
+                  <div className="lib-ctx-divider" />
+                  <div className="lib-ver-list">
+                    {versions.map((v) => {
+                      const active = (viewingVersion ?? item.current_version) === v.version;
+                      return (
+                        <button
+                          key={v.version}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          className={`menu-item ${active ? "active" : ""}`}
+                          onClick={() => {
+                            setMoreOpen(false);
+                            setMorePage("main");
+                            void handleSelectVersion(v.version);
+                          }}
+                        >
+                          <span className="menu-item-icon">
+                            {active ? <CheckIcon size={13} /> : <HistoryIcon size={13} />}
+                          </span>
+                          <span className="menu-item-label">
+                            v{v.version} · {v.author_kind === "agent" ? "AI" : "You"}
+                            {v.summary ? ` — ${v.summary}` : ""}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </SlideSwap>
           </Popover>
         </div>
       </div>
@@ -656,23 +728,23 @@ export function LibraryStage({
               setContent(next);
               scheduleAutosave(title, next, tagsText);
             }}
-            onSave={() => void flushSave(title, content, tagsText)}
+            onSave={() =>
+              void flushPending({
+                id: item.id,
+                fallbackTitle: item.title,
+                title,
+                content,
+                tagsText,
+              })
+            }
           />
         ) : item.kind === "markdown" ? (
           <div className="lib-preview-wrap markdown">
             <Markdown text={deferredContent} />
           </div>
-        ) : item.kind === "mermaid" ? (
-          <div className="lib-svg-preview">
-            {mermaidSvg ? (
-              <div dangerouslySetInnerHTML={{ __html: mermaidSvg }} />
-            ) : (
-              <pre>{deferredContent}</pre>
-            )}
-          </div>
         ) : (
           <iframe
-            key={`${item.id}-${viewingVersion ?? item.current_version}`}
+            key={`${item.id}-${viewingVersion ?? item.current_version}-${mode}-${theme}`}
             className="lib-iframe"
             sandbox="allow-scripts"
             title={item.title}

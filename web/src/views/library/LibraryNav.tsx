@@ -1,8 +1,19 @@
+import { AnimatePresence } from "motion/react";
 import { useState } from "react";
 import { errorText, library, type LibraryTree } from "../../api";
-import { ChevronRightIcon, FolderIcon, LayersIcon, PinIcon, PlusIcon, TrashIcon } from "../../brand/Icons";
+import {
+  ChevronRightIcon,
+  FolderIcon,
+  LayersIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  TrashIcon,
+  XIcon,
+} from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
+import { Collapse } from "../../components/ui";
 import { useT } from "../../i18n";
 
 export type LibraryScope =
@@ -22,9 +33,10 @@ interface Props {
   onSelectScope: (scope: LibraryScope) => void;
   onReloadTree: () => void;
   onDropItems: (itemIds: string[], sectionId: string, sectionLabel: string) => void;
+  onCloseMobile?: () => void;
 }
 
-export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropItems }: Props) {
+export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropItems, onCloseMobile }: Props) {
   const t = useT();
   const toast = useToast();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -33,12 +45,20 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
   const [newNbName, setNewNbName] = useState("");
   const [creatingSecFor, setCreatingSecFor] = useState<string | null>(null);
   const [newSecName, setNewSecName] = useState("");
+  const [renaming, setRenaming] = useState<
+    { kind: "notebook" | "section"; id: string; value: string } | null
+  >(null);
   const [confirmDelete, setConfirmDelete] = useState<
     { kind: "notebook"; id: string; name: string } | { kind: "section"; id: string; name: string } | null
   >(null);
 
   const isExpanded = (id: string) => expanded[id] !== false;
   const toggleExpanded = (id: string) => setExpanded((prev) => ({ ...prev, [id]: !isExpanded(id) }));
+
+  const pickScope = (next: LibraryScope) => {
+    onSelectScope(next);
+    onCloseMobile?.();
+  };
 
   const handleCreateNotebook = async () => {
     const name = newNbName.trim();
@@ -52,7 +72,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
       setNewNbName("");
       setCreatingNb(false);
       onReloadTree();
-      onSelectScope({ mode: "notebook", notebookId: created.id });
+      pickScope({ mode: "notebook", notebookId: created.id });
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -71,7 +91,25 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
       setCreatingSecFor(null);
       setExpanded((prev) => ({ ...prev, [notebookId]: true }));
       onReloadTree();
-      onSelectScope({ mode: "section", notebookId, sectionId: created.id });
+      pickScope({ mode: "section", notebookId, sectionId: created.id });
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const handleRenameSubmit = async () => {
+    if (!renaming) return;
+    const { kind, id, value } = renaming;
+    setRenaming(null);
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    try {
+      if (kind === "notebook") {
+        await library.updateNotebook(id, { name: trimmed });
+      } else {
+        await library.updateSection(id, { name: trimmed });
+      }
+      onReloadTree();
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -106,15 +144,15 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
   const inboxSectionId = inboxNb?.sections[0]?.id ?? "inbox-general";
   const userNotebooks = (tree?.notebooks ?? []).filter((n) => !n.is_inbox);
 
-  const dropHandlers = (sectionId: string, label: string) => ({
+  const dropHandlers = (sectionId: string, label: string, key = sectionId) => ({
     onDragOver: (e: React.DragEvent) => {
       if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
-      if (dragOverSec !== sectionId) setDragOverSec(sectionId);
+      if (dragOverSec !== key) setDragOverSec(key);
     },
     onDragLeave: () => {
-      if (dragOverSec === sectionId) setDragOverSec(null);
+      if (dragOverSec === key) setDragOverSec(null);
     },
     onDrop: (e: React.DragEvent) => {
       e.preventDefault();
@@ -136,6 +174,16 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
     <aside className="lib-nav" aria-label={t("lib.title")}>
       <div className="lib-nav-head">
         <span className="lib-nav-title">{t("lib.title")}</span>
+        {onCloseMobile && (
+          <button
+            type="button"
+            className="lib-row-act lib-mobile-close"
+            aria-label={t("common.close")}
+            onClick={onCloseMobile}
+          >
+            <XIcon size={14} />
+          </button>
+        )}
       </div>
 
       <div className="lib-nav-scroll">
@@ -143,7 +191,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "all" ? "active" : ""}`}
-            onClick={() => onSelectScope({ mode: "all" })}
+            onClick={() => pickScope({ mode: "all" })}
           >
             <LayersIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.all")}</span>
@@ -153,7 +201,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "pinned" ? "active" : ""}`}
-            onClick={() => onSelectScope({ mode: "pinned" })}
+            onClick={() => pickScope({ mode: "pinned" })}
           >
             <PinIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.pinned")}</span>
@@ -163,7 +211,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "inbox" ? "active" : ""} ${dragOverSec === inboxSectionId ? "drop-target" : ""}`}
-            onClick={() => onSelectScope({ mode: "inbox" })}
+            onClick={() => pickScope({ mode: "inbox" })}
             {...dropHandlers(inboxSectionId, t("lib.view.inbox"))}
           >
             <FolderIcon size={14} />
@@ -174,7 +222,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           <button
             type="button"
             className={`lib-nav-btn ${scope.mode === "recent" ? "active" : ""}`}
-            onClick={() => onSelectScope({ mode: "recent" })}
+            onClick={() => pickScope({ mode: "recent" })}
           >
             <LayersIcon size={14} />
             <span className="lib-nav-btn-label">{t("lib.view.recentCanvases")}</span>
@@ -218,67 +266,115 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
           {userNotebooks.map((nb) => {
             const open = isExpanded(nb.id);
             const nbActive = scope.mode === "notebook" && scope.notebookId === nb.id;
+            const defaultSec = nb.sections[0];
+            const isRenamingNb = renaming?.kind === "notebook" && renaming.id === nb.id;
             return (
               <div key={nb.id} className="lib-nb-block">
-                <div className="lib-nb-row">
-                  <button
-                    type="button"
-                    className={`lib-nav-btn ${nbActive ? "active" : ""}`}
-                    onClick={() => onSelectScope({ mode: "notebook", notebookId: nb.id })}
-                  >
-                    <span
-                      style={{
-                        display: "inline-flex",
-                        transform: open ? "rotate(90deg)" : "none",
-                        transition: "transform 120ms ease",
+                {isRenamingNb ? (
+                  <div className="lib-inline-create">
+                    <input
+                      autoFocus
+                      value={renaming.value}
+                      onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleRenameSubmit();
+                        if (e.key === "Escape") setRenaming(null);
                       }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleExpanded(nb.id);
-                      }}
-                    >
-                      <ChevronRightIcon size={12} />
-                    </span>
-                    <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
-                    <span className="lib-nav-btn-label">{nb.name}</span>
-                    <span className="lib-nav-count">{nb.item_count}</span>
-                  </button>
-                  <div className="lib-nb-actions">
-                    <button
-                      type="button"
-                      className="lib-row-act"
-                      title={t("lib.newSection")}
-                      aria-label={t("lib.newSection")}
-                      onClick={() => {
-                        setCreatingSecFor(nb.id);
-                        setNewSecName("");
-                        setExpanded((prev) => ({ ...prev, [nb.id]: true }));
-                      }}
-                    >
-                      <PlusIcon size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      className="lib-row-act is-danger"
-                      title={t("lib.deleteNotebook")}
-                      aria-label={t("lib.deleteNotebook")}
-                      onClick={() => setConfirmDelete({ kind: "notebook", id: nb.id, name: nb.name })}
-                    >
-                      <TrashIcon size={12} />
-                    </button>
+                      onBlur={() => void handleRenameSubmit()}
+                    />
                   </div>
-                </div>
+                ) : (
+                  <div className="lib-nb-row">
+                    <button
+                      type="button"
+                      className={`lib-nav-btn ${nbActive ? "active" : ""} ${dragOverSec === `nb:${nb.id}` ? "drop-target" : ""}`}
+                      onClick={() => pickScope({ mode: "notebook", notebookId: nb.id })}
+                      onDoubleClick={() => setRenaming({ kind: "notebook", id: nb.id, value: nb.name })}
+                      {...(defaultSec
+                        ? dropHandlers(defaultSec.id, `${nb.name} / ${defaultSec.name}`, `nb:${nb.id}`)
+                        : {})}
+                    >
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          transform: open ? "rotate(90deg)" : "none",
+                          transition: "transform 140ms ease",
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleExpanded(nb.id);
+                        }}
+                      >
+                        <ChevronRightIcon size={12} />
+                      </span>
+                      <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
+                      <span className="lib-nav-btn-label">{nb.name}</span>
+                      <span className="lib-nav-count">{nb.item_count}</span>
+                    </button>
+                    <div className="lib-nb-actions">
+                      <button
+                        type="button"
+                        className="lib-row-act"
+                        title={t("lib.newSection")}
+                        aria-label={t("lib.newSection")}
+                        onClick={() => {
+                          setCreatingSecFor(nb.id);
+                          setNewSecName("");
+                          setExpanded((prev) => ({ ...prev, [nb.id]: true }));
+                        }}
+                      >
+                        <PlusIcon size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="lib-row-act"
+                        title={t("lib.rename")}
+                        aria-label={t("lib.rename")}
+                        onClick={() => setRenaming({ kind: "notebook", id: nb.id, value: nb.name })}
+                      >
+                        <PencilIcon size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="lib-row-act is-danger"
+                        title={t("lib.deleteNotebook")}
+                        aria-label={t("lib.deleteNotebook")}
+                        onClick={() => setConfirmDelete({ kind: "notebook", id: nb.id, name: nb.name })}
+                      >
+                        <TrashIcon size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-                {open && (
+                <Collapse open={open}>
                   <div className="lib-sec-list">
                     {nb.sections.map((sec) => {
                       const secActive = scope.mode === "section" && scope.sectionId === sec.id;
+                      const isRenamingSec = renaming?.kind === "section" && renaming.id === sec.id;
+                      if (isRenamingSec) {
+                        return (
+                          <div key={sec.id} className="lib-inline-create">
+                            <input
+                              autoFocus
+                              value={renaming.value}
+                              onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") void handleRenameSubmit();
+                                if (e.key === "Escape") setRenaming(null);
+                              }}
+                              onBlur={() => void handleRenameSubmit()}
+                            />
+                          </div>
+                        );
+                      }
                       return (
                         <div key={sec.id} className="lib-sec-row">
                           <button
                             type="button"
                             className={`lib-nav-btn ${secActive ? "active" : ""} ${dragOverSec === sec.id ? "drop-target" : ""}`}
-                            onClick={() => onSelectScope({ mode: "section", notebookId: nb.id, sectionId: sec.id })}
+                            onClick={() => pickScope({ mode: "section", notebookId: nb.id, sectionId: sec.id })}
+                            onDoubleClick={() => setRenaming({ kind: "section", id: sec.id, value: sec.name })}
                             {...dropHandlers(sec.id, `${nb.name} / ${sec.name}`)}
                           >
                             <span
@@ -288,8 +384,17 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                             <span className="lib-nav-btn-label">{sec.name}</span>
                             <span className="lib-nav-count">{sec.item_count}</span>
                           </button>
-                          {!sec.is_default && (
-                            <div className="lib-nb-actions">
+                          <div className="lib-nb-actions">
+                            <button
+                              type="button"
+                              className="lib-row-act"
+                              title={t("lib.rename")}
+                              aria-label={t("lib.rename")}
+                              onClick={() => setRenaming({ kind: "section", id: sec.id, value: sec.name })}
+                            >
+                              <PencilIcon size={11} />
+                            </button>
+                            {!sec.is_default && (
                               <button
                                 type="button"
                                 className="lib-row-act is-danger"
@@ -299,8 +404,8 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                               >
                                 <TrashIcon size={11} />
                               </button>
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -320,28 +425,31 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                       </div>
                     )}
                   </div>
-                )}
+                </Collapse>
               </div>
             );
           })}
         </div>
       </div>
 
-      {confirmDelete && (
-        <ConfirmModal
-          title={confirmDelete.kind === "notebook" ? t("lib.deleteNotebook") : t("lib.deleteSection")}
-          body={
-            confirmDelete.kind === "notebook"
-              ? t("lib.deleteNotebookConfirm", { name: confirmDelete.name })
-              : t("lib.deleteSectionConfirm", { name: confirmDelete.name })
-          }
-          confirmLabel={t("common.delete")}
-          cancelLabel={t("common.cancel")}
-          danger
-          onConfirm={() => void handleConfirmDelete()}
-          onClose={() => setConfirmDelete(null)}
-        />
-      )}
+      <AnimatePresence>
+        {confirmDelete && (
+          <ConfirmModal
+            key={`${confirmDelete.kind}-${confirmDelete.id}`}
+            title={confirmDelete.kind === "notebook" ? t("lib.deleteNotebook") : t("lib.deleteSection")}
+            body={
+              confirmDelete.kind === "notebook"
+                ? t("lib.deleteNotebookConfirm", { name: confirmDelete.name })
+                : t("lib.deleteSectionConfirm", { name: confirmDelete.name })
+            }
+            confirmLabel={t("common.delete")}
+            cancelLabel={t("common.cancel")}
+            danger
+            onConfirm={() => void handleConfirmDelete()}
+            onClose={() => setConfirmDelete(null)}
+          />
+        )}
+      </AnimatePresence>
     </aside>
   );
 }

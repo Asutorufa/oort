@@ -73,6 +73,7 @@ export const libraryEn = {
   "lib.editTags": "Edit tags",
   "lib.addTagPlaceholder": "Type a tag and press Enter…",
   "lib.backToLatest": "Latest",
+  "lib.rename": "Rename",
 } as const;
 
 export type LibraryKey = keyof typeof libraryEn;
@@ -149,6 +150,7 @@ export const libraryJa: Record<LibraryKey, Message> = {
   "lib.editTags": "タグを編集",
   "lib.addTagPlaceholder": "タグを入力して Enter…",
   "lib.backToLatest": "最新へ",
+  "lib.rename": "名前を変更",
 };
 
 export const libraryKo: Record<LibraryKey, Message> = {
@@ -223,4 +225,5 @@ export const libraryKo: Record<LibraryKey, Message> = {
   "lib.editTags": "태그 편집",
   "lib.addTagPlaceholder": "태그 입력 후 Enter…",
   "lib.backToLatest": "최신으로",
+  "lib.rename": "이름 변경",
 };

@@ -1,11 +1,28 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { LibraryItemSummary, LibraryKind, LibraryTree, RecentCanvasEntry } from "../../api";
-import { ArrowLeftIcon, ChevronRightIcon, FolderIcon, PinIcon, PlusIcon, TrashIcon } from "../../brand/Icons";
+import {
+  ArrowLeftIcon,
+  ChevronRightIcon,
+  FolderIcon,
+  MenuIcon,
+  PinIcon,
+  PlusIcon,
+  TrashIcon,
+} from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
+import { Popover, SlideSwap } from "../../components/ui";
+import { useContextMenu } from "../../components/workspace/workbench/useContextMenu";
 import { useT } from "../../i18n";
+import { grow } from "../../lib/motion";
+import { useScopeLook } from "../../theme/ThemeProvider";
 import { DRAG_MIME } from "./LibraryNav";
 
-const KINDS: { id: LibraryKind | ""; label: "lib.kind.all" | "lib.kind.markdown" | "lib.kind.html" | "lib.kind.svg" | "lib.kind.mermaid" }[] = [
+const KINDS: {
+  id: LibraryKind | "";
+  label: "lib.kind.all" | "lib.kind.markdown" | "lib.kind.html" | "lib.kind.svg" | "lib.kind.mermaid";
+}[] = [
   { id: "", label: "lib.kind.all" },
   { id: "markdown", label: "lib.kind.markdown" },
   { id: "html", label: "lib.kind.html" },
@@ -15,6 +32,14 @@ const KINDS: { id: LibraryKind | ""; label: "lib.kind.all" | "lib.kind.markdown"
 
 const ROW_HEIGHT = 74;
 const OVERSCAN = 8;
+
+type CtxState = {
+  x: number;
+  y: number;
+  targetIds: string[];
+  page: "main" | "notebooks" | "sections";
+  notebookId?: string;
+};
 
 interface Props {
   isRecentMode: boolean;
@@ -35,6 +60,8 @@ interface Props {
   onOpenLibraryItem: (id: string) => void;
   onMoveItems: (itemIds: string[], sectionId: string, sectionLabel: string) => void;
   onDeleteItems: (itemIds: string[]) => void;
+  onOpenMenu?: () => void;
+  onOpenMobileNav?: () => void;
 }
 
 /** Order items so 1-level sub-pages appear right below their parent when both are loaded. */
@@ -87,20 +114,19 @@ export function LibraryList({
   onOpenLibraryItem,
   onMoveItems,
   onDeleteItems,
+  onOpenMenu,
+  onOpenMobileNav,
 }: Props) {
   const t = useT();
+  const reduced = useReducedMotion();
+  const look = useScopeLook();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const batchMoveBtnRef = useRef<HTMLButtonElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(640);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [lastAnchorId, setLastAnchorId] = useState<string | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{
-    x: number;
-    y: number;
-    targetIds: string[];
-    page: "main" | "notebooks" | "sections";
-    notebookId?: string;
-  } | null>(null);
+  const { menu: ctxMenu, setMenu: setCtxMenu, ref: ctxRef } = useContextMenu<CtxState>();
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
   const [batchMoveNotebookId, setBatchMoveNotebookId] = useState<string | null>(null);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState<string[] | null>(null);
@@ -114,21 +140,6 @@ export function LibraryList({
   const batchNotebook = batchMoveNotebookId
     ? (notebooks.find((n) => n.id === batchMoveNotebookId) ?? null)
     : null;
-
-  // Close context menu on outside click or Escape.
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [ctxMenu]);
 
   // Clear stale checked ids when items list changes.
   useEffect(() => {
@@ -167,9 +178,7 @@ export function LibraryList({
   const handleRowContextMenu = (e: React.MouseEvent, item: LibraryItemSummary) => {
     e.preventDefault();
     const targetIds = checkedSet.has(item.id) ? checkedIds : [item.id];
-    const x = Math.min(e.clientX, window.innerWidth - 230);
-    const y = Math.min(e.clientY, window.innerHeight - 260);
-    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), targetIds, page: "main" });
+    setCtxMenu({ x: e.clientX, y: e.clientY, targetIds, page: "main" });
   };
 
   const handleDragStart = (e: React.DragEvent, item: LibraryItemSummary) => {
@@ -177,6 +186,7 @@ export function LibraryList({
     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(dragIds));
     e.dataTransfer.effectAllowed = "move";
   };
+
   const useVirtual = ordered.length > 80;
   const startIdx = useVirtual ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN) : 0;
   const endIdx = useVirtual
@@ -184,10 +194,34 @@ export function LibraryList({
     : ordered.length;
   const visible = ordered.slice(startIdx, endIdx);
 
+  const ctxSlideId = ctxMenu ? `${ctxMenu.page}:${ctxMenu.notebookId ?? ""}` : "main:";
+  const ctxSlideAt = ctxMenu?.page === "sections" ? 2 : ctxMenu?.page === "notebooks" ? 1 : 0;
+
   return (
     <section className="lib-list-pane" aria-label={t("lib.title")}>
       <div className="lib-list-head">
         <div className="lib-search-row">
+          {onOpenMenu && (
+            <button
+              type="button"
+              className="insp-icon mobile-menu-btn"
+              aria-label={t("sidebar.openMenu")}
+              onClick={onOpenMenu}
+            >
+              <MenuIcon size={16} />
+            </button>
+          )}
+          {onOpenMobileNav && (
+            <button
+              type="button"
+              className="insp-icon lib-mobile-nav-btn"
+              title={t("lib.notebooks")}
+              aria-label={t("lib.notebooks")}
+              onClick={onOpenMobileNav}
+            >
+              <FolderIcon size={15} />
+            </button>
+          )}
           {!isRecentMode && (
             <input
               type="search"
@@ -228,16 +262,105 @@ export function LibraryList({
             <span className="lib-batch-count">{t("lib.selectedCount", { count: checkedIds.length })}</span>
             <div className="lib-batch-actions">
               <button
+                ref={batchMoveBtnRef}
                 type="button"
                 className="btn ghost xs"
-                onClick={() => setBatchMoveOpen((o) => !o)}
+                onClick={() => {
+                  setBatchMoveNotebookId(null);
+                  setBatchMoveOpen((o) => !o);
+                }}
               >
                 <FolderIcon size={12} />
                 <span>{t("lib.moveTo")}</span>
               </button>
+              <Popover
+                anchor={batchMoveBtnRef}
+                open={batchMoveOpen}
+                onClose={() => {
+                  setBatchMoveOpen(false);
+                  setBatchMoveNotebookId(null);
+                }}
+                placement="bottom"
+                align="end"
+                className="menu-pop lib-slide-pop"
+                role="menu"
+              >
+                <SlideSwap id={batchNotebook ? `sec:${batchNotebook.id}` : "nbs"} at={batchNotebook ? 1 : 0}>
+                  {batchNotebook ? (
+                    <div className="menu-list">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item lib-ver-back"
+                        onClick={() => setBatchMoveNotebookId(null)}
+                      >
+                        <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                        <span className="menu-item-label">{batchNotebook.name}</span>
+                      </button>
+                      <div className="lib-ctx-divider" />
+                      <div className="lib-ctx-sections">
+                        {batchNotebook.sections.map((sec) => (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            role="menuitem"
+                            className="menu-item"
+                            onClick={() => {
+                              onMoveItems(checkedIds, sec.id, `${batchNotebook.name} / ${sec.name}`);
+                              setCheckedIds([]);
+                              setBatchMoveOpen(false);
+                              setBatchMoveNotebookId(null);
+                            }}
+                          >
+                            <span
+                              className="lib-sec-dot"
+                              style={{ background: sec.color || batchNotebook.color || "var(--accent)" }}
+                            />
+                            <span className="menu-item-label">{sec.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="menu-list">
+                      <div className="lib-ctx-sections">
+                        {notebooks.map((nb) => (
+                          <button
+                            key={nb.id}
+                            type="button"
+                            role="menuitem"
+                            className="menu-item"
+                            onClick={() => {
+                              if (nb.sections.length === 1) {
+                                const only = nb.sections[0];
+                                onMoveItems(
+                                  checkedIds,
+                                  only.id,
+                                  nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`,
+                                );
+                                setCheckedIds([]);
+                                setBatchMoveOpen(false);
+                                setBatchMoveNotebookId(null);
+                              } else {
+                                setBatchMoveNotebookId(nb.id);
+                              }
+                            }}
+                          >
+                            <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
+                            <span className="menu-item-label">{nb.name}</span>
+                            {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </SlideSwap>
+              </Popover>
+
               <button
                 type="button"
                 className="btn ghost xs"
+                aria-label={t("lib.deleteSelected", { count: checkedIds.length })}
                 onClick={() => setConfirmBatchDelete(checkedIds)}
               >
                 <TrashIcon size={12} />
@@ -253,63 +376,6 @@ export function LibraryList({
                 {t("lib.clearSelection")}
               </button>
             </div>
-          </div>
-        )}
-
-        {batchMoveOpen && checkedIds.length > 0 && (
-          <div className="lib-batch-move-list">
-            {batchNotebook ? (
-              <>
-                <button
-                  type="button"
-                  className="lib-ctx-item lib-ver-back"
-                  onClick={() => setBatchMoveNotebookId(null)}
-                >
-                  <ArrowLeftIcon size={12} />
-                  <span>{batchNotebook.name}</span>
-                </button>
-                <div className="lib-ctx-divider" />
-                {batchNotebook.sections.map((sec) => (
-                  <button
-                    key={sec.id}
-                    type="button"
-                    className="lib-ctx-item"
-                    onClick={() => {
-                      onMoveItems(checkedIds, sec.id, `${batchNotebook.name} / ${sec.name}`);
-                      setCheckedIds([]);
-                      setBatchMoveOpen(false);
-                      setBatchMoveNotebookId(null);
-                    }}
-                  >
-                    <span className="lib-sec-dot" style={{ background: sec.color || batchNotebook.color || "var(--accent)" }} />
-                    <span>{sec.name}</span>
-                  </button>
-                ))}
-              </>
-            ) : (
-              notebooks.map((nb) => (
-                <button
-                  key={nb.id}
-                  type="button"
-                  className="lib-ctx-item"
-                  onClick={() => {
-                    if (nb.sections.length === 1) {
-                      const only = nb.sections[0];
-                      onMoveItems(checkedIds, only.id, nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`);
-                      setCheckedIds([]);
-                      setBatchMoveOpen(false);
-                      setBatchMoveNotebookId(null);
-                    } else {
-                      setBatchMoveNotebookId(nb.id);
-                    }
-                  }}
-                >
-                  <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
-                  <span style={{ flex: 1 }}>{nb.name}</span>
-                  {nb.sections.length > 1 && <ChevronRightIcon size={12} />}
-                </button>
-              ))
-            )}
           </div>
         )}
       </div>
@@ -418,148 +484,172 @@ export function LibraryList({
         )}
       </div>
 
-      {ctxMenu && (
-        <div
-          className="menu-pop lib-ctx-menu"
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          role="menu"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {ctxMenu.page === "main" ? (
-            <div className="menu-list">
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item"
-                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))}
-              >
-                <span className="menu-item-icon"><FolderIcon size={14} /></span>
-                <span className="menu-item-label">
-                  {t("lib.moveTo")}
-                  {ctxMenu.targetIds.length > 1 ? ` (${ctxMenu.targetIds.length})` : ""}
-                </span>
-                <ChevronRightIcon size={13} />
-              </button>
-              <div className="lib-ctx-divider" />
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item danger-item"
-                onClick={() => {
-                  const ids = ctxMenu.targetIds;
-                  setCtxMenu(null);
-                  setConfirmBatchDelete(ids);
-                }}
-              >
-                <span className="menu-item-icon"><TrashIcon size={14} /></span>
-                <span className="menu-item-label">
-                  {ctxMenu.targetIds.length > 1
-                    ? t("lib.deleteSelected", { count: ctxMenu.targetIds.length })
-                    : t("lib.deleteItem")}
-                </span>
-              </button>
-            </div>
-          ) : ctxMenu.page === "notebooks" ? (
-            <div className="menu-list">
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item lib-ver-back"
-                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "main", notebookId: undefined } : null))}
-              >
-                <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                <span className="menu-item-label">{t("lib.moveTo")}</span>
-              </button>
-              <div className="lib-ctx-divider" />
-              <div className="lib-ctx-sections">
-                {notebooks.map((nb) => (
-                  <button
-                    key={nb.id}
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={() => {
-                      if (nb.sections.length === 1) {
-                        const only = nb.sections[0];
-                        onMoveItems(
-                          ctxMenu.targetIds,
-                          only.id,
-                          nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`,
-                        );
-                        setCheckedIds([]);
-                        setCtxMenu(null);
-                      } else {
-                        setCtxMenu((prev) =>
-                          prev ? { ...prev, page: "sections", notebookId: nb.id } : null,
-                        );
+      {createPortal(
+        <AnimatePresence>
+          {ctxMenu && (
+            <motion.div
+              key="lib-ctx-menu"
+              ref={ctxRef}
+              className="menu-pop lib-ctx-menu lib-slide-pop"
+              {...look}
+              role="menu"
+              style={{ left: ctxMenu.x, top: ctxMenu.y, transformOrigin: "0 0" }}
+              variants={reduced ? undefined : grow}
+              initial={reduced ? false : "hidden"}
+              animate={reduced ? undefined : "shown"}
+              exit={reduced ? undefined : "exit"}
+              onPointerDown={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <SlideSwap id={ctxSlideId} at={ctxSlideAt}>
+                {ctxMenu.page === "main" ? (
+                  <div className="menu-list">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() =>
+                        setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))
                       }
-                    }}
-                  >
-                    <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
-                    <span className="menu-item-label">{nb.name}</span>
-                    {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="menu-list">
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item lib-ver-back"
-                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))}
-              >
-                <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                <span className="menu-item-label">{ctxNotebook?.name ?? t("lib.notebooks")}</span>
-              </button>
-              <div className="lib-ctx-divider" />
-              <div className="lib-ctx-sections">
-                {(ctxNotebook?.sections ?? []).map((sec) => (
-                  <button
-                    key={sec.id}
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={() => {
-                      onMoveItems(
-                        ctxMenu.targetIds,
-                        sec.id,
-                        `${ctxNotebook?.name ?? ""} / ${sec.name}`,
-                      );
-                      setCheckedIds([]);
-                      setCtxMenu(null);
-                    }}
-                  >
-                    <span
-                      className="lib-sec-dot"
-                      style={{ background: sec.color || ctxNotebook?.color || "var(--accent)" }}
-                    />
-                    <span className="menu-item-label">{sec.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+                    >
+                      <span className="menu-item-icon"><FolderIcon size={14} /></span>
+                      <span className="menu-item-label">
+                        {t("lib.moveTo")}
+                        {ctxMenu.targetIds.length > 1 ? ` (${ctxMenu.targetIds.length})` : ""}
+                      </span>
+                      <ChevronRightIcon size={13} />
+                    </button>
+                    <div className="lib-ctx-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item danger-item"
+                      onClick={() => {
+                        const ids = ctxMenu.targetIds;
+                        setCtxMenu(null);
+                        setConfirmBatchDelete(ids);
+                      }}
+                    >
+                      <span className="menu-item-icon"><TrashIcon size={14} /></span>
+                      <span className="menu-item-label">
+                        {ctxMenu.targetIds.length > 1
+                          ? t("lib.deleteSelected", { count: ctxMenu.targetIds.length })
+                          : t("lib.deleteItem")}
+                      </span>
+                    </button>
+                  </div>
+                ) : ctxMenu.page === "notebooks" ? (
+                  <div className="menu-list">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item lib-ver-back"
+                      onClick={() =>
+                        setCtxMenu((prev) => (prev ? { ...prev, page: "main", notebookId: undefined } : null))
+                      }
+                    >
+                      <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                      <span className="menu-item-label">{t("lib.moveTo")}</span>
+                    </button>
+                    <div className="lib-ctx-divider" />
+                    <div className="lib-ctx-sections">
+                      {notebooks.map((nb) => (
+                        <button
+                          key={nb.id}
+                          type="button"
+                          role="menuitem"
+                          className="menu-item"
+                          onClick={() => {
+                            if (nb.sections.length === 1) {
+                              const only = nb.sections[0];
+                              onMoveItems(
+                                ctxMenu.targetIds,
+                                only.id,
+                                nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`,
+                              );
+                              setCheckedIds([]);
+                              setCtxMenu(null);
+                            } else {
+                              setCtxMenu((prev) =>
+                                prev ? { ...prev, page: "sections", notebookId: nb.id } : null,
+                              );
+                            }
+                          }}
+                        >
+                          <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
+                          <span className="menu-item-label">{nb.name}</span>
+                          {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="menu-list">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item lib-ver-back"
+                      onClick={() =>
+                        setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))
+                      }
+                    >
+                      <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                      <span className="menu-item-label">{ctxNotebook?.name ?? t("lib.notebooks")}</span>
+                    </button>
+                    <div className="lib-ctx-divider" />
+                    <div className="lib-ctx-sections">
+                      {(ctxNotebook?.sections ?? []).map((sec) => (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          role="menuitem"
+                          className="menu-item"
+                          onClick={() => {
+                            onMoveItems(
+                              ctxMenu.targetIds,
+                              sec.id,
+                              `${ctxNotebook?.name ?? ""} / ${sec.name}`,
+                            );
+                            setCheckedIds([]);
+                            setCtxMenu(null);
+                          }}
+                        >
+                          <span
+                            className="lib-sec-dot"
+                            style={{ background: sec.color || ctxNotebook?.color || "var(--accent)" }}
+                          />
+                          <span className="menu-item-label">{sec.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </SlideSwap>
+            </motion.div>
           )}
-        </div>
+        </AnimatePresence>,
+        document.body,
       )}
 
-      {confirmBatchDelete && (
-        <ConfirmModal
-          title={t("lib.deleteItem")}
-          body={t("lib.deleteSelectedConfirm", { count: confirmBatchDelete.length })}
-          confirmLabel={t("common.delete")}
-          cancelLabel={t("common.cancel")}
-          danger
-          onConfirm={() => {
-            const ids = confirmBatchDelete;
-            setConfirmBatchDelete(null);
-            setCheckedIds([]);
-            onDeleteItems(ids);
-          }}
-          onClose={() => setConfirmBatchDelete(null)}
-        />
-      )}
+      <AnimatePresence>
+        {confirmBatchDelete && (
+          <ConfirmModal
+            key="batch-delete"
+            title={t("lib.deleteItem")}
+            body={t("lib.deleteSelectedConfirm", { count: confirmBatchDelete.length })}
+            confirmLabel={t("common.delete")}
+            cancelLabel={t("common.cancel")}
+            danger
+            onConfirm={() => {
+              const ids = confirmBatchDelete;
+              setConfirmBatchDelete(null);
+              setCheckedIds([]);
+              onDeleteItems(ids);
+            }}
+            onClose={() => setConfirmBatchDelete(null)}
+          />
+        )}
+      </AnimatePresence>
     </section>
   );
 }
