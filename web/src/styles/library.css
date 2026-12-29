@@ -129,18 +129,35 @@
   margin-bottom: 4px;
 }
 
-.lib-nb-row {
+.lib-nb-row,
+.lib-sec-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  min-width: 0;
+}
+
+.lib-nb-row > .lib-nav-btn,
+.lib-sec-row > .lib-nav-btn {
+  flex: 1;
+  min-width: 0;
+  width: auto;
 }
 
 .lib-nb-row .lib-nb-actions,
 .lib-sec-row .lib-nb-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   opacity: 0;
+  pointer-events: none;
   display: flex;
+  align-items: center;
   gap: 2px;
-  flex-shrink: 0;
+  padding-left: 6px;
+  border-radius: 6px;
+  background: var(--bg-surface);
   transition: opacity 120ms ease;
 }
 
@@ -149,6 +166,35 @@
 .lib-nb-row:focus-within .lib-nb-actions,
 .lib-sec-row:focus-within .lib-nb-actions {
   opacity: 1;
+  pointer-events: auto;
+}
+
+.lib-nb-row:hover .lib-nav-count,
+.lib-sec-row:hover .lib-nav-count {
+  opacity: 0;
+}
+
+.lib-row-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.lib-row-act:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.lib-row-act.danger:hover {
+  color: var(--danger);
 }
 
 .lib-sec-list {
@@ -157,12 +203,6 @@
   gap: 1px;
   padding-left: 16px;
   margin-top: 2px;
-}
-
-.lib-sec-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .lib-sec-dot {
