@@ -100,10 +100,16 @@ export function botFolders(p: { workspace_root: string | null; workspace_roots?:
   return p.workspace_root ? [{ path: p.workspace_root, is_primary: true, read_only: false }] : [];
 }
 
+/** Built-in Oort mascot sticker pack and default avatar URL. */
+export const MASCOT_PACK_ID = "oort-mascot";
+export const mascotAvatarUrl = (id: string) => `/api/stickers/${MASCOT_PACK_ID}/${id}/file`;
+export const DEFAULT_MASCOT_AVATAR = mascotAvatarUrl("idle");
+
 /** Built-in starter templates (#256); names and bios are localized, instructions ask for the user's language. */
 export interface BotTemplate {
   id: "steward" | "research" | "travel" | "writer";
   emoji: string;
+  avatar?: { kind: "image"; ref: string };
   groups: string[];
   memory_scope: "global" | "bot_only" | "custom";
   prompt: string;
@@ -113,6 +119,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   {
     id: "steward",
     emoji: "🌿",
+    avatar: { kind: "image", ref: DEFAULT_MASCOT_AVATAR },
     groups: ["memory", "utilities", "core_ux"],
     memory_scope: "global",
     prompt:

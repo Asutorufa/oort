@@ -1,15 +1,25 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { stickers as stickersApi } from "../../api/stickers";
 import type { AvatarKind } from "../../api/types";
 import { ImageIcon } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
 import { AVATAR_ICONS, BotAvatar, type AvatarIcon } from "../../components/everyday/BotAvatar";
 import { useT } from "../../i18n";
 import { acceptedImageRef, AVATAR_ACCEPT, fileToAvatar, firstGrapheme, type AvatarError } from "../../lib/avatarImage";
+import { DEFAULT_MASCOT_AVATAR, MASCOT_PACK_ID, mascotAvatarUrl } from "../../lib/bots";
 import { fade, snappy, tap } from "../../lib/motion";
 
 /** The emoji offered before anything is typed. */
 export const EMOJIS = ["🌿", "✨", "🔎", "✈️", "✍️", "🍳", "💰", "🎧", "🐱", "🌙"];
+
+interface MascotPick {
+  id: string;
+  label: string;
+  url: string;
+}
+
+const FALLBACK_MASCOT: MascotPick[] = [{ id: "idle", label: "Oort", url: DEFAULT_MASCOT_AVATAR }];
 
 export interface Avatar {
   kind: AvatarKind;
@@ -30,6 +40,23 @@ export function BotAvatarPicker({ id, name, value, onChange }: { id: string; nam
   const [emoji, setEmoji] = useState(value.kind === "emoji" && !EMOJIS.includes(value.ref) ? value.ref : "");
   const [url, setUrl] = useState(value.kind === "image" && /^https?:/i.test(value.ref) ? value.ref : "");
   const [busy, setBusy] = useState(false);
+  const [mascots, setMascots] = useState<MascotPick[]>(FALLBACK_MASCOT);
+  useEffect(() => {
+    let active = true;
+    stickersApi
+      .catalog()
+      .then((c) => {
+        if (!active) return;
+        const list = c.stickers
+          .filter((s) => s.pack_id === MASCOT_PACK_ID)
+          .map((s) => ({ id: s.id, label: s.label || s.id, url: mascotAvatarUrl(s.id) }));
+        if (list.length > 0) setMascots(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const preview = { id, name: name || "?", display_name: name, avatar_kind: value.kind, avatar_ref: value.ref };
   const pick = (a: Avatar) => {
     setError(null);
@@ -89,6 +116,22 @@ export function BotAvatarPicker({ id, name, value, onChange }: { id: string; nam
           </AnimatePresence>
         </button>
         <div className="bot-avatar-picks" role="group" aria-label={t("bots.avatar")}>
+          {mascots.map((m) => (
+            <motion.button
+              key={`mascot:${m.id}`}
+              type="button"
+              whileTap={tap}
+              title={m.label}
+              aria-label={m.label}
+              className={`avatar-pick img ${value.kind === "image" && value.ref === m.url ? "on" : ""}`}
+              onClick={() => {
+                setUrl("");
+                pick({ kind: "image", ref: m.url });
+              }}
+            >
+              <img src={m.url} alt="" />
+            </motion.button>
+          ))}
           {EMOJIS.map((e) => (
             <motion.button key={e} type="button" whileTap={tap} className={`avatar-pick ${value.kind === "emoji" && value.ref === e ? "on" : ""}`} onClick={() => pick({ kind: "emoji", ref: e })}>
               {e}

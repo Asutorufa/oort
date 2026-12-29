@@ -158,16 +158,14 @@ impl StickerService {
         }
     }
 
-    /// Brings the built-in pack's rows in (once per process).
+    /// Brings the built-in packs' rows in (once per process).
     async fn ensure_ready(&self) {
         self.ready
             .get_or_init(|| async {
-                if let Err(e) = self
-                    .store
-                    .sync_builtin_sticker_pack(&builtin::get().pack)
-                    .await
-                {
-                    tracing::warn!(error = %e, "built-in sticker pack not synced");
+                for b in builtin::all() {
+                    if let Err(e) = self.store.sync_builtin_sticker_pack(&b.pack).await {
+                        tracing::warn!(pack = %b.pack.id, error = %e, "built-in sticker pack not synced");
+                    }
                 }
             })
             .await;
@@ -216,9 +214,8 @@ impl StickerService {
             .ok_or_else(|| StickerError::NotFound(format!("sticker {pack}/{id}")))?;
         let mime = pack::mime_type(&sticker.format);
         if catalog.pack(pack).is_some_and(|p| p.builtin) {
-            let bytes = builtin::get()
-                .files
-                .get(&sticker.file)
+            let bytes = builtin::by_pack(pack)
+                .and_then(|b| b.files.get(&sticker.file))
                 .ok_or_else(|| StickerError::NotFound(format!("sticker {pack}/{id}")))?;
             return Ok((bytes.to_vec(), mime));
         }

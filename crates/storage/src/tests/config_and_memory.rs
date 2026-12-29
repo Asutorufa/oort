@@ -106,8 +106,19 @@ async fn config_crud_and_reference_checks() {
         created_at: 1,
         updated_at: 1,
     };
+    let seeded_bot = s.get_preset("oort").await.unwrap();
+    assert!(seeded_bot.bot.is_bot);
+    assert_eq!(seeded_bot.bot.display_name.as_deref(), Some("Oort"));
+    assert_eq!(seeded_bot.bot.avatar_kind.as_deref(), Some("image"));
+    assert_eq!(
+        seeded_bot.bot.avatar_ref.as_deref(),
+        Some("/api/stickers/oort-mascot/idle/file")
+    );
+
     s.create_preset(&preset).await.unwrap();
-    assert_eq!(s.list_presets().await.unwrap(), vec![preset.clone()]);
+    let presets = s.list_presets().await.unwrap();
+    assert!(presets.contains(&preset));
+    assert!(presets.iter().any(|p| p.id == "oort"));
     // A legacy preset's single root is its only (primary) folder.
     let mut legacy = preset.clone();
     legacy.workspace_root = Some("/srv/notes".into());

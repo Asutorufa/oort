@@ -30,7 +30,20 @@ pub(super) async fn create_provider(
     Json(input): Json<ProviderInput>,
 ) -> ApiResult<ProviderView> {
     let rec = input.create()?;
-    m.registry().config.create_provider(&rec).await?;
+    let cfg = &m.registry().config;
+    cfg.create_provider(&rec).await?;
+    // If the built-in Oort bot is still on the offline mock provider, promote it to the first
+    // real enabled provider the user adds so chatting with Oort works immediately.
+    if rec.is_enabled
+        && rec.kind != oort_agent::ProviderKind::Mock
+        && let Ok(mut oort) = cfg.get_preset("oort").await
+        && oort.provider_id == "mock"
+        && oort.model.is_empty()
+    {
+        oort.provider_id = rec.id.clone();
+        oort.updated_at = crate::now_ms();
+        let _ = cfg.update_preset(&oort).await;
+    }
     Ok(Json((&rec).into()))
 }
 

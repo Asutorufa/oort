@@ -12,7 +12,7 @@ import { Select, Switch } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
 import { modelList } from "../../lib/modelList";
 import { collapse, instantCollapse, tap } from "../../lib/motion";
-import { BOT_GROUPS, botFolders, botName, withPrimary, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
+import { BOT_GROUPS, DEFAULT_MASCOT_AVATAR, botFolders, botName, withPrimary, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
 import { THEMES } from "../../theme/ThemeProvider";
 import { BotAvatarPicker, EMOJIS } from "./BotAvatarPicker";
 import { BotLook, type Look } from "./BotLook";
@@ -51,8 +51,8 @@ function initialForm(bot: Preset | null, data: RosterData): Form {
   return {
     display_name: bot ? botName(bot) : "",
     bio: bot?.bio ?? "",
-    avatar_kind: bot?.avatar_kind === "icon" || bot?.avatar_kind === "image" ? bot.avatar_kind : "emoji",
-    avatar_ref: bot?.avatar_ref ?? EMOJIS[0],
+    avatar_kind: bot ? (bot.avatar_kind === "icon" || bot.avatar_kind === "image" ? bot.avatar_kind : "emoji") : "image",
+    avatar_ref: bot ? (bot.avatar_ref ?? EMOJIS[0]) : DEFAULT_MASCOT_AVATAR,
     system_prompt: bot?.system_prompt ?? "",
     provider_id: bot?.provider_id ?? data.providers.find((p) => p.is_enabled)?.id ?? "",
     model: bot?.model ?? "",
