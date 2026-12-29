@@ -70,6 +70,9 @@ export const libraryEn = {
   "lib.movedToast": { one: "Moved 1 item to {{section}}", other: "Moved {{count}} items to {{section}}" },
   "lib.deleteSelected": "Delete selected ({{count}})",
   "lib.deleteSelectedConfirm": "Delete {{count}} selected items and their version history? This cannot be undone.",
+  "lib.editTags": "Edit tags",
+  "lib.addTagPlaceholder": "Type a tag and press Enter…",
+  "lib.backToLatest": "Latest",
 } as const;
 
 export type LibraryKey = keyof typeof libraryEn;
@@ -143,6 +146,9 @@ export const libraryJa: Record<LibraryKey, Message> = {
   "lib.movedToast": { other: "{{count}} 件を「{{section}}」へ移動しました" },
   "lib.deleteSelected": "選択項目を削除 ({{count}})",
   "lib.deleteSelectedConfirm": "選択した {{count}} 件とその履歴を削除しますか？元に戻せません。",
+  "lib.editTags": "タグを編集",
+  "lib.addTagPlaceholder": "タグを入力して Enter…",
+  "lib.backToLatest": "最新へ",
 };
 
 export const libraryKo: Record<LibraryKey, Message> = {
@@ -214,4 +220,7 @@ export const libraryKo: Record<LibraryKey, Message> = {
   "lib.movedToast": { other: "{{count}}개 항목을 '{{section}}'으로 이동했습니다" },
   "lib.deleteSelected": "선택 항목 삭제 ({{count}})",
   "lib.deleteSelectedConfirm": "선택한 {{count}}개 항목과 버전 기록을 삭제할까요? 되돌릴 수 없습니다.",
+  "lib.editTags": "태그 편집",
+  "lib.addTagPlaceholder": "태그 입력 후 Enter…",
+  "lib.backToLatest": "최신으로",
 };

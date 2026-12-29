@@ -558,81 +558,67 @@
   background: var(--bg-surface);
 }
 
-.lib-stage-subbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  font-size: 12px;
-  color: var(--text-muted);
-  min-width: 0;
-  min-height: 34px;
-}
-
-.lib-subbar-left {
-  display: flex;
+.lib-ver-pill {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-.lib-subbar-left > * {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.lib-subbar-path {
-  font-size: 12px;
-  color: var(--text-secondary);
+  padding: 2px 6px 2px 8px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
   font-weight: 500;
 }
 
-.lib-subbar-sep {
-  width: 1px;
-  height: 12px;
-  background: var(--border-subtle);
+.lib-ver-submenu {
+  min-width: 220px;
 }
 
-.lib-subbar-muted {
-  font-size: 11.5px;
-  color: var(--text-muted);
+.lib-ver-back {
+  font-weight: 600;
 }
 
-.lib-subbar-tags {
+.lib-ver-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lib-tags-modal {
+  width: min(420px, calc(100vw - 32px));
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-tags-modal-head {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  min-width: 0;
-  flex-shrink: 1;
-  overflow: hidden;
+  justify-content: space-between;
 }
 
-.lib-tags-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: none;
-  background: transparent;
-  padding: 2px 4px;
-  border-radius: 6px;
-  cursor: pointer;
-  color: var(--text-muted);
-  max-width: 100%;
-  overflow: hidden;
+.lib-tags-modal-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
 }
 
-.lib-tags-trigger:hover {
-  background: var(--bg-hover);
+.lib-tags-modal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 26px;
 }
 
 .lib-tag-chip {
-  font-size: 11px;
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 2px 8px;
   border-radius: 99px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -640,21 +626,40 @@
   white-space: nowrap;
 }
 
-.lib-tag-add {
-  font-size: 11px;
+.lib-tag-chip.removable button {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  padding: 0;
   color: var(--text-muted);
-  white-space: nowrap;
+  cursor: pointer;
 }
 
-.lib-tags-input {
-  width: 200px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
+.lib-tag-chip.removable button:hover {
   color: var(--text-primary);
-  font-size: 11.5px;
-  padding: 2px 8px;
-  border-radius: 6px;
+}
+
+.lib-tags-modal-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 13px;
   outline: none;
+}
+
+.lib-tags-modal-input:focus {
+  border-color: var(--accent);
+}
+
+.lib-tags-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .lib-stage-body {
