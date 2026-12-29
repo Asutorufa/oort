@@ -428,6 +428,15 @@
   min-width: 0;
 }
 
+.lib-stage-subbar > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.lib-stage-subbar > .lib-tags-input {
+  flex-shrink: 1;
+}
+
 .lib-stage-subbar select {
   font-size: 11.5px;
   padding: 2px 6px;
