@@ -27,6 +27,9 @@ export interface CanvasThemeTokens {
 /** Returns pre-escaped HTML (`<span class="hljs-...">...</span>`) or `null` to fall back to plain escaped text. */
 export type CodeHighlighter = (code: string, language: string) => string | null;
 
+/** Returns pre-rendered SVG markup for a fenced `mermaid` block in Markdown, or `null` to fall back to code. */
+export type MermaidBlockRenderer = (code: string, index: number) => string | null;
+
 export interface BuildSrcdocOptions {
   kind: CanvasKind;
   content: string;
@@ -39,6 +42,8 @@ export interface BuildSrcdocOptions {
   mermaidError?: string | null;
   /** Optional syntax highlighter for Markdown fenced code blocks. */
   highlightCode?: CodeHighlighter | null;
+  /** Optional pre-rendered SVG lookup for fenced `mermaid` blocks inside Markdown. */
+  renderMermaidBlock?: MermaidBlockRenderer | null;
   /** When true (inline micro-widgets), report intrinsic content height via `oort:canvas:resize`. */
   autoResize?: boolean;
 }
@@ -410,17 +415,71 @@ function renderCodeBlock(rawCode: string, codeLang: string, highlightCode?: Code
   return `<div class="md-code">${label}<pre><code${cls}>${body}</code></pre></div>`;
 }
 
+/** Extracts fenced `mermaid` code blocks from Markdown in document order. */
+export function extractMarkdownMermaidBlocks(src: string): string[] {
+  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const blocks: string[] = [];
+  let inCode = false;
+  let codeLang = "";
+  let codeBuf: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (inCode) {
+      if (trimmed.startsWith("```")) {
+        if (codeLang.trim().toLowerCase() === "mermaid") {
+          blocks.push(codeBuf.join("\n"));
+        }
+        inCode = false;
+        codeLang = "";
+        codeBuf = [];
+      } else {
+        codeBuf.push(line);
+      }
+      continue;
+    }
+    const fence = /^```([a-zA-Z0-9_-]*)/.exec(trimmed);
+    if (fence) {
+      inCode = true;
+      codeLang = fence[1] ?? "";
+      codeBuf = [];
+    }
+  }
+  if (inCode && codeLang.trim().toLowerCase() === "mermaid") {
+    blocks.push(codeBuf.join("\n"));
+  }
+  return blocks;
+}
+
 /** Lightweight, zero-dependency Markdown-to-HTML renderer for Canvas `markdown` artifacts. */
-export function renderMarkdownToHtml(src: string, highlightCode?: CodeHighlighter | null): string {
+export function renderMarkdownToHtml(
+  src: string,
+  highlightCode?: CodeHighlighter | null,
+  renderMermaidBlock?: MermaidBlockRenderer | null,
+): string {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
   let inCode = false;
   let codeLang = "";
   let codeBuf: string[] = [];
+  let mermaidIndex = 0;
   let inUl = false;
   let inOl = false;
   let inQuote = false;
   let tableRows: string[][] | null = null;
+
+  const flushCode = () => {
+    const raw = codeBuf.join("\n");
+    if (codeLang.trim().toLowerCase() === "mermaid") {
+      const svg = renderMermaidBlock ? renderMermaidBlock(raw, mermaidIndex) : null;
+      mermaidIndex += 1;
+      if (svg) {
+        out.push(`<div class="md-mermaid">${svg}</div>`);
+        return;
+      }
+    }
+    out.push(renderCodeBlock(raw, codeLang, highlightCode));
+  };
 
   const closeLists = () => {
     if (inUl) {
@@ -461,7 +520,7 @@ export function renderMarkdownToHtml(src: string, highlightCode?: CodeHighlighte
 
     if (inCode) {
       if (trimmed.startsWith("```")) {
-        out.push(renderCodeBlock(codeBuf.join("\n"), codeLang, highlightCode));
+        flushCode();
         inCode = false;
         codeLang = "";
         codeBuf = [];
@@ -576,7 +635,7 @@ export function renderMarkdownToHtml(src: string, highlightCode?: CodeHighlighte
   }
 
   if (inCode) {
-    out.push(renderCodeBlock(codeBuf.join("\n"), codeLang, highlightCode));
+    flushCode();
   }
   closeLists();
   return out.join("\n");
@@ -614,7 +673,7 @@ html, body {
 `;
 
 export function buildCanvasSrcdoc(opts: BuildSrcdocOptions): string {
-  const { kind, content, mode, tokens, initialState, mermaidSvg, mermaidError, highlightCode, autoResize } = opts;
+  const { kind, content, mode, tokens, initialState, mermaidSvg, mermaidError, highlightCode, renderMermaidBlock, autoResize } = opts;
   const injected = `${themeCssBlock(tokens, mode)}\n${bridgeScript(initialState, !!autoResize)}`;
 
   if (kind === "html") {
@@ -694,7 +753,7 @@ body { min-height: 100vh; display: flex; align-items: center; justify-content: c
   }
 
   // markdown
-  const rendered = renderMarkdownToHtml(content, highlightCode);
+  const rendered = renderMarkdownToHtml(content, highlightCode, renderMermaidBlock);
   return `<!doctype html>
 <html data-mode="${mode}">
 <head>
@@ -716,6 +775,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .md-code { position: relative; margin: 1em 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .md-code .code-lang { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-muted); padding: 6px 14px 0; text-transform: lowercase; }
 .md-code pre { margin: 0; background: transparent; border: 0; border-radius: 0; padding: 10px 14px 12px; overflow-x: auto; }
+.md-mermaid { margin: 1em 0; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; display: flex; justify-content: center; overflow-x: auto; }
+.md-mermaid svg { max-width: 100%; height: auto; display: block; }
 pre { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
 pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.55; }
 .hljs-comment, .hljs-quote { color: var(--text-muted); font-style: italic; }

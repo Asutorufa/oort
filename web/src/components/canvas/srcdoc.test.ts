@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildCanvasSrcdoc, renderMarkdownToHtml, type CanvasThemeTokens } from "./srcdoc.ts";
+import { buildCanvasSrcdoc, extractMarkdownMermaidBlocks, renderMarkdownToHtml, type CanvasThemeTokens } from "./srcdoc.ts";
 
 const TOKENS: CanvasThemeTokens = {
   bg: "#FFFFFF",
@@ -127,5 +127,22 @@ describe("canvas srcdoc", () => {
     assert.ok(html.includes('addEventListener("touchmove"'));
     assert.ok(html.includes('addEventListener("touchend"'));
     assert.ok(html.includes("oort:canvas:clear-pick"));
+  });
+
+  it("extracts and embeds pre-rendered mermaid diagrams in markdown srcdoc", () => {
+    const md = "# Flow\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n```ts\nconst x = 1;\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: Hi\n```";
+    const blocks = extractMarkdownMermaidBlocks(md);
+    assert.deepEqual(blocks, ["graph TD\n  A --> B", "sequenceDiagram\n  A->>B: Hi"]);
+
+    const doc = buildCanvasSrcdoc({
+      kind: "markdown",
+      content: md,
+      mode: "light",
+      tokens: TOKENS,
+      renderMermaidBlock: (_code, idx) => (idx === 0 ? '<svg data-idx="0"></svg>' : null),
+    });
+    assert.ok(doc.includes('<div class="md-mermaid"><svg data-idx="0"></svg></div>'));
+    assert.ok(doc.includes("sequenceDiagram"));
+    assert.ok(doc.includes(".md-mermaid"));
   });
 });

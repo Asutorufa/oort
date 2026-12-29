@@ -38,14 +38,13 @@ import {
   type CanvasDocument,
   type CanvasKind,
 } from "./model";
-import { buildCanvasSrcdoc, type CanvasThemeTokens, type CodeHighlighter } from "./srcdoc";
+import { buildCanvasSrcdoc, type CanvasThemeTokens } from "./srcdoc";
 import { loadCanvasState, saveCanvasState } from "./canvasState";
 import { LiveFileNote } from "./LiveFileNote";
 import { CanvasShare } from "../share/CanvasShare";
 import { useLiveCanvasFile } from "./useLiveCanvasFile";
 import { CanvasDiffView, CanvasSourceView } from "./CanvasSourceView";
-import type { HastNode } from "../attachments/codeLines";
-import { useHighlighter } from "../workspace/workbench/highlighter";
+import { CanvasMarkdownView, type PickedMarkdownElement } from "./CanvasMarkdownView";
 
 type ViewMode = "preview" | "source" | "diff";
 /** As their tabs stand. */
@@ -61,24 +60,6 @@ interface ConsoleEntry {
 interface PickedElement {
   selector: string;
   snippet: string;
-}
-
-function escapeHtmlText(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-function hastNodesToHtml(nodes: HastNode[]): string {
-  let out = "";
-  for (const n of nodes) {
-    if (n.type === "text") {
-      out += escapeHtmlText(n.value ?? "");
-    } else if (n.type === "element") {
-      const cls = Array.isArray(n.properties?.className) ? n.properties.className.join(" ") : "";
-      const inner = hastNodesToHtml(n.children ?? []);
-      out += cls ? `<span class="${escapeHtmlText(cls)}">${inner}</span>` : inner;
-    }
-  }
-  return out;
 }
 
 function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
@@ -330,18 +311,13 @@ export function CanvasPane({
     };
   }, [kind, content, streaming, mode, themeTokens, reactId]);
 
-  // Lazy-load lowlight syntax grammars only when previewing a Markdown Canvas.
-  const markdownHighlighter = useHighlighter(kind === "markdown" ? "markdown" : null);
-  const highlightCode = useMemo<CodeHighlighter | null>(() => {
-    if (!markdownHighlighter) return null;
-    return (code, language) => {
-      const nodes = markdownHighlighter(code, language);
-      return nodes ? hastNodesToHtml(nodes) : null;
-    };
-  }, [markdownHighlighter]);
+  const handleMarkdownPick = useCallback((p: PickedMarkdownElement) => {
+    setPicked(p);
+    setAnnotation("");
+  }, []);
 
   const srcdoc = useMemo(() => {
-    if (streaming) return "";
+    if (streaming || kind === "markdown") return "";
     return buildCanvasSrcdoc({
       kind,
       content,
@@ -350,9 +326,8 @@ export function CanvasPane({
       initialState: loadCanvasState(sessionId, canvasId),
       mermaidSvg,
       mermaidError,
-      highlightCode,
     });
-  }, [streaming, kind, content, sessionId, canvasId, mermaidSvg, mermaidError, highlightCode]);
+  }, [streaming, kind, content, sessionId, canvasId, mermaidSvg, mermaidError]);
 
   // Sync pick mode state into the iframe.
   const syncPickMode = useCallback((enabled: boolean) => {
@@ -798,20 +773,29 @@ export function CanvasPane({
         {view === "preview" && !streaming && (
           <div className={`canvas-stage ${viewport !== "desktop" ? "framed" : ""}`}>
             <div className="canvas-frame-wrap" style={{ width: viewportWidth }}>
-              <iframe
-                ref={iframeRef}
-                className="canvas-iframe"
-                title={title}
-                sandbox="allow-scripts"
-                srcDoc={srcdoc}
-                onLoad={() => {
-                  iframeRef.current?.contentWindow?.postMessage(
-                    { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current, themeRef.current) },
-                    "*",
-                  );
-                  if (pickMode) syncPickMode(true);
-                }}
-              />
+              {kind === "markdown" ? (
+                <CanvasMarkdownView
+                  content={content}
+                  pickMode={pickMode && view === "preview"}
+                  hasPicked={picked !== null}
+                  onPick={handleMarkdownPick}
+                />
+              ) : (
+                <iframe
+                  ref={iframeRef}
+                  className="canvas-iframe"
+                  title={title}
+                  sandbox="allow-scripts"
+                  srcDoc={srcdoc}
+                  onLoad={() => {
+                    iframeRef.current?.contentWindow?.postMessage(
+                      { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current, themeRef.current) },
+                      "*",
+                    );
+                    if (pickMode) syncPickMode(true);
+                  }}
+                />
+              )}
             </div>
 
             {picked && (
