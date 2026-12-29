@@ -28,6 +28,7 @@ import { useT } from "../../i18n";
 import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
 import { loadMermaid } from "../../lib/mermaid";
 import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
+import { LibraryCodeEditor } from "./LibraryCodeEditor";
 
 function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
   const dark = mode === "dark";
@@ -525,12 +526,11 @@ export function LibraryStage({
 
       <div className="lib-stage-body">
         {editing ? (
-          <textarea
-            className="lib-editor-textarea"
+          <LibraryCodeEditor
+            kind={item.kind}
             value={content}
             placeholder={t("lib.contentPlaceholder")}
-            onChange={(e) => {
-              const next = e.target.value;
+            onChange={(next) => {
               setContent(next);
               scheduleAutosave(title, next, tagsText);
             }}
