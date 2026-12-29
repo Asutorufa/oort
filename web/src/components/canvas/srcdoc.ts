@@ -295,6 +295,10 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
     });
   }
 
+  document.addEventListener("pointerdown", function() {
+    post({ type: "oort:canvas:interact" });
+  }, { capture: true, passive: true });
+
   document.addEventListener("mousemove", function(e) {
     if (!pickEnabled || lockedEl) return;
     var el = document.elementFromPoint(e.clientX, e.clientY);

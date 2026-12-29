@@ -93,11 +93,33 @@ export function Popover({
 
   useEffect(() => {
     if (!open) return;
-    const outside = (e: MouseEvent) => {
+    const outside = (e: PointerEvent) => {
       if (keepOnOutsideClick || pressed.current === e) return;
       const t = e.target as Node;
-      if (!box.current?.contains(t) && !anchor.current?.contains(t)) onClose();
+      if (!box.current?.contains(t) && !anchor.current?.contains(t)) onCloseRef.current();
     };
+    let blurTimer: number | undefined;
+    const onBlur = () => {
+      if (keepOnOutsideClick) return;
+      window.clearTimeout(blurTimer);
+      // Clicking into an iframe blurs the parent window; some browsers update activeElement on the next tick.
+      blurTimer = window.setTimeout(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLIFrameElement && !box.current?.contains(active)) onCloseRef.current();
+      }, 0);
+    };
+    const onMessage = (e: MessageEvent) => {
+      if (keepOnOutsideClick) return;
+      const d = e.data as { type?: unknown } | null;
+      if (!d || typeof d !== "object" || d.type !== "oort:canvas:interact") return;
+      if (box.current) {
+        for (const frame of box.current.querySelectorAll("iframe")) {
+          if (frame.contentWindow === e.source) return;
+        }
+      }
+      onCloseRef.current();
+    };
+    const onCloseAll = () => onCloseRef.current();
     const esc = (e: KeyboardEvent) => {
       // Esc during IME composition only cancels the composition.
       if (e.key !== "Escape" || e.isComposing) return;
@@ -105,21 +127,26 @@ export function Popover({
       if (document.querySelector("body > .wsp-backdrop, body > .lightbox")) return;
       if (anchor.current?.getClientRects().length === 0) return;
       e.stopPropagation();
-      onClose();
+      onCloseRef.current();
     };
-    window.addEventListener("mousedown", outside);
-    window.addEventListener(CLOSE_POPOVERS, onClose);
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("message", onMessage);
+    window.addEventListener(CLOSE_POPOVERS, onCloseAll);
     window.addEventListener("keydown", esc, true);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     return () => {
-      window.removeEventListener("mousedown", outside);
-      window.removeEventListener(CLOSE_POPOVERS, onClose);
+      window.clearTimeout(blurTimer);
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener(CLOSE_POPOVERS, onCloseAll);
       window.removeEventListener("keydown", esc, true);
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open, onClose, anchor, update, keepOnOutsideClick]);
+  }, [open, anchor, update, keepOnOutsideClick]);
 
   return createPortal(
     <AnimatePresence>
@@ -130,7 +157,7 @@ export function Popover({
           aria-labelledby={labelledBy}
           className={`pop ${className}`}
           {...look}
-          onMouseDownCapture={(e) => (pressed.current = e.nativeEvent)}
+          onPointerDownCapture={(e) => (pressed.current = e.nativeEvent)}
           variants={align === "stretch" ? popover((pos?.side ?? placement) === "top" ? "bottom" : "top") : grow}
           initial="hidden"
           animate="shown"

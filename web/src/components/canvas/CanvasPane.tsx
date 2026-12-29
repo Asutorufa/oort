@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
 import {
   AlertIcon,
@@ -188,8 +188,8 @@ export function CanvasPane({
   const streamPreRef = useRef<HTMLPreElement | null>(null);
   const wasStreamingRef = useRef(streaming);
 
-  // Track pane width on tablets so viewport presets wider than the pane are hidden.
-  useEffect(() => {
+  // Track pane width so viewport presets and header actions adapt to narrow split panes.
+  useLayoutEffect(() => {
     const el = paneRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const update = () => setPaneWidth(Math.round(el.getBoundingClientRect().width));
@@ -198,6 +198,12 @@ export function CanvasPane({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  const compactActions = isPhone || (paneWidth !== null && paneWidth < (isCoarse ? 640 : 560));
+
+  useEffect(() => {
+    if (!compactActions) setMoreOpen(false);
+  }, [compactActions]);
 
   const presets = availableCanvasPresets(tier, paneWidth);
 
@@ -538,7 +544,18 @@ export function CanvasPane({
         <div className="canvas-head-right">
           <CanvasSaveToLibrary sessionId={sessionId} canvasId={canvasId} title={title} kind={kind} content={content} inline={adhoc !== null} disabled={streaming || !content.trim()} />
           <CanvasShare sessionId={sessionId} canvasId={canvasId} version={versionNum} inline={adhoc !== null} kind={kind} title={title} content={content} disabled={streaming || !content.trim()} />
-          {isPhone ? (
+          {!isPhone && isTablet && onToggleMaximize && (
+            <button
+              type="button"
+              className={`insp-icon ${maximized ? "on" : ""}`}
+              onClick={onToggleMaximize}
+              title={maximized ? t("canvas.restore") : t("canvas.maximize")}
+              aria-label={maximized ? t("canvas.restore") : t("canvas.maximize")}
+            >
+              {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+            </button>
+          )}
+          {compactActions ? (
             <>
               <button
                 ref={moreBtnRef}
@@ -620,17 +637,6 @@ export function CanvasPane({
             </>
           ) : (
             <>
-              {isTablet && onToggleMaximize && (
-                <button
-                  type="button"
-                  className={`insp-icon ${maximized ? "on" : ""}`}
-                  onClick={onToggleMaximize}
-                  title={maximized ? t("canvas.restore") : t("canvas.maximize")}
-                  aria-label={maximized ? t("canvas.restore") : t("canvas.maximize")}
-                >
-                  {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
-                </button>
-              )}
               {adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && (
                 <button
                   type="button"
@@ -672,16 +678,18 @@ export function CanvasPane({
                   <FolderIcon size={14} />
                 </button>
               )}
-              <button
-                type="button"
-                className="insp-icon"
-                onClick={onClose}
-                aria-label={t("common.close")}
-                title={t("common.close")}
-              >
-                <XIcon size={15} />
-              </button>
             </>
+          )}
+          {!isPhone && (
+            <button
+              type="button"
+              className="insp-icon"
+              onClick={onClose}
+              aria-label={t("common.close")}
+              title={t("common.close")}
+            >
+              <XIcon size={15} />
+            </button>
           )}
         </div>
       </header>
@@ -734,6 +742,7 @@ export function CanvasPane({
                   clearPicked();
                 }}
                 title={t("canvas.pickHint")}
+                aria-label={t("canvas.pick")}
               >
                 <PencilIcon size={12} />
                 <span>{t("canvas.pick")}</span>
