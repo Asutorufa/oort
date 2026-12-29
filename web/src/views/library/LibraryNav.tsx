@@ -259,7 +259,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                     </button>
                     <button
                       type="button"
-                      className="lib-row-act danger"
+                      className="lib-row-act is-danger"
                       title={t("lib.deleteNotebook")}
                       aria-label={t("lib.deleteNotebook")}
                       onClick={() => setConfirmDelete({ kind: "notebook", id: nb.id, name: nb.name })}
@@ -292,7 +292,7 @@ export function LibraryNav({ tree, scope, onSelectScope, onReloadTree, onDropIte
                             <div className="lib-nb-actions">
                               <button
                                 type="button"
-                                className="lib-row-act danger"
+                                className="lib-row-act is-danger"
                                 title={t("lib.deleteSection")}
                                 aria-label={t("lib.deleteSection")}
                                 onClick={() => setConfirmDelete({ kind: "section", id: sec.id, name: sec.name })}

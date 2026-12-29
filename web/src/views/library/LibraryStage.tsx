@@ -590,7 +590,7 @@ export function LibraryStage({
                 <button
                   type="button"
                   role="menuitem"
-                  className="menu-item danger"
+                  className="menu-item danger-item"
                   onClick={() => {
                     setMoreOpen(false);
                     setConfirmDelete(true);

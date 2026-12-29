@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LibraryItemSummary, LibraryKind, LibraryTree, RecentCanvasEntry } from "../../api";
-import { FolderIcon, PinIcon, PlusIcon, TrashIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, ChevronRightIcon, FolderIcon, PinIcon, PlusIcon, TrashIcon } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
 import { useT } from "../../i18n";
 import { DRAG_MIME } from "./LibraryNav";
@@ -94,7 +94,7 @@ export function LibraryList({
   const [viewportH, setViewportH] = useState(640);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [lastAnchorId, setLastAnchorId] = useState<string | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; targetIds: string[] } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; targetIds: string[]; page: "main" | "move" } | null>(null);
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState<string[] | null>(null);
 
@@ -166,7 +166,7 @@ export function LibraryList({
     const targetIds = checkedSet.has(item.id) ? checkedIds : [item.id];
     const x = Math.min(e.clientX, window.innerWidth - 230);
     const y = Math.min(e.clientY, window.innerHeight - 260);
-    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), targetIds });
+    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), targetIds, page: "main" });
   };
 
   const handleDragStart = (e: React.DragEvent, item: LibraryItemSummary) => {
@@ -380,51 +380,77 @@ export function LibraryList({
 
       {ctxMenu && (
         <div
-          className="lib-ctx-menu"
+          className="menu-pop lib-ctx-menu"
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           role="menu"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="lib-ctx-heading">
-            {t("lib.moveTo")}
-            {ctxMenu.targetIds.length > 1 ? ` (${ctxMenu.targetIds.length})` : ""}
-          </div>
-          <div className="lib-ctx-sections">
-            {allSections.map((sec) => (
+          {ctxMenu.page === "main" ? (
+            <div className="menu-list">
               <button
-                key={sec.id}
                 type="button"
                 role="menuitem"
-                className="lib-ctx-item"
+                className="menu-item"
+                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "move" } : null))}
+              >
+                <span className="menu-item-icon"><FolderIcon size={14} /></span>
+                <span className="menu-item-label">
+                  {t("lib.moveTo")}
+                  {ctxMenu.targetIds.length > 1 ? ` (${ctxMenu.targetIds.length})` : ""}
+                </span>
+                <ChevronRightIcon size={13} />
+              </button>
+              <div className="lib-ctx-divider" />
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item danger-item"
                 onClick={() => {
-                  onMoveItems(ctxMenu.targetIds, sec.id, sec.label);
-                  setCheckedIds([]);
+                  const ids = ctxMenu.targetIds;
                   setCtxMenu(null);
+                  setConfirmBatchDelete(ids);
                 }}
               >
-                <span className="lib-sec-dot" style={{ background: sec.color }} />
-                <span>{sec.label}</span>
+                <span className="menu-item-icon"><TrashIcon size={14} /></span>
+                <span className="menu-item-label">
+                  {ctxMenu.targetIds.length > 1
+                    ? t("lib.deleteSelected", { count: ctxMenu.targetIds.length })
+                    : t("lib.deleteItem")}
+                </span>
               </button>
-            ))}
-          </div>
-          <div className="lib-ctx-divider" />
-          <button
-            type="button"
-            role="menuitem"
-            className="lib-ctx-item danger"
-            onClick={() => {
-              const ids = ctxMenu.targetIds;
-              setCtxMenu(null);
-              setConfirmBatchDelete(ids);
-            }}
-          >
-            <TrashIcon size={13} />
-            <span>
-              {ctxMenu.targetIds.length > 1
-                ? t("lib.deleteSelected", { count: ctxMenu.targetIds.length })
-                : t("lib.deleteItem")}
-            </span>
-          </button>
+            </div>
+          ) : (
+            <div className="menu-list">
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item lib-ver-back"
+                onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "main" } : null))}
+              >
+                <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
+                <span className="menu-item-label">{t("lib.moveTo")}</span>
+              </button>
+              <div className="lib-ctx-divider" />
+              <div className="lib-ctx-sections">
+                {allSections.map((sec) => (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      onMoveItems(ctxMenu.targetIds, sec.id, sec.label);
+                      setCheckedIds([]);
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <span className="lib-sec-dot" style={{ background: sec.color }} />
+                    <span className="menu-item-label">{sec.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

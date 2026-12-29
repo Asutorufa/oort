@@ -193,7 +193,7 @@
   color: var(--text-primary);
 }
 
-.lib-row-act.danger:hover {
+.lib-row-act.is-danger:hover {
   color: var(--danger);
 }
 
@@ -369,27 +369,17 @@
 .lib-ctx-menu {
   position: fixed;
   z-index: 900;
-  min-width: 210px;
+  min-width: 200px;
   max-width: 260px;
   padding: 5px;
   border-radius: 10px;
   border: 1px solid var(--border-default);
   background: var(--bg-elevated);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.lib-ctx-heading {
-  padding: 4px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
 }
 
 .lib-ctx-sections {
-  max-height: 200px;
+  max-height: 220px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -413,10 +403,6 @@
 
 .lib-ctx-item:hover {
   background: var(--bg-hover);
-}
-
-.lib-ctx-item.danger {
-  color: var(--danger);
 }
 
 .lib-ctx-divider {
