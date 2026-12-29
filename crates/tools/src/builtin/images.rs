@@ -16,6 +16,28 @@ use super::{BuiltinContext, missing, opt_str, tool_def, utilities};
 /// Largest picture shown to the model (providers refuse bigger ones, e.g. Anthropic's 5 MB).
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 
+/// Resolves local `/api/...` image paths (such as `/api/stickers/<pack>/<id>/file`) for `view_image`.
+#[async_trait]
+pub trait LocalImageReader: Send + Sync {
+    async fn read(&self, api_path: &str) -> Result<Vec<u8>, ToolError>;
+}
+
+async fn view_local_api_image(
+    ctx: &BuiltinContext,
+    api_path: &str,
+    label: &str,
+) -> Result<ToolOutput, ToolError> {
+    let reader = ctx
+        .local_images
+        .as_ref()
+        .ok_or_else(|| missing("local image files"))?;
+    let bytes = reader.read(api_path).await?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(too_large(label));
+    }
+    image_output(label, &bytes)
+}
+
 /// The image format of `bytes`, by signature: PNG, JPEG, WebP or GIF.
 pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -88,11 +110,11 @@ pub struct ViewImage {
 }
 
 tool_def!(ViewImage, "view_image", true,
-"Look at an image: a PNG, JPEG, WebP or GIF from an http(s) URL, a file in the workspace, or a Named Bot's avatar (at most 5 MB). Give exactly one of `url`, `path`, or `bot_id`. The picture is attached to the result for you to see.",
+"Look at an image: a PNG, JPEG, WebP or GIF from an http(s) URL, a local `/api/stickers/...` path, a file in the workspace, or a Named Bot's avatar (at most 5 MB). Give exactly one of `url`, `path`, or `bot_id`. The picture is attached to the result for you to see.",
 {
     "type": "object",
     "properties": {
-        "url": { "type": "string", "description": "http:// or https:// URL of the image" },
+        "url": { "type": "string", "description": "http:// or https:// URL of the image, or a local `/api/stickers/<pack>/<id>/file` path" },
         "path": { "type": "string", "description": "image file relative to the workspace root (or `<root>/<path>` in multi-root projects)" },
         "root": { "type": "string", "description": "optional root alias for `path` in a multi-root project" },
         "bot_id": { "type": "string", "description": "Named Bot ID to view its avatar image, or `self` to view your own avatar in a bot session" }
@@ -149,6 +171,9 @@ async fn view_bot_avatar(ctx: &BuiltinContext, raw_id: &str) -> Result<ToolOutpu
             }
             image_output(&format!("bot avatar ({name})"), &bytes)
         }
+        (Some("image"), Some(r)) if r.trim().starts_with("/api/") => {
+            view_local_api_image(ctx, r.trim(), &format!("bot avatar ({name})")).await
+        }
         (Some(kind), Some(r)) if !r.trim().is_empty() => Ok(ToolOutput::ok(format!(
             "Bot `{name}` uses a {kind} avatar (`{r}`) rather than an image."
         ))),
@@ -167,12 +192,18 @@ impl LocalTool for ViewImage {
         let work = async {
             match (url, path, bot_id) {
                 (Some(url), None, None) => {
-                    let got = utilities::get(&self.ctx.web, url.trim(), "image/*").await?;
-                    let (bytes, cut) = utilities::read_body(got.response, MAX_IMAGE_BYTES).await?;
-                    if cut {
-                        return Err(too_large(got.url.as_str()));
+                    let trimmed = url.trim();
+                    if trimmed.starts_with("/api/") {
+                        view_local_api_image(&self.ctx, trimmed, trimmed).await
+                    } else {
+                        let got = utilities::get(&self.ctx.web, trimmed, "image/*").await?;
+                        let (bytes, cut) =
+                            utilities::read_body(got.response, MAX_IMAGE_BYTES).await?;
+                        if cut {
+                            return Err(too_large(got.url.as_str()));
+                        }
+                        image_output(got.url.as_str(), &bytes)
                     }
-                    image_output(got.url.as_str(), &bytes)
                 }
                 (None, Some(path), None) => {
                     view_workspace_image(&self.ctx, opt_str(&args, "root"), path).await

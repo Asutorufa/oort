@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use oort_agent::{SessionStore, ToolError};
 use oort_stickers::tools::StickerFiles;
 use oort_stickers::{StickerScope, StickerService, prompt_section};
+use oort_tools::LocalImageReader;
 
 use crate::config::SessionConfig;
 use crate::deliverables::{DeliveryOptions, read_workspace_file};
@@ -63,6 +64,37 @@ impl StickerFiles for WorkspaceFiles {
 
 pub(crate) fn workspace_files(root: Option<PathBuf>) -> Option<Arc<dyn StickerFiles>> {
     root.map(|r| Arc::new(WorkspaceFiles(r)) as _)
+}
+
+/// Resolves `/api/stickers/<pack>/<id>/file` URLs for `view_image` (including bot avatars).
+struct StickerImages(Arc<StickerService>);
+
+#[async_trait]
+impl LocalImageReader for StickerImages {
+    async fn read(&self, api_path: &str) -> Result<Vec<u8>, ToolError> {
+        let path = api_path.split('?').next().unwrap_or(api_path);
+        if let Some(rest) = path.strip_prefix("/api/stickers/")
+            && let Some(stem) = rest.strip_suffix("/file")
+            && let Some((pack, id)) = stem.split_once('/')
+            && !pack.is_empty()
+            && !id.is_empty()
+            && !id.contains('/')
+        {
+            let (bytes, _mime) = self
+                .0
+                .file(pack, id)
+                .await
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            return Ok(bytes);
+        }
+        Err(ToolError::Failed(format!(
+            "unsupported local image path `{api_path}`"
+        )))
+    }
+}
+
+pub(crate) fn local_image_reader(stickers: Arc<StickerService>) -> Arc<dyn LocalImageReader> {
+    Arc::new(StickerImages(stickers))
 }
 
 #[cfg(test)]

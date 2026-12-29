@@ -741,6 +741,7 @@ impl Registry {
             sandbox: self.sandbox.clone(),
             session_id,
             bot_id: None,
+            local_images: Some(crate::stickers::local_image_reader(self.stickers.clone())),
             command_terminal,
             instructions: None,
         }

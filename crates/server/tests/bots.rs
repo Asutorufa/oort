@@ -726,5 +726,38 @@ async fn bot_can_view_its_own_avatar_via_view_image() {
         Some(1)
     );
 
+    // Built-in `/api/stickers/...` avatars work via both `bot_id` and `url`.
+    s.steer(&plain, r#"@view_image {"bot_id": "oort"}"#).await;
+    let d_plain = s
+        .wait_for(&plain, |d| {
+            common::status(d) == "idle" && common::results(d).len() == 3
+        })
+        .await;
+    assert_eq!(common::results(&d_plain)[2]["is_error"], false, "{d_plain}");
+    assert_eq!(
+        common::results(&d_plain)[2]["images"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(1)
+    );
+
+    s.steer(
+        &plain,
+        r#"@view_image {"url": "/api/stickers/oort-mascot/idle/file"}"#,
+    )
+    .await;
+    let d_plain = s
+        .wait_for(&plain, |d| {
+            common::status(d) == "idle" && common::results(d).len() == 4
+        })
+        .await;
+    assert_eq!(common::results(&d_plain)[3]["is_error"], false, "{d_plain}");
+    assert_eq!(
+        common::results(&d_plain)[3]["images"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(1)
+    );
+
     s.stop().await;
 }
