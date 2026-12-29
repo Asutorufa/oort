@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   errorText,
@@ -23,7 +24,7 @@ import {
 } from "../../brand/Icons";
 import { buildCanvasSrcdoc, type CanvasThemeTokens } from "../../components/canvas/srcdoc";
 import { Markdown } from "../../components/chat/LazyMarkdown";
-import { ConfirmModal } from "../../components/common";
+import { ConfirmModal, Modal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { CanvasShare } from "../../components/share/CanvasShare";
 import { Popover } from "../../components/ui";
@@ -680,81 +681,69 @@ export function LibraryStage({
         )}
       </div>
 
-      {tagsModalOpen && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setTagsModalOpen(false)}
-        >
-          <div
-            className="modal-card lib-tags-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("lib.editTags")}
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {tagsModalOpen && (
+          <Modal
+            key="tags-modal"
+            title={t("lib.editTags")}
+            size="sm"
+            onClose={() => setTagsModalOpen(false)}
           >
-            <div className="lib-tags-modal-head">
-              <h3>{t("lib.editTags")}</h3>
-              <button
-                type="button"
-                className="insp-icon"
-                aria-label={t("common.cancel")}
-                onClick={() => setTagsModalOpen(false)}
-              >
-                <XIcon size={14} />
-              </button>
+            <div className="lib-tags-modal-body">
+              {draftTags.length > 0 && (
+                <div className="lib-tags-modal-chips">
+                  {draftTags.map((tag) => (
+                    <span key={tag} className="lib-tag-chip removable">
+                      #{tag}
+                      <button
+                        type="button"
+                        aria-label={t("common.delete")}
+                        onClick={() => setDraftTags((prev) => prev.filter((x) => x !== tag))}
+                      >
+                        <XIcon size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <input
+                autoFocus
+                className="lib-tags-modal-input"
+                value={tagDraftInput}
+                placeholder={t("lib.addTagPlaceholder")}
+                onChange={(e) => setTagDraftInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === ",") {
+                    e.preventDefault();
+                    commitDraftTag();
+                  }
+                }}
+              />
+              <div className="modal-actions">
+                <button type="button" className="btn ghost" onClick={() => setTagsModalOpen(false)}>
+                  {t("common.cancel")}
+                </button>
+                <button type="button" className="btn primary" onClick={() => void saveTagsModal()}>
+                  {t("lib.save")}
+                </button>
+              </div>
             </div>
-            <div className="lib-tags-modal-chips">
-              {draftTags.map((tag) => (
-                <span key={tag} className="lib-tag-chip removable">
-                  #{tag}
-                  <button
-                    type="button"
-                    aria-label={t("common.delete")}
-                    onClick={() => setDraftTags((prev) => prev.filter((x) => x !== tag))}
-                  >
-                    <XIcon size={11} />
-                  </button>
-                </span>
-              ))}
-            </div>
-            <input
-              autoFocus
-              className="lib-tags-modal-input"
-              value={tagDraftInput}
-              placeholder={t("lib.addTagPlaceholder")}
-              onChange={(e) => setTagDraftInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === ",") {
-                  e.preventDefault();
-                  commitDraftTag();
-                } else if (e.key === "Escape") {
-                  setTagsModalOpen(false);
-                }
-              }}
-            />
-            <div className="lib-tags-modal-foot">
-              <button type="button" className="btn ghost sm" onClick={() => setTagsModalOpen(false)}>
-                {t("common.cancel")}
-              </button>
-              <button type="button" className="btn primary sm" onClick={() => void saveTagsModal()}>
-                {t("lib.save")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </Modal>
+        )}
 
-      {confirmDelete && (
-        <ConfirmModal
-          title={t("lib.deleteItem")}
-          body={t("lib.deleteItemConfirm", { title: item.title })}
-          confirmLabel={t("common.delete")}
-          cancelLabel={t("common.cancel")}
-          danger
-          onConfirm={() => void handleDelete()}
-          onClose={() => setConfirmDelete(false)}
-        />
-      )}
+        {confirmDelete && (
+          <ConfirmModal
+            key="delete-item"
+            title={t("lib.deleteItem")}
+            body={t("lib.deleteItemConfirm", { title: item.title })}
+            confirmLabel={t("common.delete")}
+            cancelLabel={t("common.cancel")}
+            danger
+            onConfirm={() => void handleDelete()}
+            onClose={() => setConfirmDelete(false)}
+          />
+        )}
+      </AnimatePresence>
     </main>
   );
 }

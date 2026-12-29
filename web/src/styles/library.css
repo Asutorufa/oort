@@ -572,31 +572,16 @@
   gap: 1px;
 }
 
-.lib-tags-modal {
-  width: min(420px, calc(100vw - 32px));
-  padding: 16px 18px;
+.lib-tags-modal-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.lib-tags-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.lib-tags-modal-head h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
 }
 
 .lib-tags-modal-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  min-height: 26px;
 }
 
 .lib-tag-chip {
@@ -640,12 +625,6 @@
 
 .lib-tags-modal-input:focus {
   border-color: var(--accent);
-}
-
-.lib-tags-modal-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .lib-stage-body {
