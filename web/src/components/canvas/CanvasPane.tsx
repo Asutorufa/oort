@@ -4,16 +4,10 @@ import { errorText, sessions } from "../../api";
 import {
   AlertIcon,
   ArrowLeftIcon,
+  CheckIcon,
   CopyIcon,
-  DownloadIcon,
-  FolderIcon,
-  LayersIcon,
-  MaximizeIcon,
-  MinimizeIcon,
   MonitorIcon,
-  MoreIcon,
   PencilIcon,
-  RefreshIcon,
   Spinner,
   XIcon,
 } from "../../brand/Icons";
@@ -27,7 +21,7 @@ import { useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
 import { hashString } from "../../lib/mermaid";
-import { Popover, SegmentedControl, Select } from "../ui";
+import { IconSwap, SegmentedControl, Select } from "../ui";
 import {
   canvasExtension,
   computeLineDiff,
@@ -44,8 +38,7 @@ import { readThemeTokens } from "./themeTokens";
 import { AnnotatePopover } from "./AnnotatePopover";
 import { loadCanvasState, saveCanvasState } from "./canvasState";
 import { LiveFileNote } from "./LiveFileNote";
-import { CanvasShare } from "../share/CanvasShare";
-import { CanvasSaveToLibrary } from "./CanvasSaveToLibrary";
+import { CanvasMoreMenu } from "./CanvasMoreMenu";
 import { CanvasConsoleDrawer, type ConsoleEntry } from "./CanvasConsoleDrawer";
 import type { CanvasContentLoader } from "./useCanvasContent";
 import { useLiveCanvasFile } from "./useLiveCanvasFile";
@@ -102,8 +95,6 @@ export function CanvasPane({
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const paneRef = useRef<HTMLDivElement | null>(null);
   const [paneWidth, setPaneWidth] = useState<number | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const activeDoc = useMemo(
     () => (adhoc ? null : canvases.find((c) => c.id === activeId) ?? canvases[canvases.length - 1] ?? null),
@@ -210,11 +201,6 @@ export function CanvasPane({
     return () => ro.disconnect();
   }, []);
 
-  const compactActions = isPhone || (paneWidth !== null && paneWidth < (isCoarse ? 640 : 560));
-
-  useEffect(() => {
-    if (!compactActions) setMoreOpen(false);
-  }, [compactActions]);
 
   const presets = availableCanvasPresets(tier, paneWidth);
 
@@ -478,10 +464,9 @@ export function CanvasPane({
           <ArrowLeftIcon size={15} />
         </button>
         <div className="canvas-head-title">
-          <LayersIcon size={14} />
           {!adhoc && canvases.length > 1 ? (
             <Select
-              className="canvas-select"
+              className="ghost canvas-select"
               ariaLabel={t("canvas.title")}
               value={activeDoc?.id ?? ""}
               onChange={(id) => showCanvas(canvases.findIndex((c) => c.id === activeDoc?.id), canvases.findIndex((c) => c.id === id), id)}
@@ -490,16 +475,9 @@ export function CanvasPane({
           ) : (
             <h3 title={title}>{title}</h3>
           )}
-          <span className="canvas-kind-badge">{kind}</span>
-          {adhoc && (
-            <span className="canvas-meta-note">
-              {adhoc.source === "workspace" ? t("canvas.localFile") : t("canvas.codeBlock")}
-            </span>
-          )}
-          {live && <LiveFileNote state={liveFile} />}
           {!adhoc && activeDoc && activeDoc.versions.length > 1 && (
             <Select
-              className="canvas-ver-select"
+              className="ghost canvas-ver-select"
               ariaLabel="Version"
               align="end"
               value={String(versionNum ?? activeDoc.versions.length)}
@@ -508,8 +486,14 @@ export function CanvasPane({
             />
           )}
           {!adhoc && activeDoc && activeDoc.versions.length === 1 && versionNum != null && (
-            <span className="canvas-ver-badge">{t("canvas.version", { n: versionNum })}</span>
+            <span className="canvas-meta-note">{t("canvas.version", { n: versionNum })}</span>
           )}
+          {adhoc && (
+            <span className="canvas-meta-note">
+              {adhoc.source === "workspace" ? t("canvas.localFile") : t("canvas.codeBlock")}
+            </span>
+          )}
+          {live && <LiveFileNote state={liveFile} />}
           {streaming && (
             <span className="canvas-stream-badge">
               <Spinner size={11} />
@@ -519,160 +503,26 @@ export function CanvasPane({
         </div>
 
         <div className="canvas-head-right">
-          <CanvasSaveToLibrary key={adhoc ? `inline:${adhoc.path ?? hashString(adhoc.content)}` : canvasId} sessionId={sessionId} canvasId={canvasId} title={title} kind={kind} version={versionNum} content={content} inline={adhoc !== null} disabled={streaming || contentLoading || !!currentLoadError || !content.trim()} />
-          <CanvasShare sessionId={sessionId} canvasId={canvasId} version={versionNum} inline={adhoc !== null} kind={kind} title={title} content={content} disabled={streaming || contentLoading || !!currentLoadError || !content.trim()} />
-          {!isPhone && isTablet && onToggleMaximize && (
-            <button
-              type="button"
-              className={`insp-icon ${maximized ? "on" : ""}`}
-              onClick={onToggleMaximize}
-              title={maximized ? t("canvas.restore") : t("canvas.maximize")}
-              aria-label={maximized ? t("canvas.restore") : t("canvas.maximize")}
-            >
-              {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
-            </button>
-          )}
-          {compactActions ? (
-            <>
-              <button
-                ref={moreBtnRef}
-                type="button"
-                className={`insp-icon ${moreOpen ? "on" : ""}`}
-                onClick={() => setMoreOpen((o) => !o)}
-                aria-expanded={moreOpen}
-                aria-haspopup="menu"
-                aria-label={t("canvas.moreActions")}
-                title={t("canvas.moreActions")}
-              >
-                <MoreIcon size={16} />
-              </button>
-              <Popover
-                anchor={moreBtnRef}
-                open={moreOpen}
-                onClose={() => setMoreOpen(false)}
-                placement="bottom"
-                align="end"
-                className="menu-pop"
-                role="menu"
-              >
-                <div className="menu-list">
-                  {adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item"
-                      disabled={reloadingFile}
-                      onClick={() => {
-                        setMoreOpen(false);
-                        void handleReloadFile();
-                      }}
-                    >
-                      <span className="menu-item-icon"><RefreshIcon size={14} /></span>
-                      <span className="menu-item-label">{t("canvas.reloadFile")}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    disabled={contentUnavailable}
-                    onClick={() => {
-                      setMoreOpen(false);
-                      void handleCopy();
-                    }}
-                  >
-                    <span className="menu-item-icon"><CopyIcon size={14} /></span>
-                    <span className="menu-item-label">{copied ? t("common.copied") : t("common.copy")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    disabled={contentUnavailable}
-                    onClick={() => {
-                      setMoreOpen(false);
-                      handleDownload();
-                    }}
-                  >
-                    <span className="menu-item-icon"><DownloadIcon size={14} /></span>
-                    <span className="menu-item-label">{t("canvas.download")}</span>
-                  </button>
-                  {hasWorkspace && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item"
-                      disabled={contentUnavailable}
-                      onClick={() => {
-                        setMoreOpen(false);
-                        setSaveOpen((o) => !o);
-                      }}
-                    >
-                      <span className="menu-item-icon"><FolderIcon size={14} /></span>
-                      <span className="menu-item-label">{t("canvas.saveWorkspace")}</span>
-                    </button>
-                  )}
-                </div>
-              </Popover>
-            </>
-          ) : (
-            <>
-              {adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && (
-                <button
-                  type="button"
-                  className="insp-icon"
-                  onClick={() => void handleReloadFile()}
-                  disabled={reloadingFile}
-                  title={t("canvas.reloadFile")}
-                  aria-label={t("canvas.reloadFile")}
-                >
-                  <RefreshIcon size={14} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="insp-icon"
-                disabled={contentUnavailable}
-                onClick={() => void handleCopy()}
-                title={copied ? t("common.copied") : t("common.copy")}
-                aria-label={t("common.copy")}
-              >
-                <CopyIcon size={14} />
-              </button>
-              <button
-                type="button"
-                className="insp-icon"
-                disabled={contentUnavailable}
-                onClick={handleDownload}
-                title={t("canvas.download")}
-                aria-label={t("canvas.download")}
-              >
-                <DownloadIcon size={14} />
-              </button>
-              {hasWorkspace && (
-                <button
-                  type="button"
-                  className={`insp-icon ${saveOpen ? "on" : ""}`}
-                  disabled={contentUnavailable}
-                  onClick={() => setSaveOpen((o) => !o)}
-                  title={t("canvas.saveWorkspace")}
-                  aria-label={t("canvas.saveWorkspace")}
-                >
-                  <FolderIcon size={14} />
-                </button>
-              )}
-            </>
-          )}
+          <button type="button" className="insp-icon" disabled={contentUnavailable} onClick={() => void handleCopy()} title={copied ? t("common.copied") : t("common.copy")} aria-label={t("common.copy")}>
+            <IconSwap id={copied ? "copied" : "copy"}>{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</IconSwap>
+          </button>
+          <CanvasMoreMenu
+            key={adhoc ? `inline:${adhoc.path ?? hashString(adhoc.content)}` : canvasId}
+            target={{ sessionId, canvasId, title, kind, version: versionNum, content, inline: adhoc !== null }}
+            disabled={streaming || contentUnavailable || !content.trim()}
+            onDownload={handleDownload}
+            onSaveToWorkspace={hasWorkspace ? () => setSaveOpen((o) => !o) : undefined}
+            onReloadFile={adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && !reloadingFile ? () => void handleReloadFile() : undefined}
+            maximized={maximized}
+            onToggleMaximize={!isPhone && isTablet ? onToggleMaximize : undefined}
+          />
           {!isPhone && (
-            <button
-              type="button"
-              className="insp-icon"
-              onClick={onClose}
-              aria-label={t("common.close")}
-              title={t("common.close")}
-            >
-              <XIcon size={15} />
-            </button>
+            <>
+              <span className="pane-div" aria-hidden="true" />
+              <button type="button" className="insp-icon" onClick={onClose} aria-label={t("common.close")} title={t("common.close")}>
+                <XIcon size={15} />
+              </button>
+            </>
           )}
         </div>
       </header>

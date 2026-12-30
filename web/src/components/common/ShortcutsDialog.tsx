@@ -21,6 +21,7 @@ const LABELS: Record<ShortcutId, Key> = {
   toggleInspector: "shortcuts.toggleInspector",
   toggleChanges: "shortcuts.toggleChanges",
   toggleTerminal: "shortcuts.toggleTerminal",
+  toggleLibraryEdit: "shortcuts.toggleLibraryEdit",
   toggleSettings: "shortcuts.toggleSettings",
   prevSession: "shortcuts.prevSession",
   nextSession: "shortcuts.nextSession",

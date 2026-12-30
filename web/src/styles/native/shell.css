@@ -97,6 +97,8 @@
   [data-theme="native"] :is(.canvas-head, .wb-header:not(:has(.wb-branch-sync-bar))) { height: var(--bar, 44px); box-sizing: border-box; }
   [data-theme="native"] :is(.inspector-head, .canvas-head) { height: var(--bar, 44px); }
   :root[data-theme="native"] :is(.lib-nav-head, .lib-list-top, .lib-stage-bar) { height: var(--bar); }
+  :root[data-theme="native"] :is(.lib-title-inline, .canvas-head-title h3, .canvas-head .canvas-select) { font-size: 13px; letter-spacing: 0; }
+  :root[data-theme="native"] :is(.lib-stage-bar, .canvas-head) .insp-icon { width: 26px; height: 26px; border-radius: 6px; }
   :root[data-theme="native"] :is(.wb-tab-bar, .wb-diff-bar) { height: 36px; }
   [data-theme="native"] .wb-mode-tabs :is(.obs-pill-count, .wb-count-pill) { padding: 0 1px; background: transparent; color: var(--text-muted); }
 }

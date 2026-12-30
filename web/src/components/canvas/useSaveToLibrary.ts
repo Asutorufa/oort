@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import { errorText, library, type LibraryItemSummary } from "../../api";
-import { CheckIcon, LayersIcon, Spinner } from "../../brand/Icons";
 import { useToast } from "../common/Toast";
-import { IconSwap } from "../ui";
 import { useT } from "../../i18n";
 import { loadCanvasState } from "./canvasState";
 import type { CanvasKind } from "./model";
 
-interface Props {
+export interface SaveToLibraryTarget {
   sessionId: string;
   canvasId: string;
   title: string;
@@ -17,11 +15,10 @@ interface Props {
   content: string;
   /** Not a canvas of the chat (a code block, a workspace file): the server does not know it. */
   inline: boolean;
-  disabled?: boolean;
 }
 
-/** Header button in CanvasPane to promote or update the active canvas in the Library (#318). Keyed by the canvas. */
-export function CanvasSaveToLibrary({ sessionId, canvasId, title, kind, version, content, inline, disabled }: Props) {
+/** Promotes the active canvas to the Library, or updates it there (#318). Its owner is keyed by the canvas. */
+export function useSaveToLibrary({ sessionId, canvasId, title, kind, version, content, inline }: SaveToLibraryTarget) {
   const t = useT();
   const toast = useToast();
   const [saved, setSaved] = useState<LibraryItemSummary | null>(null);
@@ -50,7 +47,7 @@ export function CanvasSaveToLibrary({ sessionId, canvasId, title, kind, version,
   };
 
   const onSave = async () => {
-    if (busy || disabled) return;
+    if (busy) return;
     setBusy(true);
     try {
       const result = await save();
@@ -63,19 +60,5 @@ export function CanvasSaveToLibrary({ sessionId, canvasId, title, kind, version,
     }
   };
 
-  const label = saved ? t("lib.updateInLibrary") : t("lib.saveToLibrary");
-  return (
-    <button
-      type="button"
-      className={`insp-icon ${saved ? "on" : ""}`}
-      disabled={disabled || busy}
-      title={label}
-      aria-label={label}
-      onClick={() => void onSave()}
-    >
-      <IconSwap id={busy ? "busy" : saved ? "saved" : "new"}>
-        {busy ? <Spinner size={13} /> : saved ? <CheckIcon size={14} /> : <LayersIcon size={14} />}
-      </IconSwap>
-    </button>
-  );
+  return { saved: saved !== null, busy, save: onSave };
 }

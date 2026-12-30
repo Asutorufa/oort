@@ -1,25 +1,29 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import type { LibraryItemDetail, LibraryTree, LibraryVersionMeta } from "../../api";
 import {
   ArrowLeftIcon,
   ChatBubbleIcon,
   CheckIcon,
-  ChevronRightIcon,
   CopyIcon,
+  DiffIcon,
+  ExternalLinkIcon,
   FolderIcon,
   HistoryIcon,
   MoreIcon,
   PencilIcon,
   PinIcon,
   PlusIcon,
+  ShareIcon,
   TrashIcon,
 } from "../../brand/Icons";
+import { useCanvasShare, type CanvasShareTarget } from "../../components/share/useCanvasShare";
 import { Popover, SlideSwap } from "../../components/ui";
+import { MenuRow } from "../../components/ui/MenuRow";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { LibraryMoveMenu } from "./LibraryMoveMenu";
 
-type MorePage = "main" | "versions" | "move";
+type MorePage = "main" | "versions" | "move" | "share";
 
 interface Props {
   item: LibraryItemDetail;
@@ -28,6 +32,14 @@ interface Props {
   viewingVersion: number | null;
   tagCount: number;
   embedded?: boolean;
+  /** The bar has no room: what has a button there otherwise is in the menu. */
+  compact: boolean;
+  shareTarget: CanvasShareTarget;
+  /** The changes are shown. */
+  diff: boolean;
+  /** Without an older version there is nothing to compare with. */
+  onToggleDiff?: () => void;
+  onOpenFullLibrary?: () => void;
   onEditInChat: () => void;
   onCopyLink: () => void;
   onTogglePin: () => void;
@@ -38,16 +50,6 @@ interface Props {
   onRequestDelete: () => void;
 }
 
-function Row({ icon, more, className = "", onClick, children }: { icon: ReactNode; more?: boolean; className?: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" role="menuitem" className={`menu-item ${className}`} onClick={onClick}>
-      <span className="menu-item-icon">{icon}</span>
-      <span className="menu-item-label">{children}</span>
-      {more && <ChevronRightIcon size={13} />}
-    </button>
-  );
-}
-
 export function LibraryStageMoreMenu({
   item,
   tree,
@@ -55,6 +57,11 @@ export function LibraryStageMoreMenu({
   viewingVersion,
   tagCount,
   embedded = false,
+  compact,
+  shareTarget,
+  diff,
+  onToggleDiff,
+  onOpenFullLibrary,
   onEditInChat,
   onCopyLink,
   onTogglePin,
@@ -66,6 +73,7 @@ export function LibraryStageMoreMenu({
 }: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const { busy: sharing, actions: shareActions } = useCanvasShare(shareTarget);
   const [page, setPage] = useState<MorePage>("main");
   const [notebookId, setNotebookId] = useState<string | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -111,51 +119,80 @@ export function LibraryStageMoreMenu({
         <SlideSwap id={`${page}:${notebookId ?? ""}`} at={page === "main" ? 0 : notebookId ? 2 : 1}>
           {page === "main" ? (
             <div className="menu-list">
-              {!embedded && (
-                <Row icon={<ChatBubbleIcon size={14} />} className="lib-mobile-only" onClick={pick(onEditInChat)}>
-                  {t("lib.editInChat")}
-                </Row>
+              {onOpenFullLibrary && (
+                <MenuRow icon={<ExternalLinkIcon size={14} />} onClick={pick(onOpenFullLibrary)}>
+                  {t("lib.openInFullLibrary")}
+                </MenuRow>
               )}
-              <Row icon={<CopyIcon size={14} />} onClick={pick(onCopyLink)}>
+              {compact && onToggleDiff && (
+                <MenuRow icon={<DiffIcon size={14} />} onClick={pick(onToggleDiff)}>
+                  {t(diff ? "lib.preview" : "lib.diff")}
+                </MenuRow>
+              )}
+              {compact && !embedded && (
+                <MenuRow icon={<ChatBubbleIcon size={14} />} onClick={pick(onEditInChat)}>
+                  {t("lib.editInChat")}
+                </MenuRow>
+              )}
+              <MenuRow icon={<CopyIcon size={14} />} onClick={pick(onCopyLink)}>
                 {t("lib.copyLink")}
-              </Row>
-              <Row icon={<PinIcon size={14} />} className={embedded ? "" : "lib-mobile-only"} onClick={pick(onTogglePin)}>
-                {item.pinned ? t("lib.unpin") : t("lib.pin")}
-              </Row>
+              </MenuRow>
+              {compact && (
+                <MenuRow icon={<ShareIcon size={14} />} more disabled={sharing || !shareTarget.content.trim()} onClick={() => show("share")}>
+                  {t("share.canvas")}
+                </MenuRow>
+              )}
+              {(embedded || compact) && (
+                <MenuRow icon={<PinIcon size={14} />} onClick={pick(onTogglePin)}>
+                  {item.pinned ? t("lib.unpin") : t("lib.pin")}
+                </MenuRow>
+              )}
               {onMoveItem && tree && tree.notebooks.length > 0 && (
-                <Row icon={<FolderIcon size={14} />} more onClick={() => show("move")}>
+                <MenuRow icon={<FolderIcon size={14} />} more onClick={() => show("move")}>
                   {t("lib.moveTo")}
-                </Row>
+                </MenuRow>
               )}
               {versions.length > 0 && (
-                <Row icon={<HistoryIcon size={14} />} more onClick={() => show("versions")}>
+                <MenuRow icon={<HistoryIcon size={14} />} more onClick={() => show("versions")}>
                   {t("lib.versions")} (v{shown})
-                </Row>
+                </MenuRow>
               )}
-              <Row icon={<PencilIcon size={14} />} onClick={pick(onOpenTags)}>
+              <MenuRow icon={<PencilIcon size={14} />} onClick={pick(onOpenTags)}>
                 {t("lib.editTags")}
                 {tagCount > 0 ? ` (${tagCount})` : ""}
-              </Row>
+              </MenuRow>
               {!item.parent_id && onAddSubpage && (
-                <Row icon={<PlusIcon size={14} />} onClick={pick(() => onAddSubpage(item))}>
+                <MenuRow icon={<PlusIcon size={14} />} onClick={pick(() => onAddSubpage(item))}>
                   {t("lib.addSubpage")}
-                </Row>
+                </MenuRow>
               )}
               {!embedded && item.source_session_id && (
-                <Row icon={<ChatBubbleIcon size={14} />} onClick={pick(() => navigate("chat", item.source_session_id!))}>
+                <MenuRow icon={<ChatBubbleIcon size={14} />} onClick={pick(() => navigate("chat", item.source_session_id!))}>
                   {t("lib.openChat")}
-                </Row>
+                </MenuRow>
               )}
               <div className="lib-ctx-divider" />
-              <Row icon={<TrashIcon size={14} />} className="danger-item" onClick={pick(onRequestDelete)}>
+              <MenuRow icon={<TrashIcon size={14} />} className="danger-item" onClick={pick(onRequestDelete)}>
                 {t("lib.deleteItem")}
-              </Row>
+              </MenuRow>
+            </div>
+          ) : page === "share" ? (
+            <div className="menu-list lib-menu-page">
+              <MenuRow icon={<ArrowLeftIcon size={13} />} className="lib-menu-back" onClick={() => show("main")}>
+                {t("share.canvas")}
+              </MenuRow>
+              <div className="lib-ctx-divider" />
+              {shareActions.map((a) => (
+                <MenuRow key={a.label} icon={a.icon} onClick={pick(() => void a.run())}>
+                  {a.label}
+                </MenuRow>
+              ))}
             </div>
           ) : page === "versions" ? (
             <div className="menu-list lib-menu-page">
-              <Row icon={<ArrowLeftIcon size={13} />} className="lib-menu-back" onClick={() => show("main")}>
+              <MenuRow icon={<ArrowLeftIcon size={13} />} className="lib-menu-back" onClick={() => show("main")}>
                 {t("lib.versions")}
-              </Row>
+              </MenuRow>
               <div className="lib-ctx-divider" />
               <div className="lib-menu-scroll">
                 {versions.map((v) => (

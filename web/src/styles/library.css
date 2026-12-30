@@ -663,7 +663,7 @@ div.lib-arrive { flex: 1; min-height: 0; display: flex; flex-direction: column; 
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 16px;
+  padding: 0 10px 0 12px;
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: nowrap;
   min-width: 0;
@@ -680,9 +680,11 @@ div.lib-arrive { flex: 1; min-height: 0; display: flex; flex-direction: column; 
 .lib-stage-right {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 1px;
   flex-shrink: 0;
 }
+
+.lib-stage-right > :is(.lib-ver-pill, .lib-save-state) { margin-right: 6px; }
 
 .lib-title-inline {
   flex: 1;

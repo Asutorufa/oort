@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
   errorText,
   library,
@@ -10,10 +10,12 @@ import {
 import {
   ArrowLeftIcon,
   ChatBubbleIcon,
-  ExternalLinkIcon,
+  DiffIcon,
+  EyeIcon,
   LayersIcon,
   MaximizeIcon,
   MinimizeIcon,
+  PencilIcon,
   PinIcon,
   SidebarIcon,
   Spinner,
@@ -28,7 +30,7 @@ import { readThemeTokens } from "../../components/canvas/themeTokens";
 import { ConfirmModal, copyText } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { CanvasShare } from "../../components/share/CanvasShare";
-import { Rolling, SegmentedControl } from "../../components/ui";
+import { Rolling } from "../../components/ui";
 import type { CodeEditorHandle } from "../../components/workspace/workbench/CodeEditor";
 import { useMermaidSvg } from "../../hooks/useMermaidSvg";
 import { useViewport } from "../../hooks/useViewport";
@@ -43,6 +45,7 @@ import { hashString } from "../../lib/mermaid";
 import { foldWidth } from "../../lib/motion";
 import type { Side } from "../../lib/pager";
 import { slidePane } from "../../lib/paneSlide";
+import { IS_MAC, LIBRARY_EDIT_SHORTCUT, useGlobalShortcuts } from "../../lib/shortcuts";
 import { useTheme } from "../../theme/ThemeProvider";
 import { LibraryEditor } from "./LibraryEditor";
 import type { LibraryScrollTarget } from "./LibraryLinkContext";
@@ -176,6 +179,20 @@ function LibraryStageContent({
   const [tagsModalOpen, setTagsModalOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [suggestedSelection, setSuggestedSelection] = useState<LibrarySelectionTarget | null>(null);
+  /** The editor was asked for from the keyboard. */
+  const typeNext = useRef(false);
+  const barRef = useRef<HTMLDivElement>(null);
+  /** Too narrow for the title and every button. */
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const measure = () => bar.offsetWidth > 0 && setCompact(bar.offsetWidth < (isCoarse ? 520 : 440));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, [isCoarse]);
   const switcherBtnRef = useRef<HTMLButtonElement>(null);
   const stageBodyRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
@@ -382,15 +399,47 @@ function LibraryStageContent({
       : ` · L${suggestedSelection.startLine}`
     : "";
 
-  const viewOptions: Array<{ value: StageViewMode; label: string }> = [
-    { value: "preview", label: t("lib.preview") },
-    { value: "edit", label: t("lib.edit") },
-    ...(prevVersionMeta ? [{ value: "diff" as const, label: t("lib.diff") }] : []),
-  ];
+  const shareTarget = {
+    sessionId: item.source_session_id ?? "",
+    canvasId: item.id,
+    version: activeVersionNum,
+    inline: true,
+    kind: item.kind,
+    title: shownTitle,
+    content: activeContent,
+  };
+
+  const showView = (next: StageViewMode) => {
+    if (next === viewMode) return;
+    const side = STAGE_VIEWS.indexOf(next) > STAGE_VIEWS.indexOf(viewMode) ? "right" : "left";
+    slideBody(side, () => {
+      if (next === "edit") showLatest();
+      setViewMode(next);
+    });
+  };
+  const toggleEdit = () => showView(viewMode === "edit" ? "preview" : "edit");
+  const toggleDiff = () => showView(viewMode === "diff" ? "preview" : "diff");
+  const editLabel = t(viewMode === "edit" ? "lib.preview" : "lib.edit");
+
+  useGlobalShortcuts({
+    toggleLibraryEdit: (e) => {
+      // On a Mac Ctrl+E goes to the end of the line.
+      if (IS_MAC && !e.metaKey) return false;
+      // Another view, or a dialog, can be in front.
+      const bar = barRef.current;
+      if (!bar || bar.getClientRects().length === 0 || bar.closest("[inert]") || document.querySelector('[aria-modal="true"]')) return false;
+      typeNext.current = viewMode !== "edit";
+      toggleEdit();
+    },
+  });
+  useEffect(() => {
+    if (viewMode === "edit" && typeNext.current) editorRef.current?.focus();
+    typeNext.current = false;
+  }, [viewMode]);
 
   return (
     <>
-      <div className="lib-stage-bar">
+      <div ref={barRef} className="lib-stage-bar">
         <div className="lib-stage-left">
           {embedded ? (
             <>
@@ -452,6 +501,8 @@ function LibraryStageContent({
           <input
             className="lib-title-inline"
             value={title}
+            title={shownTitle}
+            aria-label={t("lib.titlePlaceholder")}
             placeholder={t("lib.titlePlaceholder")}
             onChange={(e) => edit({ title: e.target.value })}
             onBlur={settleTitle}
@@ -489,25 +540,28 @@ function LibraryStageContent({
             )}
           </AnimatePresence>
 
-          <SegmentedControl<StageViewMode>
-            value={viewMode}
-            options={viewOptions}
-            onChange={(nextMode) => {
-              if (nextMode === viewMode) return;
-              const side = STAGE_VIEWS.indexOf(nextMode) > STAGE_VIEWS.indexOf(viewMode) ? "right" : "left";
-              slideBody(side, () => {
-                if (nextMode === "edit") showLatest();
-                setViewMode(nextMode);
-              });
-            }}
-            ariaLabel={t("lib.edit")}
-          />
+          <button type="button" className="insp-icon" title={`${editLabel} (${LIBRARY_EDIT_SHORTCUT})`} aria-label={editLabel} onClick={toggleEdit}>
+            {viewMode === "edit" ? <EyeIcon size={15} /> : <PencilIcon size={14} />}
+          </button>
+          {prevVersionMeta && !compact && (
+            <button
+              type="button"
+              className={`insp-icon ${viewMode === "diff" ? "on" : ""}`}
+              title={t("lib.diff")}
+              aria-label={t("lib.diff")}
+              aria-pressed={viewMode === "diff"}
+              onClick={toggleDiff}
+            >
+              <DiffIcon size={14} />
+            </button>
+          )}
+          <span className="pane-div" aria-hidden="true" />
 
-          {!embedded && (
+          {!embedded && !compact && (
             <>
               <button
                 type="button"
-                className="insp-icon lib-desktop-only"
+                className="insp-icon"
                 title={t("lib.editInChat")}
                 aria-label={t("lib.editInChat")}
                 onClick={() => openInNewChat(item.id)}
@@ -517,7 +571,7 @@ function LibraryStageContent({
 
               <button
                 type="button"
-                className={`insp-icon lib-desktop-only ${item.pinned ? "on" : ""}`}
+                className={`insp-icon ${item.pinned ? "on" : ""}`}
                 title={item.pinned ? t("lib.unpin") : t("lib.pin")}
                 aria-label={item.pinned ? t("lib.unpin") : t("lib.pin")}
                 onClick={() => void handleTogglePin()}
@@ -527,16 +581,7 @@ function LibraryStageContent({
             </>
           )}
 
-          <CanvasShare
-            sessionId={item.source_session_id ?? ""}
-            canvasId={item.id}
-            version={activeVersionNum}
-            inline
-            kind={item.kind}
-            title={shownTitle}
-            content={activeContent}
-            disabled={!activeContent.trim()}
-          />
+          {!compact && <CanvasShare {...shareTarget} disabled={!activeContent.trim()} />}
 
           {onToggleMaximize && (
             <button
@@ -557,6 +602,11 @@ function LibraryStageContent({
             viewingVersion={viewingVersion}
             tagCount={item.tags.length}
             embedded={Boolean(embedded)}
+            compact={compact}
+            shareTarget={shareTarget}
+            diff={viewMode === "diff"}
+            onToggleDiff={prevVersionMeta ? toggleDiff : undefined}
+            onOpenFullLibrary={embedded && (() => embedded.onOpenFullLibrary(item.id))}
             onEditInChat={() => openInNewChat(item.id)}
             onCopyLink={() => copyLink(shownTitle)}
             onTogglePin={() => void handleTogglePin()}
@@ -568,26 +618,9 @@ function LibraryStageContent({
           />
 
           {embedded && (
-            <>
-              <button
-                type="button"
-                className="insp-icon lib-desktop-only"
-                title={t("lib.openInFullLibrary")}
-                aria-label={t("lib.openInFullLibrary")}
-                onClick={() => embedded.onOpenFullLibrary(item.id)}
-              >
-                <ExternalLinkIcon size={14} />
-              </button>
-              <button
-                type="button"
-                className="insp-icon lib-desktop-only"
-                title={t("common.close")}
-                aria-label={t("common.close")}
-                onClick={embedded.onClose}
-              >
-                <XIcon size={15} />
-              </button>
-            </>
+            <button type="button" className="insp-icon lib-desktop-only" title={t("common.close")} aria-label={t("common.close")} onClick={embedded.onClose}>
+              <XIcon size={15} />
+            </button>
           )}
         </div>
       </div>

@@ -1,0 +1,26 @@
+/* The header of a pane beside the chat (canvas, Library item), after the chat header: a title with room,
+   then icons that are a tint of the bar, in one size, with one line between them. */
+:is(.lib-stage-bar, .canvas-head) .insp-icon { border-radius: 7px; }
+:is(.lib-stage-bar, .canvas-head) .insp-icon:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+:is(.lib-stage-bar, .canvas-head) .insp-icon.on { background: var(--bg-active); color: var(--text-primary); }
+.pane-div { flex: none; width: 1px; height: 14px; margin: 0 5px; background: var(--border-default); }
+@media (pointer: coarse) {
+  :is(.lib-stage-bar, .canvas-head) .insp-icon { min-width: 36px; min-height: 36px; }
+}
+
+/* The title of a canvas: its version and the file it follows are said more quietly. */
+.canvas-head-title h3, .canvas-head .select-trigger.canvas-select { color: var(--text-primary); font-size: 15px; font-weight: 600; letter-spacing: -.015em; }
+.canvas-head .select-trigger.canvas-select { flex: 0 1 auto; min-width: 48px; max-width: none; height: 28px; margin-left: -8px; overflow: hidden; }
+.canvas-head .select-trigger.canvas-ver-select { flex: none; height: 24px; gap: 2px; padding: 0 4px 0 6px; border-radius: 6px; color: var(--text-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.canvas-head .select-trigger.canvas-ver-select:is(:hover:not(:disabled), .open) { color: var(--text-primary); }
+.canvas-live-note { flex: 0 100 auto; min-width: 7px; overflow: hidden; color: var(--text-muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.canvas-live-note > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.canvas-live-note i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.canvas-live-note.error i { background: var(--danger); }
+.canvas-live-note.error { color: var(--danger); }
+.canvas-live-note span > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The path is in the tooltip then. */
+@container canvas-head (max-width: 440px) {
+  .canvas-live-note { flex-shrink: 0; }
+  .canvas-live-note span > span { display: none; }
+}

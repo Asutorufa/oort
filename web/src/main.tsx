@@ -61,6 +61,7 @@ import "./styles/backup.css";
 import "./styles/share.css";
 import "./styles/token-field.css";
 import "./styles/library.css";
+import "./styles/pane-bar.css";
 import "./styles/library-quick.css";
 import "./styles/library-refs.css";
 import "./styles/chat-scene.css";
