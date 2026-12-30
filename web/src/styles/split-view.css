@@ -13,10 +13,7 @@
 .split { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
 .split-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border-subtle); background: var(--bg-column, var(--bg-subcard)); }
 .split-list-head { flex: none; padding: 10px 10px 0; }
-/* It stands next to the main action of the details, so it is not another one. */
 .split-list-head .head-action { width: 100%; justify-content: center; }
-.split-list-head .head-action.primary-action { border: 1px solid var(--border-default); background: var(--bg-elevated); color: var(--text-primary); }
-.split-list-head .head-action.primary-action:hover:not(:disabled) { background: var(--bg-hover); }
 .split-list-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 10px; }
 .split-detail { min-width: 0; min-height: 0; overflow: auto; }
 .split-page { display: flex; flex-direction: column; box-sizing: border-box; max-width: 824px; min-height: 100%; margin: 0 auto; padding: 20px 32px 40px; }

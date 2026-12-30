@@ -64,7 +64,7 @@ Providers, projects, channels and other lists the user makes have no upper size,
 Projects, Models, Presets, Tools & MCP, Skills and every other settings page with items is a `SplitView` (`components/settings/MasterDetail.tsx`, `styles/split-view.css`), the same in every accent theme. A page that is one column of settings is listed in `COLUMN_PAGES` (`SettingsWorkspace.tsx`).
 
 - The list is a column of 232px from the header to the bottom of the window, on its own tone behind a 1px line. The details scroll beside it, in one centered column of at most 760px, so fields and the bar with Save and Delete end at the same edges on every page.
-- What adds an item goes into `HeaderActions` as children: it stands on top of the list. `more` is what concerns the page (import, reload) and stays in the header. Without a list (no items, or 900px and below) both are in the header.
+- What adds an item goes into `HeaderActions` as children: it stands on top of the list, in the accent color of the theme (Native draws it as a plain button). `more` is what concerns the page (import, reload) and stays in the header. Without a list (no items, or 900px and below) both are in the header.
 - A section of the details has a title and a line above it, no fill. Boxes are left for warnings and for places to drop files.
 - A project root (`ProjectRootRow`) has its name and what may be changed on one line, and the whole path on the next.
 
