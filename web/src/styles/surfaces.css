@@ -39,6 +39,8 @@
 
 /* ===== rows ===== */
 .menu-item, .pop-row, .add-row, .cmdk-item, .wb-ctx-item, .wb-editor-menu .wb-ctx-item, .lib-quick-row, .slash-menu li, .model-source, .dock-page-head, .wsp-row, button.wb-branch-item, button.wb-wt-item {
+  /* A least height is also how far a row shrinks in a list that is full: two lines would run into the next. */
+  flex-shrink: 0;
   min-height: 32px;
   border-radius: 7px;
   font-size: 13px;

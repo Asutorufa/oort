@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { GitWorktreeEntry } from "../../../api/workspaceWorkbench";
 import { useT } from "../../../i18n";
-import { BranchIcon, CheckIcon, ChevronDown } from "../../../brand/Icons";
+import { CheckIcon, ChevronDown } from "../../../brand/Icons";
 import { Popover } from "../../ui";
 
 interface WorktreeSwitcherProps {
@@ -55,44 +55,35 @@ export function WorktreeSwitcher({
         className="wb-wt-popover"
         role="menu"
       >
-        <div className="wb-wt-pop-head">{t("wb.worktrees")}</div>
-        <div className="wb-wt-list">
+        <div className="pop-section-head">{t("wb.worktrees")}</div>
+        <div className="pop-list wb-wt-list">
           {worktrees.map((w) => {
             const isSelected = active?.id === w.id;
             return (
               <button
                 key={w.id}
                 type="button"
-                role="menuitem"
-                className={`wb-wt-item ${isSelected ? "current" : ""}`}
+                role="menuitemradio"
+                aria-checked={isSelected}
+                className={`pop-row ${isSelected ? "on" : ""}`}
                 title={w.path}
                 onClick={() => {
                   setOpen(false);
                   onSelectWorktree(w.is_current_session ? null : w.id);
                 }}
               >
-                <div className="wb-wt-item-main">
-                  <div className="wb-wt-item-top">
-                    {w.oort_session_running && <span className="wb-wt-dot" aria-hidden="true" />}
-                    <span className="wb-wt-item-label mono">{w.label}</span>
-                    {w.is_current_session && (
-                      <span className="wb-wt-pill is-session">{t("wb.currentSessionBadge")}</span>
-                    )}
-                    {w.is_main && <span className="wb-wt-pill">{t("wb.mainWorktreeBadge")}</span>}
-                  </div>
-                  <div className="wb-wt-item-sub mono">
-                    <BranchIcon size={11} />
+                {/* The branch comes first: the folders of one repository often share their name. */}
+                <span className="pop-row-text">
+                  <span className="pop-row-title mono">
                     <span>{w.branch ?? (w.detached ? `detached@${w.head_sha ?? "HEAD"}` : "HEAD")}</span>
-                    {w.oort_session_title && (
-                      <span className="wb-wt-session-title">· {w.oort_session_title}</span>
-                    )}
-                  </div>
-                </div>
-                {isSelected && (
-                  <span className="wb-branch-check" aria-hidden="true">
-                    <CheckIcon size={13} />
+                    {w.oort_session_running && <span className="wb-wt-dot" aria-hidden="true" />}
                   </span>
-                )}
+                  {w.oort_session_title && <span className="pop-row-sub">{w.oort_session_title}</span>}
+                </span>
+                <span className="pop-tag">{w.is_current_session ? t("wb.currentSessionBadge") : w.label}</span>
+                <span className="pop-check" aria-hidden="true">
+                  {isSelected && <CheckIcon size={14} stroke={2} />}
+                </span>
               </button>
             );
           })}
