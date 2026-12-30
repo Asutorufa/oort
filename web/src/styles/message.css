@@ -17,6 +17,16 @@
 /* CJK glyphs follow <html lang> (set by the i18n provider). */
 :root:lang(ja) { --font: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo", ui-sans-serif, system-ui, sans-serif; }
 :root:lang(ko) { --font: "Inter", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", ui-sans-serif, system-ui, sans-serif; word-break: keep-all; }
+/* Native: the fonts of the system first, and tighter corners. A scope inherits its font as it was
+   worked out on <html>, so it has to ask for its own. */
+[data-theme="native"] {
+  --radius: 6px;
+  --radius-lg: 8px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, "Inter", "Hiragino Sans", "Noto Sans JP", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  font-family: var(--font);
+}
+[data-theme="native"]:lang(ja) { --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", system-ui, "Inter", sans-serif; }
+[data-theme="native"]:lang(ko) { --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Pretendard", "Noto Sans KR", system-ui, "Inter", sans-serif; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg-canvas); }
 pre, code, .mono, kbd { font-family: var(--mono); }
@@ -33,6 +43,10 @@ a:hover { text-decoration-color: currentColor; }
 .bubble.user { background: var(--bg-user-bubble); color: var(--text-primary); border-radius: 18px; padding: 9px 15px; max-width: 80%; }
 .bubble.user .plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble.response { font-size: 12.5px; color: var(--text-secondary); background: transparent; border: 1px solid var(--border-subtle); padding: 5px 12px; }
+/* Native: what the user says is a block in the same column as the answers, not a bubble across from them. */
+[data-theme="native"] .row-user { align-items: flex-start; }
+[data-theme="native"] .bubble.user { border-radius: 8px; }
+[data-theme="native"] .bubble.user:where(:not(.response)) { width: 100%; max-width: 100%; padding: 10px 14px; border: 1px solid var(--border-subtle); }
 .row-assistant { display: flex; gap: 14px; align-items: flex-start; }
 .avatar { flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--text-primary); margin-top: 1px; }
 .assistant-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }

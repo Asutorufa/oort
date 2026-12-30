@@ -37,7 +37,7 @@ macro_rules! setting {
 setting!(Mode { Light = "light", Dark = "dark" });
 setting!(
     /// Accent preset (Settings → General & appearance).
-    Theme { Forest = "forest", Observatory = "observatory", Terracotta = "terracotta", Lunar = "lunar" }
+    Theme { Forest = "forest", Observatory = "observatory", Terracotta = "terracotta", Lunar = "lunar", Native = "native" }
 );
 setting!(
     /// Tone of the surfaces in light mode.
@@ -250,6 +250,9 @@ mod tests {
             (look(Light, Observatory, Mist), "#EBF1F8", "#1C1B18"),
             (look(Dark, Forest, Crisp), "#232327", "#5FA987"),
             (look(Dark, Observatory, Tinted), "#262420", "#EAE4D6"),
+            (look(Light, Native, Tinted), "#F5F5F7", "#2F6B52"),
+            (look(Light, Native, Crisp), "#F2F4F7", "#2F6B52"),
+            (look(Dark, Native, Tinted), "#212125", "#5FA987"),
         ] {
             assert_eq!(value(l, "--bg-user-bubble"), bubble, "{l:?}");
             assert_eq!(value(l, "--accent"), accent, "{l:?}");

@@ -50,6 +50,15 @@ Everything is made locally: the server reads and cleans, the browser draws. Noth
 - **Share files.** `.oort-share.json` is `{schema_version: 1, kind, meta, payload, dependencies}` (`crates/share/src/schema.rs`). Skills and MCP servers are named, never included. Importing always shows a dry run first: what is missing, which tools reach beyond the chat, the provider and model here, and what happens to an existing name. Only what is ticked is granted; the approval policy starts at Auto read-only, whatever the file asks for.
 - **Links.** A link is a frozen snapshot in `shared_snapshots`, opened by a random 256-bit token; later messages and edits do not reach it. Settings → General → Shared links copies, extends, revokes and deletes them. `/s/<token>` is read-only and has an opaque origin, so its scripts cannot reach the app or its API. Anyone who can reach the server and has the link can open it; Oort does not make the server public. The service worker leaves `/s/` alone, so a revoked page is not served from a cache.
 
+## The Native theme (#325)
+
+Accent themes change colors; `native` also changes the layout, in CSS only. Panes meet edge to edge at 1px lines, the sidebar and headers are compact, messages of the user are blocks in the column of the answers, and controls use the system's fonts, the arrow cursor and no text selection.
+
+- Colors are in `theme/tokens.css`. In light mode they are those of the "Accent tinted" surface; Crisp White and Cool Mist still apply.
+- Fonts, corners and message blocks are in `styles/message.css`, because shared pages need them. Everything else is in `styles/theme-native.css`.
+- There, `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.
+- Phones keep the usual layout, and touch screens the large targets. Floating panels are see-through only where their blur is drawn (not under reduced motion or transparency).
+
 ## Chat scenes (#309)
 
 An animated, interactive scene over the thread and the composer, chosen in Settings → General & appearance: Off (the default), Auto (the scene whose season it is) or one scene. The choice stays in the browser (`oort.chatScene`). `scenes.ts` lists the scenes with their `schedule` (`MM-DD..MM-DD`, both days included, by the calendar of the device; the first one wins when two overlap). Active plugins add theirs (`[[chat_scenes]]`, see [Plugins](plugins.md#plugins-43)) in front of the built-in ones, saved as `plugin:<plugin>/<scene>`; a chosen one whose plugin is off shows nothing and comes back with it. The start page of a new chat has no scene. What is chosen for a bot (`chat_scene`, see [Named Bots](#named-bots-256)) goes before that in its chats, `off` included; there it can also be [the bot's own scene](#a-bots-own-scene).

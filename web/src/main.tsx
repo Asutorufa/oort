@@ -63,6 +63,7 @@ import "./styles/library-refs.css";
 import "./styles/chat-scene.css";
 import "./styles/skill-history.css";
 import "./styles/pane-slide.css";
+import "./styles/theme-native.css";
 import "./styles/reduced-motion.css";
 import "./styles/hover-tips.css";
 import { ThemeProvider } from "./theme/ThemeProvider";

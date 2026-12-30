@@ -53,6 +53,7 @@ export const en = {
   "theme.observatory": "Observatory",
   "theme.terracotta": "Terracotta",
   "theme.lunar": "Monochrome",
+  "theme.native": "Native",
   "status.running": "Responding",
   "status.needsApproval": "Needs approval",
   "status.jumpToPending": "Jump to the waiting card",

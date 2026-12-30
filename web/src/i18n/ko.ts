@@ -51,6 +51,7 @@ export const ko: Dict = {
   "theme.observatory": "천문대 (아카이브)",
   "theme.terracotta": "테라코타",
   "theme.lunar": "모노크롬 (미니멀)",
+  "theme.native": "네이티브 (데스크톱)",
   "status.running": "응답 중",
   "status.needsApproval": "승인 대기",
   "status.jumpToPending": "대기 중인 카드로 이동",

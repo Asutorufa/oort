@@ -41,3 +41,12 @@
 [data-theme="observatory"][data-mode="light"]:not([data-surface="crisp"], [data-surface="mist"]) .surface-swatch.tinted {
   background: #EAE4D6;
 }
+
+/* Native desktop theme: a small window, sidebar and canvas, with the accent as its frame. Its layout
+   and controls are in theme-native.css. */
+.accent-swatch.native {
+  border-radius: 4px;
+  background: linear-gradient(to right, #D3D7D9 0 36%, #FFFFFF 36%);
+  box-shadow: 0 0 0 1.5px var(--swatch-native);
+}
+[data-theme="native"][data-mode="light"] .surface-swatch.tinted { background: #ECEEEF; }

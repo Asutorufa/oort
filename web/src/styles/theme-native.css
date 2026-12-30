@@ -1,0 +1,165 @@
+/* The Native theme: Oort laid out like a desktop app (#325). Panes meet edge to edge at 1px lines,
+   controls are compact, and what is not text to read cannot be selected and has no hand cursor.
+   Its colors are in theme/tokens.css; its fonts, corners and message blocks, which shared pages
+   need too, in message.css.
+
+   `:root[data-theme="native"]` is the app in this theme. `[data-theme="native"]` alone is also the
+   chat of a bot that has it as its accent, in an app of another theme: that keeps the shell around
+   it, so nothing about the shell may be under the shorter one. Phones keep their own layout, and
+   touch screens their large targets. */
+
+/* ===== 1. Panes, edge to edge ===== */
+@media (min-width: 768px) {
+  :root[data-theme="native"] .view-pane { padding: 0; }
+  /* The line belongs to the frame, so it stands still while pages slide past it. */
+  :root[data-theme="native"] .view { border-left: 1px solid var(--border-subtle); }
+  :root[data-theme="native"] :is(.chat-main, .chat-loading, .welcome, .main-view, .mission, .lib-shell, .inspector, .canvas-pane, .wb-pane, .term-drawer) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  /* ChatView animates this margin as an inline style, which only `!important` can overrule. */
+  :root[data-theme="native"] .chat-main { margin-right: 0 !important; }
+
+  /* The panes beside the chat. Their frames no longer have a padding to reach into. */
+  :root[data-theme="native"] :is(.canvas-wrap:not(.maximized), .inspector-wrap) { margin: 0; }
+  :root[data-theme="native"] :is(.canvas-wrap > .canvas-pane, .canvas-wrap > .wb-pane, .inspector-wrap > .inspector) { border-left: 1px solid var(--border-subtle); }
+  :root[data-theme="native"] :is(.canvas-wrap.maximized, .workbench-maximized .canvas-wrap) > :is(.canvas-pane, .wb-pane) { border-left: 0; }
+  :root[data-theme="native"] .wb-pane.wb-mobile { border: 0; }
+  /* On the line between two panes, and seen only when it is wanted. */
+  :root[data-theme="native"] .canvas-resize-handle { left: -8px; }
+  :root[data-theme="native"] :is(.canvas-resize-handle, .term-resize):not(:hover, .dragging)::after { opacity: 0; }
+
+  /* The terminal under the chat: the strip to drag it by is part of the canvas. */
+  :root[data-theme="native"] .term-resize { margin-right: 0; background: var(--bg-canvas); }
+  :root[data-theme="native"] .term-drawer:not(.embedded) { border-top: 1px solid var(--border-subtle); }
+
+  :root[data-theme="native"] .settings-rail { border-right: 1px solid var(--border-subtle); }
+}
+/* The inspector was as wide as its frame less the margins. */
+@media (min-width: 768px) and (max-width: 1100px) {
+  :root[data-theme="native"] .inspector { width: min(456px, 52vw); }
+}
+
+/* ===== 2. Sidebar ===== */
+/* "New chat" is a row like the others. */
+:root[data-theme="native"] .new-chat { background: var(--bg-hover); color: var(--text-primary); }
+:root[data-theme="native"] .new-chat:hover { background: var(--bg-selected); }
+:root[data-theme="native"] .new-chat-shortcut { color: var(--text-muted); }
+:root[data-theme="native"] .sb-icon.sb-rail-new { background: var(--bg-hover); color: var(--text-primary); }
+:root[data-theme="native"] .sb-icon.sb-rail-new:hover { background: var(--bg-selected); }
+:root[data-theme="native"] .sb-private { border-color: transparent; }
+:root[data-theme="native"] .sb-private.active { background: var(--bg-selected); color: var(--text-primary); }
+:root[data-theme="native"] :is(.conv:not(.active), .sb-icon, .sb-foot-status):hover { background: var(--bg-hover); }
+:root[data-theme="native"] :is(.sb-icon, .sb-foot-status).active { background: var(--bg-selected); }
+
+/* What is selected is neutral. */
+:root[data-theme="native"] :is(.conv, .settings-nav) .nav-highlight { border-radius: 6px; background: var(--bg-selected); }
+:root[data-theme="native"] .conv .nav-highlight::before { display: none; }
+:root[data-theme="native"] :is(.conv, .settings-nav, .settings-nav .icon-svg):is(.active, .active *) { color: var(--text-primary); }
+
+:root[data-theme="native"] :is(.new-chat, .sb-private, .sb-icon, .sb-search, .sb-mission, .ev-nav-item, .conv, .conv-reorder-item, .conv-group-btn, .sb-foot-status, .settings-nav, .settings-back) { border-radius: 6px; }
+:root[data-theme="native"] .sb-group-toggle { border-radius: 7px; }
+:root[data-theme="native"] :is(.sb-group-toggle button, .sb-group-pill) { border-radius: 5px; }
+
+@media (min-width: 768px) and (pointer: fine) {
+  :root[data-theme="native"] .new-chat { height: 30px; padding: 0 8px; }
+  :root[data-theme="native"] .sb-private { width: 30px; height: 30px; }
+  :root[data-theme="native"] :is(.sb-mission, .ev-nav-item, .settings-nav) { height: 28px; padding: 0 8px; }
+  :root[data-theme="native"] .sb-search { height: 30px; }
+  :root[data-theme="native"] .sb-group-toggle button { padding: 2px 6px; }
+  :root[data-theme="native"] .conv { min-height: 28px; padding: 2px 8px; }
+  :root[data-theme="native"] .conv-title { font-size: 12.5px; }
+  :root[data-theme="native"] .conv-more { width: 22px; height: 22px; }
+  :root[data-theme="native"] .sb-panel { padding-bottom: 4px; }
+  :root[data-theme="native"] .sb-bottom.sb-foot { padding-top: 4px; }
+  :root[data-theme="native"] :is(.sb-foot-status, .sb-icon.sb-foot-btn) { height: 28px; }
+  :root[data-theme="native"] .sb-icon.sb-foot-btn { width: 28px; }
+}
+
+/* ===== 3. Header and controls ===== */
+[data-theme="native"] .chat-panes { background: transparent; }
+[data-theme="native"] :is(.chat-panes, .chat-pops, .chat-top-right) > :is(.btn, .plan-pill, .insp-icon) { border-radius: 6px; }
+[data-theme="native"] :is(.chat-panes, .chat-pops) > :is(.btn, .plan-pill):hover:not(:disabled) { background: var(--bg-hover); }
+[data-theme="native"] .chat-panes > .btn.on,
+[data-theme="native"] .chat-panes > .btn.on:hover:not(:disabled),
+[data-theme="native"] .chat-pops > :is(.btn.on, .plan-pill.open) { background: var(--bg-active); box-shadow: none; }
+
+/* No stronger than the plain rules for these elements: many buttons are round, or parts of a strip. */
+:where([data-theme="native"]) :is(button, input, textarea, select) { border-radius: 6px; }
+[data-theme="native"] :is(.btn, .button):where(:not(.send, [class*="pill"], [class*="chip"])) { border-radius: 6px; }
+[data-theme="native"] :is(.select-trigger, .head-action, .accent-card, .menu-item, .add-row, .model-source, .modal-close, .tl-row, .tl-group-head) { border-radius: 6px; }
+[data-theme="native"] .settings :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: 6px; }
+[data-theme="native"] :is(.segmented, .settings .segmented, .mission .segmented) { border-radius: 8px; }
+[data-theme="native"] :is(.segmented button, .segmented-pill, .settings .segmented-pill, .mission .segmented-pill) { border-radius: 6px; }
+
+@media (min-width: 768px) and (pointer: fine) {
+  [data-theme="native"] .chat-top { min-height: 40px; }
+  [data-theme="native"] .chat-top.two-row { padding-top: 3px; padding-bottom: 3px; }
+  [data-theme="native"] :is(.chat-panes, .chat-pops) > :is(.btn, .plan-pill),
+  [data-theme="native"] .chat-top-right > .btn.ghost { height: 28px; }
+  [data-theme="native"] .chat-panes { height: 28px; padding: 0; }
+  [data-theme="native"] .chat-top-right .insp-icon { width: 28px; height: 28px; }
+  [data-theme="native"] :is(.inspector-head, .wb-header, .canvas-head) { height: 40px; }
+  [data-theme="native"] .select-trigger:where(:not(.tool, .ghost)) { height: 32px; }
+  [data-theme="native"] .accent-card { height: 32px; padding: 0 12px 0 10px; }
+}
+
+/* ===== 4. Conversation: cards and code (messages are in message.css) ===== */
+[data-theme="native"] .row-user .sticker-user { align-self: flex-start; }
+[data-theme="native"] .edit-card { max-width: 100%; border-width: 1px; border-radius: 8px; box-shadow: none; }
+[data-theme="native"] :is(.mermaid-card, .canvas-card, .msg-images.count-1 button, .note, .reload-note) { border-radius: 8px; }
+:root[data-theme="native"] :is(.ev-card, .app-card, .bot-card, .bot-template, .apps-community, .skill-preview, .settings .pane.left) { border-radius: 8px; }
+
+/* ===== 5. Composer ===== */
+[data-theme="native"] { --native-dock-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); --native-edge: 0 0 transparent; }
+[data-theme="native"][data-mode="dark"] {
+  --native-dock-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --native-edge: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+[data-theme="native"] .dock { border-radius: 12px; box-shadow: var(--native-dock-shadow); }
+[data-theme="native"][data-mode="dark"] .dock { background: #1E1E22; }
+[data-theme="native"] .dock:focus-within { border-color: var(--border-strong); box-shadow: var(--native-dock-shadow); }
+[data-theme="native"] .dock :is(.tool-btn, .select-trigger.tool) { border-radius: 6px; }
+
+/* ===== 6. Floating panels ===== */
+/* A layer opened in a bot's chat stands on the body and has the theme itself. */
+:is([data-theme="native"] :is(.pop, .picker-pop, .plan-pop), [data-theme="native"]:is(.pop, .picker-pop, .plan-pop)) {
+  border-radius: 8px;
+  box-shadow: var(--shadow-pop), var(--native-edge);
+}
+@media (min-width: 768px) {
+  [data-theme="native"] .modal { border-radius: 10px; }
+}
+[data-theme="native"] .modal { box-shadow: var(--shadow-modal), var(--native-edge); }
+/* Only where the blur is drawn: reduced-motion.css takes it away, and text would show through. */
+@media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) {
+  :is([data-theme="native"] :is(.pop, .picker-pop, .plan-pop, .modal), [data-theme="native"]:is(.pop, .picker-pop, .plan-pop)) {
+    background-color: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(16px) saturate(1.4);
+  }
+}
+
+/* ===== 7. Cursor and selection ===== */
+/* Controls, but not what is zoomed, dragged or turned off: those cursors say something. */
+:root[data-theme="native"] :is(
+  button, .button, .btn, select, summary, label, input[type="range"],
+  [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="radio"], [role="switch"],
+  .sidebar a, .settings-nav, .menu-item, .cmdk-item, .conv, .pop-row, .slash-menu li, .switch-row, .check,
+  .data-table th, .approvals-tr, .approvals-mcard, .ch-event, .ch-item, .insp-table tbody tr, .lib-item-row,
+  .mc-card, .mc-srow, .mc-toast, .mem-item, .proj-list-item, .term-tab, .wb-commit-card, .wb-commit-file, .wsp-row
+):where(:not(
+  :disabled, .dragging, .conv-grip, .plan-grip, .dock-thumb, .sticker-editor-thumb, .mcard-media, .md-image,
+  .msg-images button, .chat-scene button
+)) { cursor: default; }
+
+:root[data-theme="native"] :is(.sidebar, .settings-rail, .dock-bar-box, .menu-pop, .segmented, button, .btn),
+[data-theme="native"] :is(.chat-top, .dock-bar-box, .segmented, button, .btn),
+[data-theme="native"].menu-pop {
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Safari types nothing into a field that cannot be selected. */
+[data-theme="native"] :is(input, textarea) { -webkit-user-select: text; user-select: text; }

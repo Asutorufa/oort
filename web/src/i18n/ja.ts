@@ -51,6 +51,7 @@ export const ja: Dict = {
   "theme.observatory": "天文台（アーカイブ紙）",
   "theme.terracotta": "テラコッタ",
   "theme.lunar": "モノクローム（極簡）",
+  "theme.native": "ネイティブ（デスクトップ）",
   "status.running": "応答中",
   "status.needsApproval": "承認待ち",
   "status.jumpToPending": "承認待ちのカードへ移動",
