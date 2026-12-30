@@ -1,35 +1,22 @@
 //! Atomic search-and-replace patching and excerpt helpers shared by Library writes.
 
-use std::fmt;
-
 use super::types::LibraryPatch;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PatchError {
+    #[error("patches must not be empty")]
     EmptyPatches,
+    #[error("patch[{index}].search must not be empty")]
     EmptySearch { index: usize },
+    #[error(
+        "patch[{index}] search text was not found in the current document; call read_library_item first to inspect the latest content"
+    )]
     NotFound { index: usize },
+    #[error(
+        "patch[{index}] search text matched {occurrences} locations; provide more surrounding context so it matches uniquely"
+    )]
     Ambiguous { index: usize, occurrences: usize },
 }
-
-impl fmt::Display for PatchError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyPatches => write!(f, "patches must not be empty"),
-            Self::EmptySearch { index } => write!(f, "patch[{index}].search must not be empty"),
-            Self::NotFound { index } => write!(
-                f,
-                "patch[{index}] search text was not found in the current document; call read_library_item first to inspect the latest content"
-            ),
-            Self::Ambiguous { index, occurrences } => write!(
-                f,
-                "patch[{index}] search text matched {occurrences} locations; provide more surrounding context so it matches uniquely"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for PatchError {}
 
 /// Applies ordered search-and-replace patches atomically (all-or-nothing).
 ///
@@ -94,43 +81,42 @@ pub fn build_excerpt(kind: &str, content: &str) -> String {
     truncate_chars(&collapsed, 160)
 }
 
+/// The first visible text of a document: tags become spaces, and `<script>`/`<style>` bodies go.
 fn strip_html_tags(html: &str) -> String {
     let mut out = String::new();
-    let mut in_tag = false;
-    let mut in_style_or_script = false;
-    let lower = html.to_ascii_lowercase();
-    let bytes = html.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && out.len() < 400 {
-        if !in_tag && (lower[i..].starts_with("<script") || lower[i..].starts_with("<style")) {
-            in_style_or_script = true;
-        } else if in_style_or_script && lower[i..].starts_with("</script>") {
-            in_style_or_script = false;
-            i += 9;
-            continue;
-        } else if in_style_or_script && lower[i..].starts_with("</style>") {
-            in_style_or_script = false;
-            i += 8;
-            continue;
-        }
-        if in_style_or_script {
-            i += 1;
-            continue;
-        }
-        let Some(ch) = html[i..].chars().next() else {
+    let mut rest = html;
+    while out.len() < 400 {
+        let Some(open) = rest.find('<') else {
+            out.push_str(rest);
             break;
         };
-        if ch == '<' {
-            in_tag = true;
-            out.push(' ');
-        } else if ch == '>' {
-            in_tag = false;
-        } else if !in_tag {
-            out.push(ch);
+        out.push_str(&rest[..open]);
+        out.push(' ');
+        rest = &rest[open..];
+        let hidden = ["script", "style"].into_iter().find(|name| {
+            rest.get(1..=name.len())
+                .is_some_and(|tag| tag.eq_ignore_ascii_case(name))
+        });
+        if let Some(name) = hidden {
+            let Some(end) = find_closing_tag(rest, name) else {
+                break;
+            };
+            rest = &rest[end..];
         }
-        i += ch.len_utf8();
+        let Some(close) = rest.find('>') else {
+            break;
+        };
+        rest = &rest[close + 1..];
     }
     out
+}
+
+/// Where `</name` starts in `html`, ignoring ASCII case.
+fn find_closing_tag(html: &str, name: &str) -> Option<usize> {
+    html.match_indices("</").map(|(at, _)| at).find(|at| {
+        html.get(at + 2..at + 2 + name.len())
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(name))
+    })
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -166,6 +152,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out, "alpha\nBETA\nGAMMA\n");
+    }
+
+    #[test]
+    fn html_excerpts_skip_scripts_and_styles() {
+        let html = "<STYLE>.見出し{}</STYLE><h1>予定</h1><script>const 文 = '<b>';</script >\
+                    <p>牛乳</p><script>途中";
+        assert_eq!(build_excerpt("html", html), "予定 牛乳");
+        assert_eq!(build_excerpt("html", "開始<b"), "開始");
     }
 
     #[test]

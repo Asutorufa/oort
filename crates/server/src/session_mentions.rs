@@ -275,7 +275,7 @@ fn format_iso_date(unix_ms: i64) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-fn escape_attr(s: &str) -> String {
+pub(crate) fn escape_attr(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")

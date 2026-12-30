@@ -16,6 +16,7 @@ use crate::api::ApiError;
 use crate::approval::ApprovalHandle;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::DeliveringExecutor;
+use crate::library::LibraryScope;
 use crate::metering::MeteredExecutor;
 use crate::save_attachment::{AttachmentSource, SaveAttachment};
 use crate::session_tools;
@@ -209,24 +210,12 @@ impl Registry {
                         store: Arc::clone(&r.store),
                         session_id: r.session_id.clone(),
                     });
-            let bot_id = sel.memory.as_ref().map(|m| m.bot_id.clone());
-            let canvas_index = (!sel.private)
-                .then(|| {
-                    sel.runtime
-                        .as_ref()
-                        .map(|r| session_tools::CanvasIndexTarget {
-                            library: self.library.clone(),
-                            session_id: r.session_id.clone(),
-                            bot_id: bot_id.clone(),
-                        })
-                })
-                .flatten();
-            let library_cfg = discovery.then(|| session_tools::LibraryToolsConfig {
+            let library = LibraryScope {
                 store: self.library.clone(),
                 session_id: sel.runtime.as_ref().map(|r| r.session_id.clone()),
-                bot_id,
-                read_only: sel.private,
-            });
+                bot_id: sel.memory.as_ref().map(|m| m.bot_id.clone()),
+                private: sel.private,
+            };
             b = b.add(
                 Namespace::None,
                 Arc::new(session_tools::executor(
@@ -237,8 +226,7 @@ impl Registry {
                     workspace_set,
                     canvas_preview_base,
                     canvas_read_target,
-                    canvas_index,
-                    library_cfg,
+                    library,
                 )),
             );
         }

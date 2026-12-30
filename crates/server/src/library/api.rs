@@ -1,18 +1,23 @@
 //! REST API for the Notes & Artifacts Library (#318).
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{Json, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use oort_share::canvas::{CanvasSource, derive_versions};
 use oort_storage::library::*;
 use serde::Deserialize;
 
 use crate::api::ApiError;
+use crate::canvas_preview::resolve_version_content;
 use crate::manager::SessionManager;
+use crate::projects_api::double_option;
+
+/// Room for the largest page and its saved state, escaped as JSON.
+const MAX_BODY_BYTES: usize = 2 * (MAX_LIBRARY_CONTENT_BYTES + MAX_LIBRARY_STATE_BYTES);
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -46,6 +51,7 @@ pub fn routes() -> Router<AppState> {
         .route("/library/items/{id}/state", put(save_item_state))
         .route("/library/recent-canvases", get(list_recent_canvases))
         .route("/library/promote-canvas", post(promote_canvas))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
 async fn get_tree(State(m): State<AppState>) -> ApiResult<LibraryTree> {
@@ -85,7 +91,7 @@ struct NotebookUpdateBody {
     name: Option<String>,
     icon: Option<String>,
     color: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(default, deserialize_with = "double_option")]
     project_id: Option<Option<String>>,
     sort_order: Option<i64>,
 }
@@ -271,22 +277,27 @@ async fn get_item(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let detail = m.registry().library.get_library_item(&id).await?;
-    let etag = format!(
-        "\"v{}-{}\"",
-        detail.summary.current_version, detail.summary.updated_at
-    );
+    let body = serde_json::to_vec(&detail).map_err(|e| ApiError::Internal(e.to_string()))?;
+    // Of the whole body: the saved state and edits merged into a version change neither its number
+    // nor, within a second, its time.
+    let mut hasher = DefaultHasher::new();
+    body.hash(&mut hasher);
+    let etag = format!("\"{:016x}\"", hasher.finish());
     if headers
         .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v == etag)
+        .is_some_and(|v| v.as_bytes() == etag.as_bytes())
     {
         return Ok(StatusCode::NOT_MODIFIED.into_response());
     }
-    let mut resp = Json(detail).into_response();
-    if let Ok(val) = HeaderValue::from_str(&etag) {
-        resp.headers_mut().insert(header::ETAG, val);
-    }
-    Ok(resp)
+    let json = HeaderValue::from_static("application/json");
+    Ok((
+        [
+            (header::CONTENT_TYPE, json),
+            (header::ETAG, HeaderValue::from_str(&etag).expect("hex")),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -320,23 +331,15 @@ async fn create_item(
     State(m): State<AppState>,
     Json(body): Json<CreateItemBody>,
 ) -> ApiResult<LibraryItemDetail> {
-    let section_id = if body
-        .section_id
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-    {
-        body.section_id
-    } else if body.notebook.is_some() || body.section.is_some() {
-        Some(
-            m.registry()
-                .library
-                .ensure_notebook_and_section(body.notebook.as_deref(), body.section.as_deref())
-                .await?,
+    let section_id = m
+        .registry()
+        .library
+        .resolve_section(
+            body.section_id.as_deref(),
+            body.notebook.as_deref(),
+            body.section.as_deref(),
         )
-    } else {
-        None
-    };
-
+        .await?;
     let created = m
         .registry()
         .library
@@ -362,7 +365,7 @@ async fn create_item(
 #[derive(Deserialize, Default)]
 struct UpdateItemBody {
     section_id: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(default, deserialize_with = "double_option")]
     parent_id: Option<Option<String>>,
     title: Option<String>,
     pinned: Option<bool>,
@@ -403,9 +406,9 @@ async fn update_item(
                 base_version: body.base_version,
                 author_kind: "user".into(),
                 user_requested: true,
-                session_id: None,
                 summary: body.summary,
                 force_new_version: body.force_new_version,
+                ..Default::default()
             },
         )
         .await?;
@@ -490,11 +493,12 @@ async fn list_recent_canvases(
 struct PromoteCanvasBody {
     session_id: String,
     canvas_id: String,
+    /// 1-based; the latest without it.
+    version: Option<usize>,
     section_id: Option<String>,
     notebook: Option<String>,
     section: Option<String>,
     title: Option<String>,
-    #[serde(default)]
     state_json: Option<String>,
 }
 
@@ -503,93 +507,47 @@ async fn promote_canvas(
     State(m): State<AppState>,
     Json(body): Json<PromoteCanvasBody>,
 ) -> ApiResult<LibraryItemDetail> {
-    let stored = m.store().load_state(&body.session_id).await?;
-    let versions = derive_versions(stored.state.messages());
-    let latest = versions
-        .into_iter()
-        .rev()
-        .find(|v| v.canvas_id == body.canvas_id)
-        .ok_or_else(|| {
-            ApiError::NotFound(format!(
-                "canvas `{}` not found in session `{}`",
-                body.canvas_id, body.session_id
-            ))
-        })?;
-
-    let content = match latest.source {
-        CanvasSource::Inline(s) => s,
-        CanvasSource::LiveFile(live) => {
-            let ws = m
-                .session_workspace_set(&body.session_id)
-                .await
-                .ok()
-                .flatten();
-            let file =
-                crate::canvas_file::read(ws.as_deref(), live.root.as_deref(), &live.path, None)
-                    .await
-                    .map_err(ApiError::BadRequest)?;
-            file.content.unwrap_or_default()
-        }
-    };
-
+    let (canvas, content) =
+        resolve_version_content(&m, &body.session_id, &body.canvas_id, body.version).await?;
     let title = body
         .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&latest.title)
-        .to_string();
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or(canvas.title);
+    let library = &m.registry().library;
 
-    if let Some(existing) = m
-        .registry()
-        .library
+    if let Some(existing) = library
         .get_library_item_by_source_canvas(&body.session_id, &body.canvas_id)
         .await?
     {
-        let updated = m
-            .registry()
-            .library
+        let updated = library
             .update_library_item(
                 &existing.id,
                 UpdateLibraryItemRequest {
                     title: Some(title),
+                    kind: Some(canvas.kind),
                     content: Some(content),
                     author_kind: "user".into(),
                     user_requested: true,
-                    session_id: Some(body.session_id.clone()),
-                    summary: format!("Updated from canvas v{}", latest.version),
+                    session_id: Some(body.session_id),
+                    summary: format!("Updated from canvas v{}", canvas.version),
+                    state_json: body.state_json,
                     force_new_version: true,
                     ..Default::default()
                 },
             )
             .await?;
-        if let Some(state_json) = &body.state_json {
-            let _ = m
-                .registry()
-                .library
-                .save_library_item_state(&updated.summary.id, state_json)
-                .await;
-        }
         return Ok(Json(updated));
     }
 
-    let section_id = if body
-        .section_id
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-    {
-        body.section_id
-    } else if body.notebook.is_some() || body.section.is_some() {
-        Some(
-            m.registry()
-                .library
-                .ensure_notebook_and_section(body.notebook.as_deref(), body.section.as_deref())
-                .await?,
+    let section_id = m
+        .registry()
+        .library
+        .resolve_section(
+            body.section_id.as_deref(),
+            body.notebook.as_deref(),
+            body.section.as_deref(),
         )
-    } else {
-        None
-    };
-
+        .await?;
     let bot_id = m
         .detail(&body.session_id)
         .await
@@ -603,7 +561,7 @@ async fn promote_canvas(
             section_id,
             parent_id: None,
             title,
-            kind: latest.kind,
+            kind: canvas.kind,
             content,
             pinned: false,
             tags: vec![],
@@ -611,18 +569,9 @@ async fn promote_canvas(
             source_canvas_id: Some(body.canvas_id),
             source_bot_id: bot_id,
             author_kind: "user".into(),
-            summary: format!("Saved from canvas v{}", latest.version),
+            summary: format!("Saved from canvas v{}", canvas.version),
             state_json: body.state_json,
         })
         .await?;
     Ok(Json(created))
-}
-
-/// Distinguishes omitted JSON field (`None`) from explicit `null` (`Some(None)`).
-fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    Deserialize::deserialize(deserializer).map(Some)
 }

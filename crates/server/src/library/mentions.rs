@@ -4,6 +4,7 @@ use oort_storage::library::LibraryStore;
 
 use crate::api::ApiError;
 use crate::mentions::{MAX_MENTION_BYTES, WorkspaceFileEntry};
+use crate::session_mentions::escape_attr;
 
 /// Lists Library items matching `query` as `@` autocomplete candidates.
 pub async fn library_mention_entries(
@@ -11,12 +12,12 @@ pub async fn library_mention_entries(
     query: &str,
     limit: usize,
 ) -> Vec<WorkspaceFileEntry> {
-    let trimmed = query.trim();
-    let stripped = trimmed.strip_prefix('@').unwrap_or(trimmed);
-    let q = stripped
+    let query = query.trim();
+    let query = query.strip_prefix('@').unwrap_or(query);
+    let q = query
         .strip_prefix("library:")
-        .or_else(|| stripped.strip_prefix("note:"))
-        .unwrap_or(stripped);
+        .or_else(|| query.strip_prefix("note:"))
+        .unwrap_or(query);
 
     let Ok(hits) = store
         .search_library_items(q, None, None, None, limit.clamp(1, 20))
@@ -65,32 +66,23 @@ pub async fn render_library_mention(
         ));
     }
     let detail = store.get_library_item(id).await?;
-    let mut body = detail.content;
-    let truncated = if body.len() > MAX_MENTION_BYTES {
-        let mut end = MAX_MENTION_BYTES;
-        while !body.is_char_boundary(end) && end > 0 {
-            end -= 1;
-        }
-        body.truncate(end);
-        true
+    let mut end = detail.content.len().min(MAX_MENTION_BYTES);
+    while !detail.content.is_char_boundary(end) {
+        end -= 1;
+    }
+    let body = &detail.content[..end];
+    let trunc_attr = if body.len() < detail.content.len() {
+        " truncated=\"true\""
     } else {
-        false
+        ""
     };
-    let trunc_attr = if truncated { " truncated=\"true\"" } else { "" };
     Ok(format!(
         "<referenced_library_item id=\"{}\" title=\"{}\" kind=\"{}\" path=\"{} / {}\" version=\"v{}\"{trunc_attr}>\n{body}\n</referenced_library_item>",
-        xml_escape(&detail.summary.id),
-        xml_escape(&detail.summary.title),
-        xml_escape(&detail.summary.kind),
-        xml_escape(&detail.summary.notebook_name),
-        xml_escape(&detail.summary.section_name),
+        escape_attr(&detail.summary.id),
+        escape_attr(&detail.summary.title),
+        escape_attr(&detail.summary.kind),
+        escape_attr(&detail.summary.notebook_name),
+        escape_attr(&detail.summary.section_name),
         detail.summary.current_version,
     ))
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }

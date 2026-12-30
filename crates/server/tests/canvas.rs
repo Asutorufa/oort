@@ -200,6 +200,51 @@ async fn canvas_preview_route_serves_sandboxed_html_versions() {
         .await;
     assert_eq!(missing.status(), 404);
 
+    // Saving to the Library takes the version on screen; saving again updates the same page.
+    let promote = async |version: Option<u32>, state: Option<&str>| {
+        s.ok(
+            "POST",
+            "/library/promote-canvas",
+            Some(json!({
+                "session_id": id, "canvas_id": "whale", "version": version, "state_json": state
+            })),
+        )
+        .await
+    };
+    let first = promote(Some(1), None).await;
+    assert!(first["content"].as_str().unwrap().contains("<h1>v1</h1>"));
+    let item = first["id"].as_str().unwrap();
+    let again = promote(None, Some("{\"a\":1}")).await;
+    assert_eq!(again["id"], item);
+    assert_eq!(again["current_version"], 2);
+    assert_eq!(again["state_json"], "{\"a\":1}");
+    assert!(again["content"].as_str().unwrap().contains("<h1>v2</h1>"));
+
+    // The tag of a page changes with its saved state.
+    let path = format!("/library/items/{item}");
+    let etag = async || {
+        let resp = s.send("GET", &path, None).await;
+        resp.headers()["etag"].to_str().unwrap().to_string()
+    };
+    let before = etag().await;
+    assert_eq!(etag().await, before);
+    let cached = reqwest::Client::new()
+        .get(format!("{}{path}", s.base))
+        .header("if-none-match", &before)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cached.status(), 304);
+    let state = json!({ "state_json": "{\"a\":2}" });
+    let put = s.send("PUT", &format!("{path}/state"), Some(state)).await;
+    assert_eq!(put.status(), 204);
+    assert_ne!(etag().await, before);
+
+    // A page near the size limit is more than the default request body.
+    let large = json!({ "title": "Large", "content": "x".repeat(2 * 1024 * 1024) });
+    let made = s.send("POST", "/library/items", Some(large)).await;
+    assert_eq!(made.status(), 200);
+
     s.stop().await;
 }
 

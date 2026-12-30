@@ -144,7 +144,8 @@ fn sandboxed_response(content_type: &'static str, body: String) -> Response {
         .into_response()
 }
 
-async fn resolve_version_content(
+/// A canvas version (the latest without `version_arg`) and its source.
+pub(crate) async fn resolve_version_content(
     m: &SessionManager,
     session_id: &str,
     canvas_id: &str,

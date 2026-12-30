@@ -133,7 +133,8 @@ pub struct RootsResponse {
     pub roots: Vec<ProjectRoot>,
 }
 
-fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+/// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
+pub(crate) fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
     D: serde::Deserializer<'de>,

@@ -141,6 +141,19 @@ fn opt_nonempty<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Optio
 
 /// Replays every `render_canvas` call of a history, in order. Failed calls made no version.
 pub fn derive_versions(messages: &[Message]) -> Vec<CanvasVersion> {
+    // Most conversations have no canvas: tell before indexing every tool result.
+    let named = |part: &ContentPart| match part {
+        ContentPart::ToolCall(c) => c.name == RENDER_CANVAS,
+        ContentPart::ToolResult(r) => r
+            .ui_call
+            .as_ref()
+            .is_some_and(|ui| ui.name == RENDER_CANVAS),
+        _ => false,
+    };
+    if !messages.iter().flat_map(|m| &m.content).any(named) {
+        return Vec::new();
+    }
+
     let mut results: HashMap<&str, &ToolResult> = HashMap::new();
     for part in messages
         .iter()

@@ -222,6 +222,7 @@ pub struct UpdateLibraryItemRequest {
     pub section_id: Option<String>,
     pub parent_id: Option<Option<String>>,
     pub title: Option<String>,
+    pub kind: Option<String>,
     pub pinned: Option<bool>,
     pub tags: Option<Vec<String>>,
     pub sort_order: Option<i64>,
@@ -241,6 +242,8 @@ pub struct UpdateLibraryItemRequest {
     pub user_requested: bool,
     pub session_id: Option<String>,
     pub summary: String,
+    /// Replaces the saved micro-app state.
+    pub state_json: Option<String>,
     /// Force creating a new version even for consecutive user edits within the coalesce window.
     pub force_new_version: bool,
 }
@@ -250,7 +253,7 @@ pub struct UpsertSessionCanvasIndex {
     pub session_id: String,
     pub canvas_id: String,
     pub title: String,
-    pub kind: String,
-    pub latest_version: i64,
+    /// `None` when the call didn't say (a patch): an indexed canvas keeps its kind.
+    pub kind: Option<String>,
     pub bot_id: Option<String>,
 }

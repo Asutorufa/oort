@@ -33,7 +33,7 @@ use crate::channels::react::{CHANNEL_REACT, ChannelReact};
 use crate::external_agent::BridgeGrant;
 use crate::external_agent::instructions::{self, Delivery};
 use crate::library::{
-    LIST_LIBRARY_NOTEBOOKS, READ_LIBRARY_ITEM, SAVE_LIBRARY_ITEM, SEARCH_LIBRARY,
+    LIST_LIBRARY_NOTEBOOKS, LibraryScope, READ_LIBRARY_ITEM, SAVE_LIBRARY_ITEM, SEARCH_LIBRARY,
     register_library_tools,
 };
 use crate::manager::SessionManager;
@@ -170,6 +170,12 @@ fn executor(
     let ctx = m
         .registry()
         .builtin_context_for_session(None, None, Some(grant.session_id.clone()));
+    let library = LibraryScope {
+        store: m.registry().library.clone(),
+        session_id: Some(grant.session_id.clone()),
+        bot_id: None,
+        private: oort_agent::is_private_session(&grant.session_id),
+    };
     let mut ex = oort_tools::builtin::executor(&[Group::Memory], &ctx)
         .unwrap_or_default()
         .with_tool(Arc::new(RenderWidget))
@@ -180,11 +186,7 @@ fn executor(
                 m.registry().loopback_url,
                 grant.session_id
             )),
-            canvas_index: Some(crate::session_tools::CanvasIndexTarget {
-                library: m.registry().library.clone(),
-                session_id: grant.session_id.clone(),
-                bot_id: None,
-            }),
+            library: Some(library.clone()),
         }))
         .with_tool(Arc::new(ReadCanvas {
             target: Some(CanvasReadTarget {
@@ -196,13 +198,7 @@ fn executor(
         .with_tool(Arc::new(ChannelReact {
             target: Some((Arc::clone(&m.registry().channels), grant.session_id.clone())),
         }));
-    ex = register_library_tools(
-        ex,
-        m.registry().library.clone(),
-        Some(grant.session_id.clone()),
-        None,
-        oort_agent::is_private_session(&grant.session_id),
-    );
+    ex = register_library_tools(ex, library);
     ex = crate::plugins::tools::add_unreviewed(ex, m.registry());
     ex = crate::bots::tools::add_unreviewed(ex, m.registry());
     if let Some(scope) = stickers {

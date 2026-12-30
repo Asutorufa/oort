@@ -1,5 +1,6 @@
 //! Library items, versioned bodies, keyset pagination, FTS5 trigram search, and micro-app state.
 
+use async_trait::async_trait;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -9,14 +10,21 @@ use super::patch::{apply_patches_atomic, build_excerpt};
 use super::types::*;
 use super::{LibraryError, db_err, new_id, now_secs};
 
-const ITEM_SUMMARY_SELECT: &str = "\
-SELECT i.id, i.section_id, s.notebook_id, n.name AS notebook_name, s.name AS section_name, \
-       i.parent_id, i.title, i.kind, i.excerpt, i.current_version, i.pinned, i.tags_json, \
-       i.source_session_id, i.source_canvas_id, i.source_bot_id, i.updated_by, \
-       i.sort_order, i.created_at, i.updated_at \
-FROM library_items i \
+const ITEM_COLUMNS: &str = "\
+i.id, i.section_id, s.notebook_id, n.name AS notebook_name, s.name AS section_name, \
+i.parent_id, i.title, i.kind, i.excerpt, i.current_version, i.pinned, i.tags_json, \
+i.source_session_id, i.source_canvas_id, i.source_bot_id, i.updated_by, \
+i.sort_order, i.created_at, i.updated_at";
+const ITEM_JOINS: &str = "\
 JOIN library_sections s ON s.id = i.section_id \
 JOIN library_notebooks n ON n.id = s.notebook_id";
+const VERSION_COLUMNS: &str = "\
+item_id, version, summary, author_kind, session_id, octet_length(content) AS content_bytes, \
+created_at";
+
+fn item_summary_select() -> String {
+    format!("SELECT {ITEM_COLUMNS} FROM library_items i {ITEM_JOINS}")
+}
 
 fn row_to_summary(r: &SqliteRow) -> LibraryItemSummary {
     let tags_json: String = r.get("tags_json");
@@ -42,6 +50,89 @@ fn row_to_summary(r: &SqliteRow) -> LibraryItemSummary {
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     }
+}
+
+fn row_to_version_meta(r: &SqliteRow) -> LibraryVersionMeta {
+    LibraryVersionMeta {
+        item_id: r.get("item_id"),
+        version: r.get("version"),
+        summary: r.get("summary"),
+        author_kind: r.get("author_kind"),
+        session_id: r.get("session_id"),
+        content_bytes: r.get("content_bytes"),
+        created_at: r.get("created_at"),
+    }
+}
+
+fn excerpt_hit(item: LibraryItemSummary) -> LibrarySearchHit {
+    let snippet = item.excerpt.clone();
+    LibrarySearchHit { item, snippet }
+}
+
+/// Narrows an item query to a kind, a notebook and a section; blank values mean "any".
+fn push_scope(
+    qb: &mut QueryBuilder<'_, Sqlite>,
+    kind: Option<&str>,
+    notebook_id: Option<&str>,
+    section_id: Option<&str>,
+) {
+    for (column, value) in [
+        ("i.kind", kind),
+        ("s.notebook_id", notebook_id),
+        ("i.section_id", section_id),
+    ] {
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            qb.push(format!(" AND {column} = "))
+                .push_bind(value.to_string());
+        }
+    }
+}
+
+/// Wraps `raw` for a substring `LIKE … ESCAPE '\\'`, so `%` and `_` match themselves.
+fn like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('%');
+    for c in raw.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+fn normalize_author(kind: &str) -> &'static str {
+    if kind == "agent" { "agent" } else { "user" }
+}
+
+fn validate_kind(kind: &str) -> Result<(), LibraryError> {
+    if is_valid_kind(kind) {
+        return Ok(());
+    }
+    Err(LibraryError::Invalid(format!(
+        "kind must be one of {}",
+        LIBRARY_KINDS.join(", ")
+    )))
+}
+
+fn validate_state_size(state: &str) -> Result<(), LibraryError> {
+    if state.len() > MAX_LIBRARY_STATE_BYTES {
+        return Err(LibraryError::Invalid(format!(
+            "state exceeds {MAX_LIBRARY_STATE_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
+async fn require_section(conn: &mut SqliteConnection, id: &str) -> Result<(), LibraryError> {
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM library_sections WHERE id = ?")
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+        .map_err(db_err)?
+        .map(|_| ())
+        .ok_or_else(|| LibraryError::NotFound(format!("section `{id}` not found")))
 }
 
 fn normalize_tags(tags: &[String]) -> Vec<String> {
@@ -133,35 +224,84 @@ async fn validate_parent(
     Ok(())
 }
 
-async fn sync_fts(
-    conn: &mut SqliteConnection,
-    item_id: &str,
-    title: &str,
-    tags: &[String],
-    content: &str,
-) -> Result<(), LibraryError> {
-    sqlx::query("DELETE FROM library_items_fts WHERE item_id = ?")
-        .bind(item_id)
-        .execute(&mut *conn)
-        .await
-        .map_err(db_err)?;
-    let tags_text = tags.join(" ");
-    sqlx::query(
-        "INSERT INTO library_items_fts (item_id, title, tags, content) VALUES (?, ?, ?, ?)",
-    )
-    .bind(item_id)
-    .bind(title)
-    .bind(&tags_text)
-    .bind(content)
-    .execute(&mut *conn)
-    .await
-    .map_err(db_err)?;
-    Ok(())
+/// `prepend` + `current` + `append`, each starting on a line of its own.
+fn join_content(prepend: Option<&str>, current: &str, append: Option<&str>) -> String {
+    let mut buf = String::new();
+    if let Some(pre) = prepend.filter(|s| !s.is_empty()) {
+        buf.push_str(pre);
+        if !pre.ends_with('\n') && !current.is_empty() {
+            buf.push('\n');
+        }
+    }
+    buf.push_str(current);
+    if let Some(app) = append.filter(|s| !s.is_empty()) {
+        if !buf.is_empty() && !buf.ends_with('\n') && !app.starts_with('\n') {
+            buf.push('\n');
+        }
+        buf.push_str(app);
+    }
+    buf
 }
 
-impl SqliteSessionStore {
+/// Pages: metadata, versioned bodies, search, and micro-app state.
+#[async_trait]
+pub trait LibraryItemStore: Send + Sync {
     /// Lists library items using keyset cursor pagination (metadata only, no full bodies).
-    pub async fn list_library_items(
+    async fn list_library_items(
+        &self,
+        query: LibraryListQuery,
+    ) -> Result<LibraryItemPage, LibraryError>;
+    async fn get_library_item(&self, id: &str) -> Result<LibraryItemDetail, LibraryError>;
+    async fn get_library_item_by_source_canvas(
+        &self,
+        session_id: &str,
+        canvas_id: &str,
+    ) -> Result<Option<LibraryItemSummary>, LibraryError>;
+    async fn create_library_item(
+        &self,
+        req: CreateLibraryItemRequest,
+    ) -> Result<LibraryItemDetail, LibraryError>;
+    async fn update_library_item(
+        &self,
+        id: &str,
+        req: UpdateLibraryItemRequest,
+    ) -> Result<LibraryItemDetail, LibraryError>;
+    async fn delete_library_item(&self, id: &str) -> Result<(), LibraryError>;
+    async fn list_library_versions(
+        &self,
+        item_id: &str,
+    ) -> Result<Vec<LibraryVersionMeta>, LibraryError>;
+    async fn get_library_version(
+        &self,
+        item_id: &str,
+        version: i64,
+    ) -> Result<LibraryVersionDetail, LibraryError>;
+    /// Restores an older version by appending a new latest version with that version's content.
+    async fn restore_library_version(
+        &self,
+        item_id: &str,
+        version: i64,
+    ) -> Result<LibraryItemDetail, LibraryError>;
+    /// Persists JSON micro-app state (`window.oort.saveState`) for a saved HTML artifact.
+    async fn save_library_item_state(
+        &self,
+        item_id: &str,
+        state_json: &str,
+    ) -> Result<(), LibraryError>;
+    /// Searches library items via FTS5 trigram (falling back to `LIKE` for queries < 3 chars).
+    async fn search_library_items(
+        &self,
+        query: &str,
+        kind: Option<&str>,
+        notebook_id: Option<&str>,
+        section_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<LibrarySearchHit>, LibraryError>;
+}
+
+#[async_trait]
+impl LibraryItemStore for SqliteSessionStore {
+    async fn list_library_items(
         &self,
         query: LibraryListQuery,
     ) -> Result<LibraryItemPage, LibraryError> {
@@ -172,20 +312,17 @@ impl SqliteSessionStore {
         };
         let fetch_limit = (limit + 1) as i64;
 
-        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(ITEM_SUMMARY_SELECT);
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(item_summary_select());
         qb.push(" WHERE 1=1");
 
-        if let Some(section_id) = query.section_id.as_deref().filter(|s| !s.is_empty()) {
-            qb.push(" AND i.section_id = ").push_bind(section_id);
-        }
-        if let Some(notebook_id) = query.notebook_id.as_deref().filter(|s| !s.is_empty()) {
-            qb.push(" AND s.notebook_id = ").push_bind(notebook_id);
-        }
+        push_scope(
+            &mut qb,
+            query.kind.as_deref(),
+            query.notebook_id.as_deref(),
+            query.section_id.as_deref(),
+        );
         if let Some(project_id) = query.project_id.as_deref().filter(|s| !s.is_empty()) {
             qb.push(" AND n.project_id = ").push_bind(project_id);
-        }
-        if let Some(kind) = query.kind.as_deref().filter(|s| !s.is_empty()) {
-            qb.push(" AND i.kind = ").push_bind(kind);
         }
         if query.pinned_only {
             qb.push(" AND i.pinned = 1");
@@ -246,48 +383,35 @@ impl SqliteSessionStore {
         })
     }
 
-    pub async fn get_library_item(&self, id: &str) -> Result<LibraryItemDetail, LibraryError> {
-        let row = sqlx::query(&format!("{ITEM_SUMMARY_SELECT} WHERE i.id = ?"))
-            .bind(id)
-            .fetch_optional(&self.read_pool)
-            .await
-            .map_err(db_err)?
-            .ok_or_else(|| LibraryError::NotFound(format!("library item `{id}` not found")))?;
-
-        let summary = row_to_summary(&row);
-        let content: String = sqlx::query_scalar(
-            "SELECT content FROM library_versions WHERE item_id = ? AND version = ?",
-        )
+    async fn get_library_item(&self, id: &str) -> Result<LibraryItemDetail, LibraryError> {
+        let row = sqlx::query(&format!(
+            "SELECT {ITEM_COLUMNS}, i.state_json, v.content \
+             FROM library_items i {ITEM_JOINS} \
+             JOIN library_versions v ON v.item_id = i.id AND v.version = i.current_version \
+             WHERE i.id = ?"
+        ))
         .bind(id)
-        .bind(summary.current_version)
         .fetch_optional(&self.read_pool)
         .await
         .map_err(db_err)?
-        .unwrap_or_default();
-
-        let state_json: Option<String> =
-            sqlx::query_scalar("SELECT state_json FROM library_items WHERE id = ?")
-                .bind(id)
-                .fetch_one(&self.read_pool)
-                .await
-                .map_err(db_err)?;
+        .ok_or_else(|| LibraryError::NotFound(format!("library item `{id}` not found")))?;
 
         Ok(LibraryItemDetail {
-            summary,
-            content,
-            state_json,
+            summary: row_to_summary(&row),
+            content: row.get("content"),
+            state_json: row.get("state_json"),
         })
     }
 
-    pub async fn get_library_item_by_source_canvas(
+    async fn get_library_item_by_source_canvas(
         &self,
         session_id: &str,
         canvas_id: &str,
     ) -> Result<Option<LibraryItemSummary>, LibraryError> {
         let row = sqlx::query(&format!(
-            "{ITEM_SUMMARY_SELECT} \
-             WHERE i.source_session_id = ? AND i.source_canvas_id = ? \
-             ORDER BY i.updated_at DESC LIMIT 1"
+            "{} WHERE i.source_session_id = ? AND i.source_canvas_id = ? \
+             ORDER BY i.updated_at DESC, i.id ASC LIMIT 1",
+            item_summary_select()
         ))
         .bind(session_id)
         .bind(canvas_id)
@@ -297,7 +421,7 @@ impl SqliteSessionStore {
         Ok(row.as_ref().map(row_to_summary))
     }
 
-    pub async fn create_library_item(
+    async fn create_library_item(
         &self,
         req: CreateLibraryItemRequest,
     ) -> Result<LibraryItemDetail, LibraryError> {
@@ -305,20 +429,10 @@ impl SqliteSessionStore {
         if title.is_empty() {
             return Err(LibraryError::Invalid("title must not be empty".into()));
         }
-        if !is_valid_kind(&req.kind) {
-            return Err(LibraryError::Invalid(format!(
-                "kind must be one of {}",
-                LIBRARY_KINDS.join(", ")
-            )));
-        }
+        validate_kind(&req.kind)?;
         validate_content_size(&req.content)?;
-        if let Some(state) = &req.state_json
-            && state.len() > MAX_LIBRARY_STATE_BYTES
-        {
-            return Err(LibraryError::Invalid(format!(
-                "state_json exceeds {} bytes",
-                MAX_LIBRARY_STATE_BYTES
-            )));
+        if let Some(state) = &req.state_json {
+            validate_state_size(state)?;
         }
 
         let section_id = req
@@ -328,11 +442,7 @@ impl SqliteSessionStore {
             .filter(|s| !s.is_empty())
             .unwrap_or(INBOX_SECTION_ID)
             .to_string();
-        let author_kind = if req.author_kind == "agent" {
-            "agent"
-        } else {
-            "user"
-        };
+        let author_kind = normalize_author(&req.author_kind);
         let tags = normalize_tags(&req.tags);
         let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
         let excerpt = build_excerpt(&req.kind, &req.content);
@@ -340,27 +450,29 @@ impl SqliteSessionStore {
         let id = new_id("lib");
 
         let mut tx = self.write_pool.begin().await.map_err(db_err)?;
-        let sec_exists: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM library_sections WHERE id = ?")
-                .bind(&section_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(db_err)?;
-        if sec_exists.is_none() {
-            return Err(LibraryError::NotFound(format!(
-                "section `{section_id}` not found"
-            )));
-        }
+        require_section(&mut tx, &section_id).await?;
         if let Some(parent_id) = req.parent_id.as_deref().filter(|s| !s.is_empty()) {
             validate_parent(&mut tx, None, &section_id, parent_id).await?;
         }
+
+        let fts_rowid = sqlx::query(
+            "INSERT INTO library_items_fts (item_id, title, tags, content) VALUES (?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&title)
+        .bind(tags.join(" "))
+        .bind(&req.content)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?
+        .last_insert_rowid();
 
         sqlx::query(
             "INSERT INTO library_items \
              (id, section_id, parent_id, title, kind, excerpt, current_version, pinned, tags_json, \
               source_session_id, source_canvas_id, source_bot_id, updated_by, state_json, \
-              sort_order, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+              sort_order, created_at, updated_at, fts_rowid) \
+             VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&section_id)
@@ -377,6 +489,7 @@ impl SqliteSessionStore {
         .bind(&req.state_json)
         .bind(now)
         .bind(now)
+        .bind(fts_rowid)
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
@@ -396,13 +509,12 @@ impl SqliteSessionStore {
         .await
         .map_err(db_err)?;
 
-        sync_fts(&mut tx, &id, &title, &tags, &req.content).await?;
         tx.commit().await.map_err(db_err)?;
 
         self.get_library_item(&id).await
     }
 
-    pub async fn update_library_item(
+    async fn update_library_item(
         &self,
         id: &str,
         req: UpdateLibraryItemRequest,
@@ -415,18 +527,20 @@ impl SqliteSessionStore {
                 "provide at most one of `content`, `patches`, or `append`/`prepend`".into(),
             ));
         }
+        if let Some(kind) = &req.kind {
+            validate_kind(kind)?;
+        }
+        if let Some(state) = &req.state_json {
+            validate_state_size(state)?;
+        }
 
-        let author_kind = if req.author_kind == "agent" {
-            "agent"
-        } else {
-            "user"
-        };
+        let author_kind = normalize_author(&req.author_kind);
         let now = now_secs();
 
         let mut tx = self.write_pool.begin().await.map_err(db_err)?;
         let cur_row = sqlx::query(
-            "SELECT section_id, parent_id, title, kind, current_version, pinned, tags_json, \
-                    updated_by, sort_order, updated_at \
+            "SELECT section_id, parent_id, title, kind, excerpt, current_version, pinned, \
+                    tags_json, updated_by, sort_order, fts_rowid \
              FROM library_items WHERE id = ?",
         )
         .bind(id)
@@ -438,13 +552,13 @@ impl SqliteSessionStore {
         let cur_section_id: String = cur_row.get("section_id");
         let cur_parent_id: Option<String> = cur_row.get("parent_id");
         let cur_title: String = cur_row.get("title");
-        let kind: String = cur_row.get("kind");
+        let cur_kind: String = cur_row.get("kind");
         let cur_version: i64 = cur_row.get("current_version");
         let cur_pinned: bool = cur_row.get::<i64, _>("pinned") != 0;
         let cur_tags_json: String = cur_row.get("tags_json");
         let cur_updated_by: String = cur_row.get("updated_by");
         let cur_sort_order: i64 = cur_row.get("sort_order");
-        let cur_updated_at: i64 = cur_row.get("updated_at");
+        let fts_rowid: Option<i64> = cur_row.get("fts_rowid");
 
         if let Some(expected) = req.base_version
             && expected != cur_version
@@ -467,15 +581,7 @@ impl SqliteSessionStore {
 
         let next_section_id = match req.section_id.as_deref().map(str::trim) {
             Some(s) if !s.is_empty() => {
-                let exists: Option<i64> =
-                    sqlx::query_scalar("SELECT 1 FROM library_sections WHERE id = ?")
-                        .bind(s)
-                        .fetch_optional(&mut *tx)
-                        .await
-                        .map_err(db_err)?;
-                if exists.is_none() {
-                    return Err(LibraryError::NotFound(format!("section `{s}` not found")));
-                }
+                require_section(&mut tx, s).await?;
                 s.to_string()
             }
             _ => cur_section_id.clone(),
@@ -499,7 +605,7 @@ impl SqliteSessionStore {
                 }
                 trimmed.to_string()
             }
-            None => cur_title,
+            None => cur_title.clone(),
         };
         let next_pinned = req.pinned.unwrap_or(cur_pinned);
         let next_tags = match req.tags {
@@ -508,100 +614,97 @@ impl SqliteSessionStore {
         };
         let next_tags_json = serde_json::to_string(&next_tags).unwrap_or_else(|_| "[]".into());
         let next_sort_order = req.sort_order.unwrap_or(cur_sort_order);
+        let next_kind = req.kind.unwrap_or_else(|| cur_kind.clone());
 
-        let cur_content: String = sqlx::query_scalar(
-            "SELECT content FROM library_versions WHERE item_id = ? AND version = ?",
-        )
-        .bind(id)
-        .bind(cur_version)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_err)?
-        .unwrap_or_default();
+        let mut next_version = cur_version;
+        let mut next_updated_by = cur_updated_by.as_str();
+        // `Some` only when the body really changes: pinning, moving or renaming a page never reads
+        // or rewrites it.
+        let mut new_content: Option<String> = None;
+        let mut next_excerpt: String = cur_row.get("excerpt");
 
-        let (next_version, next_content, next_updated_by) = if has_content_change {
+        if has_content_change || next_kind != cur_kind {
+            let cur = sqlx::query(
+                "SELECT content, created_at FROM library_versions WHERE item_id = ? AND version = ?",
+            )
+            .bind(id)
+            .bind(cur_version)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            let cur_content: String = cur.get("content");
+            let cur_saved_at: i64 = cur.get("created_at");
+
             let computed = if let Some(full) = req.content {
                 full
             } else if let Some(patches) = req.patches {
                 apply_patches_atomic(&cur_content, &patches)?
             } else {
-                let mut buf = String::new();
-                if let Some(pre) = req.prepend.as_deref().filter(|s| !s.is_empty()) {
-                    buf.push_str(pre);
-                    if !pre.ends_with('\n') && !cur_content.is_empty() {
-                        buf.push('\n');
-                    }
-                }
-                buf.push_str(&cur_content);
-                if let Some(app) = req.append.as_deref().filter(|s| !s.is_empty()) {
-                    if !buf.is_empty() && !buf.ends_with('\n') && !app.starts_with('\n') {
-                        buf.push('\n');
-                    }
-                    buf.push_str(app);
-                }
-                buf
+                join_content(req.prepend.as_deref(), &cur_content, req.append.as_deref())
             };
             validate_content_size(&computed)?;
+            next_excerpt = build_excerpt(&next_kind, &computed);
 
-            // Coalesce consecutive manual user edits within USER_EDIT_COALESCE_WINDOW_SECS.
-            let can_coalesce = !req.force_new_version
-                && author_kind == "user"
-                && cur_updated_by == "user"
-                && (now - cur_updated_at).abs() <= USER_EDIT_COALESCE_WINDOW_SECS;
-
-            if can_coalesce {
-                sqlx::query(
-                    "UPDATE library_versions SET content = ?, created_at = ? \
-                     WHERE item_id = ? AND version = ?",
-                )
-                .bind(&computed)
-                .bind(now)
-                .bind(id)
-                .bind(cur_version)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_err)?;
-                (cur_version, computed, "user".to_string())
-            } else {
-                let ver = cur_version + 1;
-                sqlx::query(
-                    "INSERT INTO library_versions \
-                     (item_id, version, content, summary, author_kind, session_id, created_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                )
-                .bind(id)
-                .bind(ver)
-                .bind(&computed)
-                .bind(req.summary.trim())
-                .bind(author_kind)
-                .bind(&req.session_id)
-                .bind(now)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_err)?;
-                (ver, computed, author_kind.to_string())
+            if has_content_change && (req.force_new_version || computed != cur_content) {
+                // Consecutive manual edits within the window coalesce into the current version.
+                let can_coalesce = !req.force_new_version
+                    && author_kind == "user"
+                    && cur_updated_by == "user"
+                    && (now - cur_saved_at).abs() <= USER_EDIT_COALESCE_WINDOW_SECS;
+                if can_coalesce {
+                    sqlx::query(
+                        "UPDATE library_versions SET content = ?, created_at = ? \
+                         WHERE item_id = ? AND version = ?",
+                    )
+                    .bind(&computed)
+                    .bind(now)
+                    .bind(id)
+                    .bind(cur_version)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                } else {
+                    next_version = cur_version + 1;
+                    sqlx::query(
+                        "INSERT INTO library_versions \
+                         (item_id, version, content, summary, author_kind, session_id, created_at) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(id)
+                    .bind(next_version)
+                    .bind(&computed)
+                    .bind(req.summary.trim())
+                    .bind(author_kind)
+                    .bind(&req.session_id)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                }
+                next_updated_by = author_kind;
+                new_content = Some(computed);
             }
-        } else {
-            (cur_version, cur_content, cur_updated_by)
-        };
+        }
 
-        let excerpt = build_excerpt(&kind, &next_content);
         sqlx::query(
             "UPDATE library_items \
-             SET section_id = ?, parent_id = ?, title = ?, excerpt = ?, current_version = ?, \
-                 pinned = ?, tags_json = ?, updated_by = ?, sort_order = ?, updated_at = ? \
+             SET section_id = ?, parent_id = ?, title = ?, kind = ?, excerpt = ?, \
+                 current_version = ?, pinned = ?, tags_json = ?, updated_by = ?, sort_order = ?, \
+                 updated_at = ?, state_json = COALESCE(?, state_json) \
              WHERE id = ?",
         )
         .bind(&next_section_id)
         .bind(&next_parent_id)
         .bind(&next_title)
-        .bind(&excerpt)
+        .bind(&next_kind)
+        .bind(&next_excerpt)
         .bind(next_version)
         .bind(i64::from(next_pinned))
         .bind(&next_tags_json)
-        .bind(&next_updated_by)
+        .bind(next_updated_by)
         .bind(next_sort_order)
         .bind(now)
+        .bind(&req.state_json)
         .bind(id)
         .execute(&mut *tx)
         .await
@@ -616,25 +719,29 @@ impl SqliteSessionStore {
                 .map_err(db_err)?;
         }
 
-        sync_fts(&mut tx, id, &next_title, &next_tags, &next_content).await?;
+        if new_content.is_some() || next_title != cur_title || next_tags_json != cur_tags_json {
+            let mut qb: QueryBuilder<Sqlite> =
+                QueryBuilder::new("UPDATE library_items_fts SET title = ");
+            qb.push_bind(&next_title)
+                .push(", tags = ")
+                .push_bind(next_tags.join(" "));
+            if let Some(content) = &new_content {
+                qb.push(", content = ").push_bind(content);
+            }
+            qb.push(" WHERE rowid = ").push_bind(fts_rowid);
+            qb.build().execute(&mut *tx).await.map_err(db_err)?;
+        }
         tx.commit().await.map_err(db_err)?;
 
         self.get_library_item(id).await
     }
 
-    pub async fn delete_library_item(&self, id: &str) -> Result<(), LibraryError> {
-        let mut tx = self.write_pool.begin().await.map_err(db_err)?;
-        sqlx::query("DELETE FROM library_items_fts WHERE item_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_err)?;
+    async fn delete_library_item(&self, id: &str) -> Result<(), LibraryError> {
         let res = sqlx::query("DELETE FROM library_items WHERE id = ?")
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&self.write_pool)
             .await
             .map_err(db_err)?;
-        tx.commit().await.map_err(db_err)?;
         if res.rows_affected() == 0 {
             return Err(LibraryError::NotFound(format!(
                 "library item `{id}` not found"
@@ -643,44 +750,29 @@ impl SqliteSessionStore {
         Ok(())
     }
 
-    pub async fn list_library_versions(
+    async fn list_library_versions(
         &self,
         item_id: &str,
     ) -> Result<Vec<LibraryVersionMeta>, LibraryError> {
-        let rows = sqlx::query(
-            "SELECT item_id, version, summary, author_kind, session_id, \
-                    length(CAST(content AS BLOB)) AS content_bytes, created_at \
-             FROM library_versions WHERE item_id = ? ORDER BY version DESC",
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT {VERSION_COLUMNS} FROM library_versions WHERE item_id = ? ORDER BY version DESC"
+        ))
         .bind(item_id)
         .fetch_all(&self.read_pool)
         .await
         .map_err(db_err)?;
-
-        Ok(rows
-            .into_iter()
-            .map(|r| LibraryVersionMeta {
-                item_id: r.get("item_id"),
-                version: r.get("version"),
-                summary: r.get("summary"),
-                author_kind: r.get("author_kind"),
-                session_id: r.get("session_id"),
-                content_bytes: r.get("content_bytes"),
-                created_at: r.get("created_at"),
-            })
-            .collect())
+        Ok(rows.iter().map(row_to_version_meta).collect())
     }
 
-    pub async fn get_library_version(
+    async fn get_library_version(
         &self,
         item_id: &str,
         version: i64,
     ) -> Result<LibraryVersionDetail, LibraryError> {
-        let row = sqlx::query(
-            "SELECT item_id, version, content, summary, author_kind, session_id, \
-                    length(CAST(content AS BLOB)) AS content_bytes, created_at \
-             FROM library_versions WHERE item_id = ? AND version = ?",
-        )
+        let row = sqlx::query(&format!(
+            "SELECT {VERSION_COLUMNS}, content FROM library_versions \
+             WHERE item_id = ? AND version = ?"
+        ))
         .bind(item_id)
         .bind(version)
         .fetch_optional(&self.read_pool)
@@ -693,21 +785,12 @@ impl SqliteSessionStore {
         })?;
 
         Ok(LibraryVersionDetail {
-            meta: LibraryVersionMeta {
-                item_id: row.get("item_id"),
-                version: row.get("version"),
-                summary: row.get("summary"),
-                author_kind: row.get("author_kind"),
-                session_id: row.get("session_id"),
-                content_bytes: row.get("content_bytes"),
-                created_at: row.get("created_at"),
-            },
+            meta: row_to_version_meta(&row),
             content: row.get("content"),
         })
     }
 
-    /// Restores an older version by appending a new latest version with that version's content.
-    pub async fn restore_library_version(
+    async fn restore_library_version(
         &self,
         item_id: &str,
         version: i64,
@@ -726,18 +809,12 @@ impl SqliteSessionStore {
         .await
     }
 
-    /// Persists JSON micro-app state (`window.oort.saveState`) for a saved HTML artifact.
-    pub async fn save_library_item_state(
+    async fn save_library_item_state(
         &self,
         item_id: &str,
         state_json: &str,
     ) -> Result<(), LibraryError> {
-        if state_json.len() > MAX_LIBRARY_STATE_BYTES {
-            return Err(LibraryError::Invalid(format!(
-                "state exceeds {} bytes",
-                MAX_LIBRARY_STATE_BYTES
-            )));
-        }
+        validate_state_size(state_json)?;
         let res = sqlx::query("UPDATE library_items SET state_json = ? WHERE id = ?")
             .bind(state_json)
             .bind(item_id)
@@ -752,8 +829,7 @@ impl SqliteSessionStore {
         Ok(())
     }
 
-    /// Searches library items via FTS5 trigram (falling back to `LIKE` for queries < 3 chars).
-    pub async fn search_library_items(
+    async fn search_library_items(
         &self,
         query: &str,
         kind: Option<&str>,
@@ -773,85 +849,55 @@ impl SqliteSessionStore {
                     ..Default::default()
                 })
                 .await?;
-            return Ok(page
-                .items
-                .into_iter()
-                .map(|item| {
-                    let snippet = item.excerpt.clone();
-                    LibrarySearchHit { item, snippet }
-                })
-                .collect());
+            return Ok(page.items.into_iter().map(excerpt_hit).collect());
         }
 
-        let char_len = q.chars().count();
-        if char_len >= 3 {
-            let fts_query = format!("\"{}\"", q.replace('"', "\"\""));
-            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-                "SELECT i.id, i.section_id, s.notebook_id, n.name AS notebook_name, \
-                        s.name AS section_name, i.parent_id, i.title, i.kind, i.excerpt, \
-                        i.current_version, i.pinned, i.tags_json, i.source_session_id, \
-                        i.source_canvas_id, i.source_bot_id, i.updated_by, i.sort_order, \
-                        i.created_at, i.updated_at, \
+        if q.chars().count() >= 3 {
+            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+                "SELECT {ITEM_COLUMNS}, \
                         snippet(library_items_fts, 3, '', '', '…', 24) AS match_snippet \
                  FROM library_items_fts f \
-                 JOIN library_items i ON i.id = f.item_id \
-                 JOIN library_sections s ON s.id = i.section_id \
-                 JOIN library_notebooks n ON n.id = s.notebook_id \
-                 WHERE library_items_fts MATCH ",
-            );
-            qb.push_bind(fts_query);
-            if let Some(k) = kind.filter(|s| !s.is_empty()) {
-                qb.push(" AND i.kind = ").push_bind(k);
-            }
-            if let Some(nb) = notebook_id.filter(|s| !s.is_empty()) {
-                qb.push(" AND s.notebook_id = ").push_bind(nb);
-            }
-            if let Some(sec) = section_id.filter(|s| !s.is_empty()) {
-                qb.push(" AND i.section_id = ").push_bind(sec);
-            }
-            qb.push(" ORDER BY bm25(library_items_fts, 4.0, 2.0, 1.0), i.updated_at DESC LIMIT ")
-                .push_bind(limit);
+                 JOIN library_items i ON i.id = f.item_id {ITEM_JOINS} \
+                 WHERE library_items_fts MATCH "
+            ));
+            qb.push_bind(format!("\"{}\"", q.replace('"', "\"\"")));
+            push_scope(&mut qb, kind, notebook_id, section_id);
+            // One weight per column, the unindexed `item_id` included.
+            qb.push(
+                " ORDER BY bm25(library_items_fts, 0.0, 4.0, 2.0, 1.0), i.updated_at DESC LIMIT ",
+            )
+            .push_bind(limit);
 
             let rows = qb
                 .build()
                 .fetch_all(&self.read_pool)
                 .await
                 .map_err(db_err)?;
-
             return Ok(rows
                 .iter()
                 .map(|r| {
-                    let item = row_to_summary(r);
-                    let sn: String = r.get("match_snippet");
-                    let snippet = if sn.trim().is_empty() {
-                        item.excerpt.clone()
-                    } else {
-                        sn
-                    };
-                    LibrarySearchHit { item, snippet }
+                    let mut hit = excerpt_hit(row_to_summary(r));
+                    let matched: String = r.get("match_snippet");
+                    if !matched.trim().is_empty() {
+                        hit.snippet = matched;
+                    }
+                    hit
                 })
                 .collect());
         }
 
-        // Short queries (< 3 chars) fall back to case-insensitive LIKE on title/tags/excerpt.
-        let pattern = format!("%{}%", q.to_lowercase());
-        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(ITEM_SUMMARY_SELECT);
-        qb.push(" WHERE (lower(i.title) LIKE ")
+        // The trigram index needs 3 chars; shorter queries scan title, tags and excerpt (`LIKE`
+        // already ignores ASCII case).
+        let pattern = like_pattern(q);
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(item_summary_select());
+        qb.push(" WHERE (i.title LIKE ")
             .push_bind(pattern.clone())
-            .push(" OR lower(i.tags_json) LIKE ")
+            .push(" ESCAPE '\\' OR i.tags_json LIKE ")
             .push_bind(pattern.clone())
-            .push(" OR lower(i.excerpt) LIKE ")
+            .push(" ESCAPE '\\' OR i.excerpt LIKE ")
             .push_bind(pattern)
-            .push(")");
-        if let Some(k) = kind.filter(|s| !s.is_empty()) {
-            qb.push(" AND i.kind = ").push_bind(k);
-        }
-        if let Some(nb) = notebook_id.filter(|s| !s.is_empty()) {
-            qb.push(" AND s.notebook_id = ").push_bind(nb);
-        }
-        if let Some(sec) = section_id.filter(|s| !s.is_empty()) {
-            qb.push(" AND i.section_id = ").push_bind(sec);
-        }
+            .push(" ESCAPE '\\')");
+        push_scope(&mut qb, kind, notebook_id, section_id);
         qb.push(" ORDER BY i.pinned DESC, i.updated_at DESC LIMIT ")
             .push_bind(limit);
 
@@ -860,14 +906,9 @@ impl SqliteSessionStore {
             .fetch_all(&self.read_pool)
             .await
             .map_err(db_err)?;
-
         Ok(rows
             .iter()
-            .map(|r| {
-                let item = row_to_summary(r);
-                let snippet = item.excerpt.clone();
-                LibrarySearchHit { item, snippet }
-            })
+            .map(|r| excerpt_hit(row_to_summary(r)))
             .collect())
     }
 }

@@ -17,16 +17,40 @@ pub const SEARCH_LIBRARY: &str = "search_library";
 pub const READ_LIBRARY_ITEM: &str = "read_library_item";
 pub const SAVE_LIBRARY_ITEM: &str = "save_library_item";
 
-/// Registers the Library tools on a session's local tool executor.
-/// When `read_only` is true (e.g. private chats), `save_library_item` is omitted.
-pub fn register_library_tools(
-    mut ex: LocalToolExecutor,
-    store: Arc<dyn LibraryStore>,
-    session_id: Option<String>,
-    bot_id: Option<String>,
-    read_only: bool,
-) -> LocalToolExecutor {
-    ex = ex
+/// The Library as one session sees it.
+#[derive(Clone)]
+pub struct LibraryScope {
+    pub store: Arc<dyn LibraryStore>,
+    pub session_id: Option<String>,
+    pub bot_id: Option<String>,
+    /// A private chat only reads: nothing about it may reach the disk.
+    pub private: bool,
+}
+
+impl LibraryScope {
+    /// Records a committed `render_canvas` for Recent Canvases.
+    pub async fn index_canvas(&self, canvas_id: &str, title: &str, kind: Option<&str>) {
+        let Some(session_id) = self.session_id.clone().filter(|_| !self.private) else {
+            return;
+        };
+        let entry = UpsertSessionCanvasIndex {
+            session_id,
+            canvas_id: canvas_id.to_string(),
+            title: title.to_string(),
+            kind: kind.map(str::to_string),
+            bot_id: self.bot_id.clone(),
+        };
+        if let Err(e) = self.store.upsert_session_canvas_index(entry).await {
+            tracing::warn!(error = %e, "canvas not indexed");
+        }
+    }
+}
+
+/// Registers the Library tools on a session's local tool executor; a private scope gets no
+/// `save_library_item`.
+pub fn register_library_tools(ex: LocalToolExecutor, scope: LibraryScope) -> LocalToolExecutor {
+    let store = &scope.store;
+    let ex = ex
         .with_tool(Arc::new(ListLibraryNotebooks {
             store: store.clone(),
         }))
@@ -36,14 +60,31 @@ pub fn register_library_tools(
         .with_tool(Arc::new(ReadLibraryItem {
             store: store.clone(),
         }));
-    if !read_only {
-        ex = ex.with_tool(Arc::new(SaveLibraryItem {
-            store,
-            session_id,
-            bot_id,
-        }));
+    if scope.private {
+        return ex;
     }
-    ex
+    ex.with_tool(Arc::new(SaveLibraryItem(scope)))
+}
+
+/// The value of a text argument, trimmed; a blank one is missing.
+fn text_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// An untouched text argument: spaces and newlines may matter.
+fn raw_arg(args: &Value, key: &str) -> Option<String> {
+    args.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn item_id_arg(args: &Value) -> Option<&str> {
+    text_arg(args, "id").or_else(|| text_arg(args, "item_id"))
+}
+
+fn failed(e: LibraryError) -> ToolError {
+    ToolError::Failed(e.to_string())
 }
 
 // ----- list_library_notebooks ----------------------------------------------------------------
@@ -71,11 +112,7 @@ impl Tool for ListLibraryNotebooks {
 #[async_trait]
 impl LocalTool for ListLibraryNotebooks {
     async fn run(&self, _args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let tree = self
-            .store
-            .library_tree()
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let tree = self.store.library_tree().await.map_err(failed)?;
         let mut lines = vec![format!(
             "Library ({} items, {} pinned):",
             tree.total_items, tree.pinned_items
@@ -162,7 +199,7 @@ impl LocalTool for SearchLibrary {
             .store
             .search_library_items(query, kind, notebook_id, section_id, limit)
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(failed)?;
 
         if hits.is_empty() {
             return Ok(ToolOutput::ok("No matching items found in Library."));
@@ -244,12 +281,7 @@ impl Tool for ReadLibraryItem {
 #[async_trait]
 impl LocalTool for ReadLibraryItem {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let id = args
-            .get("id")
-            .or_else(|| args.get("item_id"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let id = item_id_arg(&args)
             .ok_or_else(|| ToolError::InvalidArguments("`id` is required".into()))?;
         let outline = args
             .get("outline")
@@ -264,11 +296,7 @@ impl LocalTool for ReadLibraryItem {
             .and_then(Value::as_u64)
             .map(|n| n as usize);
 
-        let detail = self
-            .store
-            .get_library_item(id)
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let detail = self.store.get_library_item(id).await.map_err(failed)?;
 
         let all_lines: Vec<&str> = detail.content.lines().collect();
         let header = format!(
@@ -321,10 +349,22 @@ impl LocalTool for ReadLibraryItem {
 
 // ----- save_library_item ---------------------------------------------------------------------
 
-struct SaveLibraryItem {
-    store: Arc<dyn LibraryStore>,
-    session_id: Option<String>,
-    bot_id: Option<String>,
+struct SaveLibraryItem(LibraryScope);
+
+impl SaveLibraryItem {
+    /// The section named by `section_id`, or by `notebook` / `section`, which are created if new:
+    /// only ask once the rest of the call is known to be valid.
+    async fn target_section(&self, args: &Value) -> Result<Option<String>, ToolError> {
+        self.0
+            .store
+            .resolve_section(
+                text_arg(args, "section_id"),
+                text_arg(args, "notebook"),
+                text_arg(args, "section"),
+            )
+            .await
+            .map_err(failed)
+    }
 }
 
 const SAVE_DESCRIPTION: &str = r#"Create or incrementally update a persistent note or artifact in the user's Library.
@@ -388,61 +428,28 @@ impl Tool for SaveLibraryItem {
 #[async_trait]
 impl LocalTool for SaveLibraryItem {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let obj = args
-            .as_object()
-            .ok_or_else(|| ToolError::InvalidArguments("arguments must be an object".into()))?;
-
-        let id = obj
-            .get("id")
-            .or_else(|| obj.get("item_id"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        let section_id = if let Some(sid) = obj
-            .get("section_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(sid.to_string())
-        } else {
-            let nb = obj.get("notebook").and_then(Value::as_str);
-            let sec = obj.get("section").and_then(Value::as_str);
-            if nb.is_some() || sec.is_some() {
-                Some(
-                    self.store
-                        .ensure_notebook_and_section(nb, sec)
-                        .await
-                        .map_err(|e| ToolError::Failed(e.to_string()))?,
-                )
-            } else {
-                None
-            }
-        };
-
-        let tags = obj.get("tags").and_then(Value::as_array).map(|arr| {
+        if !args.is_object() {
+            return Err(ToolError::InvalidArguments(
+                "arguments must be an object".into(),
+            ));
+        }
+        let given = |key: &str| args.get(key).is_some_and(|v| !v.is_null());
+        let store = &self.0.store;
+        let tags = args.get("tags").and_then(Value::as_array).map(|arr| {
             arr.iter()
                 .filter_map(Value::as_str)
                 .map(str::to_string)
                 .collect::<Vec<_>>()
         });
-        let summary = obj
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let pinned = args.get("pinned").and_then(Value::as_bool);
+        let summary = raw_arg(&args, "summary").unwrap_or_default();
 
-        if let Some(item_id) = id {
-            let patches = match obj.get("patches") {
-                None | Some(Value::Null) => None,
-                Some(v) => Some(
-                    serde_json::from_value::<Vec<LibraryPatch>>(v.clone()).map_err(|e| {
-                        ToolError::InvalidArguments(format!("invalid patches: {e}"))
-                    })?,
-                ),
-            };
-            let parent_id = match obj.get("parent_id") {
+        if let Some(item_id) = item_id_arg(&args) {
+            let patches = given("patches")
+                .then(|| serde_json::from_value::<Vec<LibraryPatch>>(args["patches"].clone()))
+                .transpose()
+                .map_err(|e| ToolError::InvalidArguments(format!("invalid patches: {e}")))?;
+            let parent_id = match args.get("parent_id") {
                 None => None,
                 Some(Value::Null) => Some(None),
                 Some(Value::String(s)) => Some(Some(s.clone())),
@@ -452,60 +459,49 @@ impl LocalTool for SaveLibraryItem {
                     ));
                 }
             };
-            let updated = self
-                .store
+            let updated = store
                 .update_library_item(
                     item_id,
                     UpdateLibraryItemRequest {
-                        section_id,
+                        section_id: self.target_section(&args).await?,
                         parent_id,
-                        title: obj.get("title").and_then(Value::as_str).map(str::to_string),
-                        pinned: obj.get("pinned").and_then(Value::as_bool),
+                        title: raw_arg(&args, "title"),
+                        pinned,
                         tags,
-                        sort_order: None,
-                        content: obj
-                            .get("content")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
+                        content: raw_arg(&args, "content"),
                         patches,
-                        append: obj
-                            .get("append")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        prepend: obj
-                            .get("prepend")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        base_version: obj.get("base_version").and_then(Value::as_i64),
+                        append: raw_arg(&args, "append"),
+                        prepend: raw_arg(&args, "prepend"),
+                        base_version: args.get("base_version").and_then(Value::as_i64),
                         author_kind: "agent".into(),
-                        user_requested: obj
+                        user_requested: args
                             .get("user_requested")
                             .and_then(Value::as_bool)
                             .unwrap_or(false),
-                        session_id: self.session_id.clone(),
+                        session_id: self.0.session_id.clone(),
                         summary,
-                        force_new_version: true,
+                        ..Default::default()
                     },
                 )
                 .await
-                .map_err(|e| ToolError::Failed(e.to_string()))?;
+                .map_err(failed)?
+                .summary;
 
             return Ok(ToolOutput::ok(format!(
                 "Updated Library item \"{}\" (id={}, path={} / {}, version=v{}).",
-                updated.summary.title,
-                updated.summary.id,
-                updated.summary.notebook_name,
-                updated.summary.section_name,
-                updated.summary.current_version
+                updated.title,
+                updated.id,
+                updated.notebook_name,
+                updated.section_name,
+                updated.current_version
             )));
         }
 
         // Create mode: never fall through when update-only fields were provided without `id`.
-        let has_update_only_fields = obj.get("patches").is_some_and(|v| !v.is_null())
-            || obj.get("append").is_some_and(|v| !v.is_null())
-            || obj.get("prepend").is_some_and(|v| !v.is_null())
-            || obj.get("base_version").is_some_and(|v| !v.is_null());
-        if has_update_only_fields {
+        if ["patches", "append", "prepend", "base_version"]
+            .into_iter()
+            .any(given)
+        {
             return Err(ToolError::InvalidArguments(
                 "`id` is required when using `patches`, `append`, `prepend`, or `base_version` \
                  (pass the existing item's `id` to update it in place)"
@@ -513,57 +509,43 @@ impl LocalTool for SaveLibraryItem {
             ));
         }
 
-        let title = obj
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let title = text_arg(&args, "title")
             .ok_or_else(|| ToolError::InvalidArguments("`title` is required when creating".into()))?
             .to_string();
-        let kind = obj
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("markdown")
-            .to_string();
-        let content = obj
-            .get("content")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                ToolError::InvalidArguments("`content` is required when creating".into())
-            })?
-            .to_string();
-        let parent_id = obj
-            .get("parent_id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let kind = text_arg(&args, "kind").unwrap_or("markdown").to_string();
+        if !is_valid_kind(&kind) {
+            return Err(ToolError::InvalidArguments(format!(
+                "`kind` must be one of {}",
+                LIBRARY_KINDS.join(", ")
+            )));
+        }
+        let content = raw_arg(&args, "content").ok_or_else(|| {
+            ToolError::InvalidArguments("`content` is required when creating".into())
+        })?;
 
-        let created = self
-            .store
+        let created = store
             .create_library_item(CreateLibraryItemRequest {
-                section_id,
-                parent_id,
+                section_id: self.target_section(&args).await?,
+                parent_id: raw_arg(&args, "parent_id"),
                 title,
                 kind,
                 content,
-                pinned: obj.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+                pinned: pinned.unwrap_or(false),
                 tags: tags.unwrap_or_default(),
-                source_session_id: self.session_id.clone(),
+                source_session_id: self.0.session_id.clone(),
                 source_canvas_id: None,
-                source_bot_id: self.bot_id.clone(),
+                source_bot_id: self.0.bot_id.clone(),
                 author_kind: "agent".into(),
                 summary,
                 state_json: None,
             })
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(failed)?
+            .summary;
 
         Ok(ToolOutput::ok(format!(
             "Created Library item \"{}\" (id={}, kind={}, path={} / {}, version=v1).",
-            created.summary.title,
-            created.summary.id,
-            created.summary.kind,
-            created.summary.notebook_name,
-            created.summary.section_name
+            created.title, created.id, created.kind, created.notebook_name, created.section_name
         )))
     }
 }
@@ -589,11 +571,12 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        let tool = SaveLibraryItem {
+        let tool = SaveLibraryItem(LibraryScope {
             store: store.clone(),
             session_id: Some("sess_1".into()),
             bot_id: None,
-        };
+            private: false,
+        });
 
         // 1. Create
         let created = store
@@ -663,5 +646,13 @@ mod tests {
             err.to_string().contains("`id` is required"),
             "unexpected error: {err}"
         );
+
+        // 5. An invalid call leaves no notebook behind
+        let err = tool
+            .run(json!({ "title": "Trip", "notebook": "Travel" }), test_ctx())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("`content` is required"));
+        assert_eq!(store.library_tree().await.unwrap().notebooks.len(), 1);
     }
 }
