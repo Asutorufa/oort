@@ -45,19 +45,18 @@ const CATEGORIES: [&str; 6] = [
 ];
 
 tool_def!(MemorySave, MEMORY_SAVE, false,
-"Proactively save or update a durable memory for future conversations—do not wait for the user to ask when they share stable preferences, routines, people, places, work/project facts, or behavioral corrections. Check `memory_search` first to update an existing entry with `id` instead of duplicating. The user sees every memory in their Memory Notebook and can edit or switch it off; a memory the user edited themselves is locked unless they explicitly asked you in this conversation to change it (then pass `user_requested: true`).",
+"Proactively save or update a durable memory for future conversations—do not wait for the user to ask when they share stable preferences, routines, people, places, work/project facts, or behavioral corrections. Check `memory_search` first to update an existing entry with `id` instead of duplicating (when `id` is provided, omit any unchanged fields to keep their current values). The user sees every memory in their Memory Notebook and can edit or switch it off; a memory the user edited themselves is locked unless they explicitly asked you in this conversation to change it (then pass `user_requested: true`).",
 {
     "type": "object",
     "properties": {
         "id": { "type": "string", "description": "Existing memory ID to update (omit to create a new memory)" },
-        "title": { "type": "string", "description": "Short summary title for the memory" },
-        "content": { "type": "string", "description": "Detailed fact, preference, or convention to remember" },
-        "category": { "type": "string", "enum": CATEGORIES, "description": "What it is about (default `general`)" },
-        "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional lowercase keywords for filtering" },
-        "scope": { "type": "string", "description": "`global` (default) or a project identifier" },
+        "title": { "type": "string", "description": "Short summary title for the memory (required when creating; optional when updating by id)" },
+        "content": { "type": "string", "description": "Detailed fact, preference, or convention to remember (required when creating; optional when updating by id)" },
+        "category": { "type": "string", "enum": CATEGORIES, "description": "What it is about (default `general` when creating; omitted keeps existing when updating)" },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional lowercase keywords for filtering (omitted keeps existing when updating)" },
+        "scope": { "type": "string", "description": "`global` (default when creating) or a project identifier (omitted keeps existing when updating)" },
         "user_requested": { "type": "boolean", "description": "Only when updating a memory the user edited: true if the user explicitly asked to change it" }
-    },
-    "required": ["title", "content"]
+    }
 });
 
 fn category(args: &Value) -> Result<Option<MemoryCategory>, ToolError> {
@@ -80,21 +79,8 @@ impl LocalTool for MemorySave {
         let now = now_ms();
         let fail = |e: oort_agent::StoreError| ToolError::Failed(e.to_string());
         let category = category(&args)?;
-        let mut rec = MemoryRecord {
-            tags: str_list(&args, "tags"),
-            scope: opt_str(&args, "scope").unwrap_or("global").to_string(),
-            category: category.unwrap_or_default(),
-            source_session_id: self.session_id.clone(),
-            source_message_id: Some(ctx.call_id.clone()).filter(|c| !c.is_empty()),
-            updated_by: MemoryAuthor::Agent,
-            ..MemoryRecord::new(
-                uuid::Uuid::now_v7().to_string(),
-                str_arg(&args, "title")?.trim(),
-                str_arg(&args, "content")?,
-                now,
-            )
-        };
-        let status = if let Some(id) = opt_str(&args, "id") {
+        let source_message_id = Some(ctx.call_id.clone()).filter(|c| !c.is_empty());
+        let (rec, status) = if let Some(id) = opt_str(&args, "id") {
             let cur = store.get_memory(id).await.map_err(fail)?;
             let asked = args.get("user_requested").and_then(Value::as_bool) == Some(true);
             if cur.updated_by == MemoryAuthor::User && !asked {
@@ -104,20 +90,63 @@ impl LocalTool for MemorySave {
                     cur.title
                 )));
             }
-            rec = MemoryRecord {
+            let title = opt_str(&args, "title")
+                .map(|t| t.trim().to_string())
+                .unwrap_or(cur.title);
+            let content = match args.get("content") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Null) | None => cur.content,
+                Some(_) => {
+                    return Err(ToolError::InvalidArguments(
+                        "`content` must be a string".into(),
+                    ));
+                }
+            };
+            let tags = if args.get("tags").is_some_and(|v| !v.is_null()) {
+                str_list(&args, "tags")
+            } else {
+                cur.tags
+            };
+            let scope = opt_str(&args, "scope")
+                .map(str::to_string)
+                .unwrap_or(cur.scope);
+            let rec = MemoryRecord {
                 id: cur.id,
+                title,
+                content,
+                tags,
+                scope,
                 category: category.unwrap_or(cur.category),
                 scope_type: cur.scope_type,
                 allowed_bot_ids: cur.allowed_bot_ids,
                 enabled: cur.enabled,
+                source_session_id: self.session_id.clone(),
+                source_message_id,
+                updated_by: MemoryAuthor::Agent,
                 created_at: cur.created_at,
-                ..rec
+                updated_at: now,
             };
             store.update_memory(&rec).await.map_err(fail)?;
-            "updated"
+            (rec, "updated")
         } else {
+            let title = str_arg(&args, "title")?.trim();
+            if title.is_empty() {
+                return Err(ToolError::InvalidArguments(
+                    "missing string argument `title`".into(),
+                ));
+            }
+            let content = str_arg(&args, "content")?;
+            let rec = MemoryRecord {
+                tags: str_list(&args, "tags"),
+                scope: opt_str(&args, "scope").unwrap_or("global").to_string(),
+                category: category.unwrap_or_default(),
+                source_session_id: self.session_id.clone(),
+                source_message_id,
+                updated_by: MemoryAuthor::Agent,
+                ..MemoryRecord::new(uuid::Uuid::now_v7().to_string(), title, content, now)
+            };
             store.create_memory(&rec).await.map_err(fail)?;
-            "saved"
+            (rec, "saved")
         };
         let out = json!({
             "status": status,
@@ -194,4 +223,113 @@ pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecu
     ex.with_tool(Arc::new(MemorySearch {
         store: ctx.memories.clone(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use oort_agent::{MemoryHit, StoreError};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct MemStore {
+        rows: Mutex<Vec<MemoryRecord>>,
+    }
+
+    #[async_trait]
+    impl MemoryStore for MemStore {
+        async fn create_memory(&self, r: &MemoryRecord) -> Result<(), StoreError> {
+            self.rows.lock().unwrap().push(r.clone());
+            Ok(())
+        }
+        async fn get_memory(&self, id: &str) -> Result<MemoryRecord, StoreError> {
+            self.rows
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|r| r.id == id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound(id.into()))
+        }
+        async fn update_memory(&self, r: &MemoryRecord) -> Result<(), StoreError> {
+            let mut rows = self.rows.lock().unwrap();
+            let slot = rows
+                .iter_mut()
+                .find(|x| x.id == r.id)
+                .ok_or_else(|| StoreError::NotFound(r.id.clone()))?;
+            *slot = r.clone();
+            Ok(())
+        }
+        async fn delete_memory(&self, _id: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+        async fn search_memories(&self, _q: &MemoryQuery) -> Result<Vec<MemoryHit>, StoreError> {
+            Ok(vec![])
+        }
+    }
+
+    #[tokio::test]
+    async fn update_preserves_omitted_fields_and_create_still_requires_title() {
+        let store = Arc::new(MemStore::default());
+        let tool = MemorySave {
+            store: Some(store.clone()),
+            session_id: Some("s1".into()),
+        };
+        let ctx = || ToolContext::new("c1", tokio_util::sync::CancellationToken::new());
+
+        // Creating without title fails.
+        let err = tool
+            .run(json!({ "content": "only content" }), ctx())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("title"), "{err}");
+
+        // Create with full fields.
+        let created = tool
+            .run(
+                json!({
+                    "title": "Code style",
+                    "content": "Prefer concise functions",
+                    "category": "preferences",
+                    "tags": ["rust", "style"],
+                    "scope": "oort"
+                }),
+                ctx(),
+            )
+            .await
+            .unwrap();
+        let id = serde_json::from_str::<Value>(&created.content).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Update passing only id + content preserves title, category, tags, and scope.
+        let updated = tool
+            .run(
+                json!({ "id": id, "content": "Prefer concise functions under 1000 lines" }),
+                ctx(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&updated.content).unwrap()["status"],
+            "updated"
+        );
+        let row = store.get_memory(&id).await.unwrap();
+        assert_eq!(row.title, "Code style");
+        assert_eq!(row.content, "Prefer concise functions under 1000 lines");
+        assert_eq!(row.category, MemoryCategory::Preferences);
+        assert_eq!(row.tags, vec!["rust", "style"]);
+        assert_eq!(row.scope, "oort");
+
+        // Explicit empty tags clears tags while omitting content keeps existing content.
+        tool.run(json!({ "id": id, "tags": [] }), ctx())
+            .await
+            .unwrap();
+        let row = store.get_memory(&id).await.unwrap();
+        assert_eq!(row.content, "Prefer concise functions under 1000 lines");
+        assert!(row.tags.is_empty());
+    }
 }
