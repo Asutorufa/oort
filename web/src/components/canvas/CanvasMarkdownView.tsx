@@ -57,6 +57,7 @@ export function CanvasMarkdownView({
   onPick,
   onQuote,
   onSuggestEdit,
+  onCopyLink,
 }: {
   content: string;
   pickMode: boolean;
@@ -64,7 +65,8 @@ export function CanvasMarkdownView({
   isTouch: boolean;
   onPick: (picked: PickedMarkdownElement) => void;
   onQuote?: (selectedText: string) => void;
-  onSuggestEdit: (selectedText: string) => void;
+  onSuggestEdit?: (selectedText: string) => void;
+  onCopyLink?: (selectedText: string) => void;
 }) {
   const t = useT();
   const look = useScopeLook();
@@ -318,19 +320,21 @@ export function CanvasMarkdownView({
     popStyle = { left: middle, top: popBelow ? rect.bottom + 8 : rect.top - POPOVER_HEIGHT - 8 };
   }
 
-  const actionButtons = selected && (
+  const actionButtons = selected && (onSuggestEdit || onQuote || onCopyLink) && (
     <>
-      <button
-        type="button"
-        className="primary-action"
-        onClick={() => {
-          const text = selected.text;
-          clearSelection();
-          onSuggestEdit(text);
-        }}
-      >
-        {t("canvas.suggestEdit")}
-      </button>
+      {onSuggestEdit && (
+        <button
+          type="button"
+          className="primary-action"
+          onClick={() => {
+            const text = selected.text;
+            clearSelection();
+            onSuggestEdit(text);
+          }}
+        >
+          {t("canvas.suggestEdit")}
+        </button>
+      )}
       {onQuote && (
         <button
           type="button"
@@ -341,6 +345,18 @@ export function CanvasMarkdownView({
           }}
         >
           {t("quote.quote")}
+        </button>
+      )}
+      {onCopyLink && (
+        <button
+          type="button"
+          onClick={() => {
+            const text = selected.text;
+            clearSelection();
+            onCopyLink(text);
+          }}
+        >
+          {t("lib.copySectionLink")}
         </button>
       )}
     </>
@@ -363,7 +379,7 @@ export function CanvasMarkdownView({
       {!isTouch &&
         createPortal(
           <AnimatePresence>
-            {selected && (
+            {actionButtons && (
               <div className="selection-anchor" style={popStyle}>
                 <motion.div
                   className="selection-pop"
@@ -386,7 +402,7 @@ export function CanvasMarkdownView({
 
       {isTouch && (
         <AnimatePresence>
-          {selected && (
+          {actionButtons && (
             <motion.div
               className="selection-bar canvas-selection-bar"
               role="toolbar"

@@ -379,7 +379,7 @@ pub(crate) async fn an_agent_without_http_mcp_reaches_the_bridge_over_stdio() {
     let text = assistant_text(&d);
     assert!(
         text.contains(
-            "Relay: tools: memory_search,memory_save,render_widget,render_canvas,read_canvas,list_plugins,read_plugin,save_plugin,list_bots,get_bot,save_bot,save_attachment,channel_react · saved: ok"
+            "Relay: tools: memory_search,memory_save,render_widget,render_canvas,read_canvas,list_library_notebooks,search_library,read_library_item,save_library_item,list_plugins,read_plugin,save_plugin,list_bots,get_bot,save_bot,save_attachment,channel_react · saved: ok"
         ),
         "{text}"
     );
@@ -434,6 +434,10 @@ pub(crate) async fn the_internal_mcp_bridge_answers_with_a_session_token() {
             "render_widget",
             "render_canvas",
             "read_canvas",
+            "list_library_notebooks",
+            "search_library",
+            "read_library_item",
+            "save_library_item",
             "list_plugins",
             "read_plugin",
             "save_plugin",
@@ -459,6 +463,45 @@ pub(crate) async fn the_internal_mcp_bridge_answers_with_a_session_token() {
             .as_str()
             .unwrap()
             .contains("remember me")
+    );
+    let lib_saved: Value = post(json!({
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "tools/call",
+        "params": {
+            "name": "save_library_item",
+            "arguments": { "title": "ACP Note", "kind": "markdown", "content": "# Hello from ACP" }
+        }
+    }))
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(lib_saved["result"]["isError"], false, "{lib_saved}");
+    assert!(
+        lib_saved["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Created Library item \"ACP Note\""),
+        "{lib_saved}"
+    );
+    let lib_found: Value = post(json!({
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "tools/call",
+        "params": { "name": "search_library", "arguments": { "query": "ACP Note" } }
+    }))
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(lib_found["result"]["isError"], false, "{lib_found}");
+    assert!(
+        lib_found["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("ACP Note"),
+        "{lib_found}"
     );
     let bad = reqwest::Client::new()
         .post(format!("{}/acp/mcp/not-a-token", s.base))
@@ -540,6 +583,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "render_widget",
             "render_canvas",
             "read_canvas",
+            "list_library_notebooks",
+            "search_library",
+            "read_library_item",
+            "save_library_item",
             "search_stickers",
             "list_plugins",
             "read_plugin",
@@ -609,6 +656,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "render_widget",
             "render_canvas",
             "read_canvas",
+            "list_library_notebooks",
+            "search_library",
+            "read_library_item",
+            "save_library_item",
             "list_plugins",
             "read_plugin",
             "save_plugin",

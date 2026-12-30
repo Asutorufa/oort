@@ -106,8 +106,8 @@ const REPORT_BLOCK = /<subagent_result skill="([^"]+)"([^>]*)>\n?([\s\S]*?)\n?<\
 const MENTION_BLOCK = /<referenced_file path="([^"]+)">[\s\S]*?<\/referenced_file>\s*/g;
 /** `@doc` mentions of project documents (#109); shown as `doc:<filename>` chips. */
 const DOC_MENTION_BLOCK = /<referenced_project_doc\s+id="[^"]*"\s+filename="([^"]*)"[^>]*>[\s\S]*?<\/referenced_project_doc>\s*/g;
-/** `@library` mentions of Library items (#318); shown as `library:<title>` chips. */
-const LIBRARY_MENTION_BLOCK = /<referenced_library_item\s+id="[^"]*"\s+title="([^"]*)"[^>]*>[\s\S]*?<\/referenced_library_item>\s*/g;
+/** `@library` mentions of Library items (#318); shown as clickable `library:<title>` chips. */
+const LIBRARY_MENTION_BLOCK = /<referenced_library_item\s+id="([^"]*)"\s+title="([^"]*)"[^>]*>[\s\S]*?<\/referenced_library_item>\s*/g;
 
 const unescapeXmlAttr = (s: string) =>
   s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -127,6 +127,7 @@ export function lastEventAnswer(groups: Group[]): number {
 function parseUserText(text: string) {
   const skills: string[] = [];
   const mentions: string[] = [];
+  const libraryMentions: Array<{ id: string; title: string }> = [];
   const reports: { skill: string; error: boolean; body: string }[] = [];
   const host = splitHostBlocks(text);
   let rest = host.rest.replace(REPORT_BLOCK, (_m, skill: string, attrs: string, body: string) => {
@@ -147,15 +148,15 @@ function parseUserText(text: string) {
     mentions.push(`doc:${unescapeXmlAttr(filename)}`);
     return "";
   });
-  rest = rest.replace(LIBRARY_MENTION_BLOCK, (_m, title: string) => {
-    mentions.push(`library:${unescapeXmlAttr(title)}`);
+  rest = rest.replace(LIBRARY_MENTION_BLOCK, (_m, id: string, title: string) => {
+    libraryMentions.push({ id: unescapeXmlAttr(id), title: unescapeXmlAttr(title) });
     return "";
   });
   rest = rest.replace(SKILL_BLOCK, (_m, a?: string, b?: string) => {
     skills.push((a ?? b)!);
     return "";
   });
-  return { handoff: host.handoff, skills, mentions, sessionMentions: parsedSessions.sessions, reports, rest: rest.trim() };
+  return { handoff: host.handoff, skills, mentions, libraryMentions, sessionMentions: parsedSessions.sessions, reports, rest: rest.trim() };
 }
 
 function SkillReport({ skill, error, body }: { skill: string; error: boolean; body: string }) {
@@ -230,6 +231,7 @@ export const UserBubble = memo(function UserBubble({
   onSwitchBranch,
   onEdit,
   onQuote,
+  onOpenLibraryItem,
   sessionId,
 }: {
   msg: RawMessage;
@@ -242,6 +244,7 @@ export const UserBubble = memo(function UserBubble({
   onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
   onEdit?: (seq: number, newText: string, attachmentIds?: string[]) => Promise<void>;
   onQuote?: (text: string) => void;
+  onOpenLibraryItem?: (id: string) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -302,7 +305,7 @@ export const UserBubble = memo(function UserBubble({
   }
   const payload = parseTriggerPayload(text);
   if (payload) return <PayloadCard payload={payload} seq={msg.seq} highlighted={highlighted} />;
-  const { handoff, skills, mentions, sessionMentions, reports, rest } = parseUserText(text);
+  const { handoff, skills, mentions, libraryMentions, sessionMentions, reports, rest } = parseUserText(text);
   // Leading blockquotes are the excerpts the message replies to.
   const { quotes, body } = splitQuotes(rest);
   // Sticker lines (#45) leave the bubble and show below it.
@@ -500,11 +503,11 @@ export const UserBubble = memo(function UserBubble({
               </div>
             </div>
           ) : (
-            (rest || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0 || images.length > 0 || docs.length > 0) && (
+            (rest || skills.length > 0 || mentions.length > 0 || libraryMentions.length > 0 || sessionMentions.length > 0 || images.length > 0 || docs.length > 0) && (
               <>
-                {(prose || quotes.length > 0 || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0) && (
+                {(prose || quotes.length > 0 || skills.length > 0 || mentions.length > 0 || libraryMentions.length > 0 || sessionMentions.length > 0) && (
                 <div className={`bubble user ${highlighted ? "msg-flash" : ""}`}>
-                  {(skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0) && (
+                  {(skills.length > 0 || mentions.length > 0 || libraryMentions.length > 0 || sessionMentions.length > 0) && (
                     <div className="skill-chips">
                       {skills.map((k, i) => (
                         <span key={`s-${i}`} className="skill-chip">
@@ -516,6 +519,23 @@ export const UserBubble = memo(function UserBubble({
                           @{p}
                         </span>
                       ))}
+                      {libraryMentions.map((lm, i) =>
+                        onOpenLibraryItem && lm.id ? (
+                          <button
+                            key={`lm-${lm.id}-${i}`}
+                            type="button"
+                            className="mention-chip is-clickable"
+                            title={t("lib.openInLibrary")}
+                            onClick={() => onOpenLibraryItem(lm.id)}
+                          >
+                            @library:{lm.title}
+                          </button>
+                        ) : (
+                          <span key={`lm-${lm.id}-${i}`} className="mention-chip">
+                            @library:{lm.title}
+                          </span>
+                        ),
+                      )}
                       {sessionMentions.map((sm, i) => (
                         <SessionMentionChip key={`sm-${sm.id}-${i}`} mention={sm} onClick={() => setPreviewSession(sm)} />
                       ))}

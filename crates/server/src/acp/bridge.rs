@@ -3,7 +3,9 @@
 //!
 //! A minimal Streamable HTTP MCP endpoint (`POST /api/acp/mcp` with `Authorization: Bearer <token>`,
 //! plus legacy `POST /api/acp/mcp/{token}` for non-control tools, JSON responses only)
-//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, `channel_react`, (in a session with a
+//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, `read_canvas`,
+//! Library tools (`list_library_notebooks`, `search_library`, `read_library_item`,
+//! `save_library_item` — read-only in private sessions), `channel_react`, (in a session with a
 //! workspace) `save_attachment`, (when AI
 //! stickers are enabled for the session) `search_stickers`, plugin tools (`list_plugins`,
 //! `read_plugin`, `save_plugin` — unreviewed, so new plugins and command edits still require
@@ -30,6 +32,10 @@ use url::{Host, Url};
 use crate::channels::react::{CHANNEL_REACT, ChannelReact};
 use crate::external_agent::BridgeGrant;
 use crate::external_agent::instructions::{self, Delivery};
+use crate::library::{
+    LIST_LIBRARY_NOTEBOOKS, READ_LIBRARY_ITEM, SAVE_LIBRARY_ITEM, SEARCH_LIBRARY,
+    register_library_tools,
+};
 use crate::manager::SessionManager;
 use crate::plugins::tools::{LIST_PLUGINS, READ_PLUGIN, SAVE_PLUGIN};
 use crate::save_attachment::{AttachmentSource, SAVE_ATTACHMENT, SaveAttachment};
@@ -54,19 +60,25 @@ const KNOWN_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 const BASE_INSTRUCTIONS: &str = "Oort's own tools: proactively search (`memory_search`) and \
     save (`memory_save`) cross-session memories when the user shares or references durable \
     preferences, routines, people, places, or project facts (memories are not preloaded), \
-    render interactive widgets or canvases in the Oort chat the user is looking at, copy files \
-    attached in the chat into the workspace (`save_attachment`), react with an \
-    emoji in the messaging-app chat this session is bound to (`channel_react`), and inspect \
-    or author Oort plugins (new or modified plugin commands require user review in Settings → \
-    Plugins before they run).";
+    render interactive widgets or canvases in the Oort chat the user is looking at, read or \
+    save persistent notes/diagrams/artifacts in the user's Library (`list_library_notebooks`, \
+    `search_library`, `read_library_item`, `save_library_item`, with Markdown cross-links like \
+    `[label](library:<id>)`), copy files attached in the chat into the workspace \
+    (`save_attachment`), react with an emoji in the messaging-app chat this session is bound to \
+    (`channel_react`), and inspect or author Oort plugins (new or modified plugin commands \
+    require user review in Settings → Plugins before they run).";
 
 /// Tool names exposed, in `tools/list` order (deterministic for prompt prefix caching).
-pub const TOOLS: [&str; 20] = [
+pub const TOOLS: [&str; 24] = [
     "memory_search",
     "memory_save",
     "render_widget",
     "render_canvas",
     READ_CANVAS,
+    LIST_LIBRARY_NOTEBOOKS,
+    SEARCH_LIBRARY,
+    READ_LIBRARY_ITEM,
+    SAVE_LIBRARY_ITEM,
     SEARCH_STICKERS,
     LIST_PLUGINS,
     READ_PLUGIN,
@@ -131,6 +143,9 @@ fn is_tool_allowed(
     if !TOOLS.contains(&name) {
         return false;
     }
+    if name == SAVE_LIBRARY_ITEM && oort_agent::is_private_session(&grant.session_id) {
+        return false;
+    }
     if name == SEARCH_STICKERS {
         return has_stickers;
     }
@@ -181,6 +196,13 @@ fn executor(
         .with_tool(Arc::new(ChannelReact {
             target: Some((Arc::clone(&m.registry().channels), grant.session_id.clone())),
         }));
+    ex = register_library_tools(
+        ex,
+        m.registry().library.clone(),
+        Some(grant.session_id.clone()),
+        None,
+        oort_agent::is_private_session(&grant.session_id),
+    );
     ex = crate::plugins::tools::add_unreviewed(ex, m.registry());
     ex = crate::bots::tools::add_unreviewed(ex, m.registry());
     if let Some(scope) = stickers {

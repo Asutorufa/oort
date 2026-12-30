@@ -17,6 +17,12 @@ import { useT } from "../../i18n";
 import { sideOf, type Side } from "../../lib/pager";
 import { selectedIn, sideOfSelected, slidePane } from "../../lib/paneSlide";
 import { LIBRARY_KINDS, LibraryList } from "./LibraryList";
+import {
+  consumePendingLibraryAnchor,
+  LibraryLinkContext,
+  type LibraryLinkTarget,
+  type LibraryScrollTarget,
+} from "./LibraryLinkContext";
 import { LibraryNav, type LibraryScope } from "./LibraryNav";
 import { LibraryStage } from "./LibraryStage";
 
@@ -47,6 +53,7 @@ export function LibraryView({
   const [loadingList, setLoadingList] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(routeId ?? null);
   const [detail, setDetail] = useState<LibraryItemDetail | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<LibraryScrollTarget | null>(null);
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -57,6 +64,15 @@ export function LibraryView({
     setSelectedId(routeId);
     const cached = getCachedLibraryItem(routeId);
     setDetail((prev) => (prev?.id === routeId ? prev : cached));
+    const pending = consumePendingLibraryAnchor(routeId);
+    if (pending && (pending.heading || pending.lineStart)) {
+      setScrollTarget((prev) => ({
+        heading: pending.heading,
+        lineStart: pending.lineStart,
+        lineEnd: pending.lineEnd,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    }
   }, [routeId]);
 
   const loadTree = useCallback(async () => {
@@ -301,6 +317,28 @@ export function LibraryView({
     }
   };
 
+  const handleOpenLibraryLink = useCallback(
+    (target: LibraryLinkTarget) => {
+      const nextTarget: LibraryScrollTarget | null =
+        target.heading || target.lineStart
+          ? {
+              heading: target.heading,
+              lineStart: target.lineStart,
+              lineEnd: target.lineEnd,
+              seq: Date.now(),
+            }
+          : null;
+      if (target.id === selectedId) {
+        if (nextTarget) setScrollTarget(nextTarget);
+        return;
+      }
+      setScrollTarget(nextTarget);
+      void handleSelectItem(target.id);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedId, items],
+  );
+
   const handleBackMobile = () => {
     slidePane({
       pane: () => shellRef.current,
@@ -505,27 +543,30 @@ export function LibraryView({
         onOpenMobileNav={handleOpenMobileNav}
       />
 
-      <LibraryStage
-        stageRef={stageRef}
-        item={detail}
-        tree={tree}
-        navCollapsed={navCollapsed}
-        maximized={maximized}
-        onToggleNav={() => {
-          if (maximized) {
-            setMaximized(false);
-            setNavCollapsed(false);
-          } else {
-            setNavCollapsed((v) => !v);
-          }
-        }}
-        onToggleMaximize={() => setMaximized((v) => !v)}
-        onUpdated={handleUpdated}
-        onDeleted={handleDeleted}
-        onMoveItem={(id, sectionId, label) => void handleMoveItems([id], sectionId, label)}
-        onAddSubpage={(parent) => void handleAddSubpage(parent)}
-        onBackMobile={handleBackMobile}
-      />
+      <LibraryLinkContext.Provider value={handleOpenLibraryLink}>
+        <LibraryStage
+          stageRef={stageRef}
+          item={detail}
+          tree={tree}
+          navCollapsed={navCollapsed}
+          maximized={maximized}
+          scrollTarget={scrollTarget}
+          onToggleNav={() => {
+            if (maximized) {
+              setMaximized(false);
+              setNavCollapsed(false);
+            } else {
+              setNavCollapsed((v) => !v);
+            }
+          }}
+          onToggleMaximize={() => setMaximized((v) => !v)}
+          onUpdated={handleUpdated}
+          onDeleted={handleDeleted}
+          onMoveItem={(id, sectionId, label) => void handleMoveItems([id], sectionId, label)}
+          onAddSubpage={(parent) => void handleAddSubpage(parent)}
+          onBackMobile={handleBackMobile}
+        />
+      </LibraryLinkContext.Provider>
     </div>
   );
 }

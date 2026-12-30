@@ -204,7 +204,11 @@ impl Tool for ReadLibraryItem {
             READ_LIBRARY_ITEM,
             "Read a Library item's content and metadata (`version`, `updated_by`, path). \
              Supports optional `start_line` / `end_line` (1-based) or `outline: true` for long \
-             Markdown documents. Always read before applying `save_library_item` patches.",
+             Markdown documents. Always read before applying `save_library_item` patches. \
+             When referencing a Library item or section in Markdown replies or notes, use \
+             standard links `[label](library:<id>)`, `[label](library:<id>#Heading)`, or \
+             `[label](library:<id>#L10-L25)` (percent-encode spaces in `#Heading`) so the UI \
+             renders live hover previews and click-to-jump navigation.",
             json!({
                 "type": "object",
                 "properties": {
@@ -332,7 +336,9 @@ Five modes:
 4. Metadata-only (rename, move section, tag, pin, set sub-page): provide `id` and metadata fields without content changes.
 5. Full Replace: provide `id`, `base_version`, and `content` (only for major rewrites).
 
-If an item was last edited by the user (`updated_by: user`), set `user_requested: true` only when the user explicitly asked to modify it."#;
+If an item was last edited by the user (`updated_by: user`), set `user_requested: true` only when the user explicitly asked to modify it.
+
+Cross-references: When citing another Library item or a specific section inside Markdown notes (or chat replies), write standard Markdown links `[label](library:<id>)`, `[label](library:<id>#Heading)`, or `[label](library:<id>#L10-L25)` (percent-encode spaces/parentheses in `#Heading`). The UI automatically shows a live hover preview card and jumps directly to the referenced section on click."#;
 
 impl Tool for SaveLibraryItem {
     fn definition(&self) -> ToolDefinition {

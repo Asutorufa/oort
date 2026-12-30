@@ -34,6 +34,7 @@ import { CanvasCard } from "../canvas/CanvasCard";
 import type { CanvasVersion } from "../canvas/model";
 import { textOf, Turn, turnMarkdown } from "./ThreadUserBubble";
 import { NoticeRow } from "./NoticeRow";
+import { parseSaveLibraryToolResult } from "../../lib/libraryChat";
 
 /** The `gap` of `.assistant-body`. */
 const BODY_GAP = 12;
@@ -53,6 +54,8 @@ export interface TurnEnv {
   canvasVersionByCall: Map<string, { docId: string; version: CanvasVersion }>;
   activeCanvasId?: string | null;
   onOpenCanvas?: (id: string, version?: number) => void;
+  activeLibraryId?: string | null;
+  onOpenLibraryItem?: (id: string) => void;
   perTurn: TurnUsage[];
   pending: Set<string>;
   pendingInput: Set<string>;
@@ -173,6 +176,22 @@ export function AssistantTurn({ msgs, env, busy, highlighted, subagents, compact
             streaming={version.streaming}
             active={env.activeCanvasId === docId}
             onOpen={() => env.onOpenCanvas?.(docId, version.version)}
+          />
+        );
+      }
+      case "library": {
+        const res = results.get(b.call.id);
+        if (!res || res.is_error) return null;
+        const parsed = parseSaveLibraryToolResult(res.content);
+        if (!parsed) return null;
+        return (
+          <CanvasCard
+            title={parsed.title}
+            kind={parsed.kind ?? "markdown"}
+            version={parsed.version ?? 1}
+            patched={parsed.updated}
+            active={env.activeLibraryId === parsed.id}
+            onOpen={() => env.onOpenLibraryItem?.(parsed.id)}
           />
         );
       }

@@ -317,6 +317,7 @@ export function AttachedMentionPills({
   contextMeta = {},
   onRemove,
   onCycleSessionMode,
+  onOpenLibraryItem,
 }: {
   mentions: string[];
   sessionMeta: Record<string, SessionMentionCandidate>;
@@ -325,6 +326,7 @@ export function AttachedMentionPills({
   contextMeta?: Record<string, ContextMentionMeta>;
   onRemove: (path: string) => void;
   onCycleSessionMode: (oldPath: string, nextPath: string) => void;
+  onOpenLibraryItem?: (id: string) => void;
 }) {
   const t = useT();
   return (
@@ -370,13 +372,25 @@ export function AttachedMentionPills({
             />
           );
         }
+        const libId = path.startsWith("library:") ? path.slice("library:".length) : null;
         return (
           <span
             key={`m:${path}`}
-            className={`attached-chip ${path.startsWith("mcp:") ? "mcp-resource" : path.startsWith("doc:") ? "doc-mention" : ""}`}
+            className={`attached-chip ${path.startsWith("mcp:") ? "mcp-resource" : path.startsWith("doc:") || libId ? "doc-mention" : ""}`}
             title={path}
           >
-            @{path}
+            {libId && onOpenLibraryItem ? (
+              <button
+                type="button"
+                className="lib-mention-chip-btn"
+                onClick={() => onOpenLibraryItem(libId)}
+                title={t("lib.openInLibrary")}
+              >
+                @{path}
+              </button>
+            ) : (
+              `@${path}`
+            )}
             <button aria-label={t("composer.removeChip", { name: path })} onClick={() => onRemove(path)}>
               <XIcon size={12} stroke={2} />
             </button>

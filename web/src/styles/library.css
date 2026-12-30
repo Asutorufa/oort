@@ -893,6 +893,29 @@ button.lib-item-row.multi-selected:hover:not(:disabled) {
 .lib-load-more { width: 100%; margin-top: 6px; }
 .lib-mobile-header, .lib-mobile-back, .lib-mobile-only, .lib-mobile-close { display: none; }
 
+/* Embedded Library side pane inside Chat & reusable LibraryQuickPicker */
+.lib-stage-embedded { width: 100%; }
+.lib-md-embedded-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lib-quick-pop { width: min(320px, calc(100vw - 24px)); padding: 6px; }
+.lib-quick-head { padding: 2px 2px 6px; }
+.lib-quick-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.lib-quick-empty { display: flex; align-items: center; justify-content: center; padding: 20px 12px; font-size: 12.5px; color: var(--text-muted); }
+.lib-quick-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; padding: 7px 9px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-primary); text-align: left; cursor: pointer;
+}
+button.lib-quick-row:hover:not(:disabled) { background: var(--bg-menu-hover); }
+.lib-quick-row.active, button.lib-quick-row.active:hover:not(:disabled) { background: var(--bg-menu-active); }
+.lib-quick-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lib-quick-row-title { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 550; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-quick-row-title > span { overflow: hidden; text-overflow: ellipsis; }
+.lib-quick-row-sub { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-chip.is-clickable { border: 0; cursor: pointer; transition: background 120ms ease, color 120ms ease; }
+button.mention-chip.is-clickable:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); }
+.lib-mention-chip-btn { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+button.lib-mention-chip-btn:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+
 .lib-mobile-scope-btn {
   display: inline-flex;
   align-items: center;

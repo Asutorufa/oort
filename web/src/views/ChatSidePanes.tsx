@@ -2,7 +2,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { lazy, Suspense, type ReactNode } from "react";
 import { unfold } from "../lib/motion";
 import { useT } from "../i18n";
-import { errorText, sessions } from "../api";
+import { errorText, sessions, type LibraryItemDetail, type LibraryTree } from "../api";
+import { navigate } from "../hooks/useHashRoute";
 import type { HookRun } from "../api/plugins";
 import type { SessionDetail, TurnUsage } from "../api/types";
 import type { ConnState, Live, LogEntry } from "../hooks/useSessionStream";
@@ -19,6 +20,8 @@ import type { CanvasContentLoader } from "../components/canvas/useCanvasContent"
 import type { Delivered } from "../components/attachments/deliverables";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useToast } from "../components/common/Toast";
+import { LibraryStage } from "./library/LibraryStage";
+import type { LibraryScrollTarget } from "./library/LibraryLinkContext";
 
 const OfficePreviewPane = lazy(() => import("../components/attachments/office/OfficePreviewPane"));
 const WorkspaceWorkbenchPane = lazy(() =>
@@ -109,6 +112,18 @@ export interface ChatSidePanesProps {
   openCanvasDoc: (docId: string, version?: number) => void;
   openWorkspaceFileInCanvas: (path: string) => Promise<void>;
   closeCanvas: () => void;
+  libraryOpen: boolean;
+  libraryMaximized: boolean;
+  setLibraryMaximized: React.Dispatch<React.SetStateAction<boolean>>;
+  libraryItem: LibraryItemDetail | null;
+  libraryTree: LibraryTree | null;
+  libraryScrollTarget: LibraryScrollTarget | null;
+  onOpenLibraryItem: (id: string) => void;
+  onNewLibraryNote: () => void;
+  onLibraryUpdated: (detail: LibraryItemDetail) => void;
+  onLibraryDeleted: (id: string) => void;
+  onMoveLibraryItem: (id: string, sectionId: string, sectionLabel: string) => void;
+  closeLibrary: () => void;
   hookRuns: HookRun[];
   pluginTarget: RenderedCall | null;
   closePluginUi: () => void;
@@ -172,6 +187,18 @@ export function ChatSidePanes({
   openCanvasDoc,
   openWorkspaceFileInCanvas,
   closeCanvas,
+  libraryOpen,
+  libraryMaximized,
+  setLibraryMaximized,
+  libraryItem,
+  libraryTree,
+  libraryScrollTarget,
+  onOpenLibraryItem,
+  onNewLibraryNote,
+  onLibraryUpdated,
+  onLibraryDeleted,
+  onMoveLibraryItem,
+  closeLibrary,
   hookRuns,
   pluginTarget,
   closePluginUi,
@@ -228,7 +255,7 @@ export function ChatSidePanes({
   return (
     <>
       <AnimatePresence initial={false}>
-        {workbenchMode && hasWorkbench && !canvasOpen && (
+        {workbenchMode && hasWorkbench && !canvasOpen && !libraryOpen && (
           <ResizableSidePane
             key="workbench"
             className={`workbench-wrap ${workbenchMaximized ? "workbench-maximized" : ""}`}
@@ -281,7 +308,7 @@ export function ChatSidePanes({
             </Suspense>
           </ResizableSidePane>
         )}
-        {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
+        {canvasOpen && !libraryOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
           <ResizableSidePane
             key="canvas"
             className={isTablet && canvasMaximized ? "maximized" : undefined}
@@ -311,6 +338,38 @@ export function ChatSidePanes({
             />
           </ResizableSidePane>
         )}
+        {libraryOpen && !inspector && (
+          <ResizableSidePane
+            key="library"
+            className={isTablet && libraryMaximized ? "maximized" : undefined}
+            ariaLabel={t("lib.title")}
+            fullWidth={isPhone || (isTablet && libraryMaximized)}
+            hideHandle={isPhone || (isTablet && libraryMaximized)}
+            widthPct={canvasWidthPct}
+            resizing={resizingCanvas}
+            reduced={reduced}
+            onStartResize={startCanvasResize}
+          >
+            <LibraryStage
+              item={libraryItem}
+              tree={libraryTree}
+              scrollTarget={libraryScrollTarget}
+              maximized={isTablet && libraryMaximized}
+              onToggleMaximize={isTablet ? () => setLibraryMaximized((m) => !m) : undefined}
+              onUpdated={onLibraryUpdated}
+              onDeleted={onLibraryDeleted}
+              onMoveItem={onMoveLibraryItem}
+              embedded={{
+                onAsk: takesInput ? (prompt) => send({ type: "steer", text: prompt }) : undefined,
+                onQuote: takesInput ? addQuote : undefined,
+                onSelectItem: onOpenLibraryItem,
+                onNewNote: onNewLibraryNote,
+                onOpenFullLibrary: (itemId) => navigate("library", itemId),
+                onClose: closeLibrary,
+              }}
+            />
+          </ResizableSidePane>
+        )}
         {pluginTarget && (
           <ResizableSidePane
             key="plugin-ui"
@@ -326,7 +385,7 @@ export function ChatSidePanes({
             <PluginUiPane target={pluginTarget} onClose={closePluginUi} />
           </ResizableSidePane>
         )}
-        {officeFile && !canvasOpen && !inspector && (
+        {officeFile && !canvasOpen && !libraryOpen && !inspector && (
           <ResizableSidePane
             key="office"
             className="office-wrap"

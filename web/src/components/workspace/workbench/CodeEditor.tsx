@@ -51,6 +51,7 @@ export interface CodeEditorHandle {
   openSearch: () => void;
   focus: () => void;
   jumpToLine: (line: number, col?: number) => void;
+  setCursorOffset: (offset: number) => void;
 }
 
 interface CodeEditorProps {
@@ -62,7 +63,10 @@ interface CodeEditorProps {
   onChange?: (next: string) => void;
   onSave?: () => void;
   onCursorChange?: (pos: { line: number; col: number }) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onQuoteSelection?: (sel: EditorSelectionRange) => void;
+  /** Custom floating selection toolbar (replaces the default single Quote pill when provided). */
+  renderSelectionBar?: (sel: EditorSelectionRange, rangeLabel: string, clear: () => void) => ReactNode;
   /** Navigation and language server features (#268). */
   code?: EditorCode | null;
 }
@@ -86,7 +90,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onChange,
     onSave,
     onCursorChange,
+    onKeyDown,
     onQuoteSelection,
+    renderSelectionBar,
     code = null,
   },
   ref,
@@ -331,6 +337,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
       flashTimerRef.current = window.setTimeout(() => setFlashLine(null), 1650);
     },
+    setCursorOffset: (offset: number) => {
+      const ta = taRef.current;
+      if (!ta) return;
+      const clamped = Math.max(0, Math.min(offset, ta.value.length));
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(clamped, clamped);
+      onCursorChange?.(lineColAt(ta.value, clamped));
+    },
   }));
 
   const clampedStart = Math.min(win.start, lineCount);
@@ -429,9 +443,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const surfaceTop = scrollEl.offsetTop;
 
     const popHeight = 40;
-    const popWidth = Math.min(220, Math.max(120, wrapRect.width - 24));
-    const offsetX = -80;
-    const minLeft = 52;
+    const popWidth = Math.min(renderSelectionBar ? 280 : 220, Math.max(120, wrapRect.width - 24));
+    const offsetX = renderSelectionBar ? -110 : -80;
+    const minLeft = renderSelectionBar ? 12 : 52;
 
     let top = surfaceTop + padTop + endLine * lh - scrollEl.scrollTop + 6;
     const maxTop = Math.max(surfaceTop + 8, wrapRect.height - popHeight - 8);
@@ -790,6 +804,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
                 }
               }}
               onKeyDown={(e) => {
+                onKeyDown?.(e);
+                if (e.defaultPrevented) return;
                 const mod = e.metaKey || e.ctrlKey;
                 if (e.key === "Escape" && (code?.picker || code?.busy || hoverCard.hover)) {
                   e.preventDefault();
@@ -858,16 +874,31 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         </div>
       </div>
 
-      {selection && pillPos && onQuoteSelection && !code?.picker && !menu && !renaming && (
-        <button
-          type="button"
-          className="wb-quote-pill"
-          style={{ top: pillPos.top, left: pillPos.left }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onQuoteSelection(selection)}
-        >
-          {t("wb.quoteSelection", { range: rangeLabel })}
-        </button>
+      {selection && pillPos && (renderSelectionBar || onQuoteSelection) && !code?.picker && !menu && !renaming && (
+        renderSelectionBar ? (
+          <div
+            className="wb-selection-pop"
+            style={{ top: pillPos.top, left: pillPos.left }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {renderSelectionBar(selection, rangeLabel, () => {
+              const ta = taRef.current;
+              if (ta) ta.setSelectionRange(ta.selectionEnd, ta.selectionEnd);
+              setSelection(null);
+              setPillPos(null);
+            })}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="wb-quote-pill"
+            style={{ top: pillPos.top, left: pillPos.left }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onQuoteSelection!(selection)}
+          >
+            {t("wb.quoteSelection", { range: rangeLabel })}
+          </button>
+        )
       )}
 
       {code?.picker && (

@@ -78,6 +78,14 @@ export const libraryEn = {
   "lib.color": "Color",
   "lib.icon": "Icon",
   "lib.customColor": "Custom color",
+  "lib.openInFullLibrary": "Open in Library",
+  "lib.switchItem": "Switch Library item",
+  "lib.diff": "Diff",
+  "lib.copyLink": "Copy link",
+  "lib.copySectionLink": "Copy link",
+  "lib.linkCopied": "Reference link copied",
+  "lib.insertLink": "Insert reference…",
+  "lib.refNotFound": "Referenced item not found",
 } as const;
 
 export type LibraryKey = keyof typeof libraryEn;
@@ -159,6 +167,14 @@ export const libraryJa: Record<LibraryKey, Message> = {
   "lib.color": "カラー",
   "lib.icon": "アイコン",
   "lib.customColor": "カスタムカラー",
+  "lib.openInFullLibrary": "ライブラリで開く",
+  "lib.switchItem": "ライブラリ項目を切替",
+  "lib.diff": "差分",
+  "lib.copyLink": "リンクをコピー",
+  "lib.copySectionLink": "リンクをコピー",
+  "lib.linkCopied": "引用リンクをコピーしました",
+  "lib.insertLink": "引用を挿入…",
+  "lib.refNotFound": "引用先の項目が見つかりません",
 };
 
 export const libraryKo: Record<LibraryKey, Message> = {
@@ -238,4 +254,12 @@ export const libraryKo: Record<LibraryKey, Message> = {
   "lib.color": "색상",
   "lib.icon": "아이콘",
   "lib.customColor": "사용자 지정 색상",
+  "lib.openInFullLibrary": "라이브러리에서 열기",
+  "lib.switchItem": "라이브러리 항목 전환",
+  "lib.diff": "변경 사항",
+  "lib.copyLink": "링크 복사",
+  "lib.copySectionLink": "링크 복사",
+  "lib.linkCopied": "참조 링크를 복사했습니다",
+  "lib.insertLink": "참조 삽입…",
+  "lib.refNotFound": "참조된 항목을 찾을 수 없습니다",
 };

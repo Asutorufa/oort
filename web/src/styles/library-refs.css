@@ -1,0 +1,148 @@
+/* Cross-article Library reference links (`library:<id>#...`), hover preview card, and `[[` editor suggest. */
+
+.lib-ref-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  text-decoration: none;
+  font-weight: 500;
+  vertical-align: baseline;
+  transition: background 120ms ease, color 120ms ease;
+}
+.lib-ref-link:hover {
+  background: color-mix(in srgb, var(--accent-soft) 160%, var(--bg-hover));
+  text-decoration: none;
+}
+.lib-ref-link > svg {
+  flex: none;
+  opacity: 0.78;
+}
+
+.lib-ref-pop {
+  width: min(400px, calc(100vw - 24px));
+  padding: 0;
+  overflow: hidden;
+}
+.lib-ref-pop-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: 360px;
+}
+.lib-ref-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.lib-ref-pop-title-wrap {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.lib-ref-pop-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-ref-pop-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-ref-pop-body {
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.lib-ref-pop-body .markdown {
+  font-size: 12.5px;
+}
+.lib-ref-pop-body .markdown h1,
+.lib-ref-pop-body .markdown h2,
+.lib-ref-pop-body .markdown h3 {
+  margin-top: 0.3em;
+  font-size: 1.05em;
+}
+.lib-ref-pop-svg {
+  display: flex;
+  justify-content: center;
+}
+.lib-ref-pop-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+.lib-ref-pop-excerpt {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.lib-ref-pop-loading,
+.lib-ref-pop-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 14px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+@keyframes lib-ref-pulse {
+  0% { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+  100% { background-color: transparent; }
+}
+.lib-ref-flash {
+  border-radius: 6px;
+  animation: lib-ref-pulse 1.7s ease-out;
+}
+
+.lib-stage-body {
+  position: relative;
+}
+.lib-stage-body > .canvas-annotate-popover {
+  z-index: 20;
+}
+.wb-selection-pop {
+  position: absolute;
+  z-index: 12;
+  max-width: calc(100% - 24px);
+}
+
+.lib-editor-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lib-wiki-suggest {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 30;
+  width: min(300px, calc(100% - 32px));
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}

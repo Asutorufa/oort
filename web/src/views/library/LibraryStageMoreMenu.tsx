@@ -5,6 +5,7 @@ import {
   ChatBubbleIcon,
   CheckIcon,
   ChevronRightIcon,
+  CopyIcon,
   FolderIcon,
   HistoryIcon,
   MoreIcon,
@@ -26,12 +27,14 @@ interface Props {
   versions: LibraryVersionMeta[];
   viewingVersion: number | null;
   tagCount: number;
+  embedded?: boolean;
   onEditInChat: () => void;
+  onCopyLink: () => void;
   onTogglePin: () => void;
   onSelectVersion: (version: number) => void;
   onOpenTags: () => void;
-  onAddSubpage: (parent: LibraryItemDetail) => void;
-  onMoveItem: (id: string, sectionId: string, sectionLabel: string) => void;
+  onAddSubpage?: (parent: LibraryItemDetail) => void;
+  onMoveItem?: (id: string, sectionId: string, sectionLabel: string) => void;
   onRequestDelete: () => void;
 }
 
@@ -41,7 +44,9 @@ export function LibraryStageMoreMenu({
   versions,
   viewingVersion,
   tagCount,
+  embedded = false,
   onEditInChat,
+  onCopyLink,
   onTogglePin,
   onSelectVersion,
   onOpenTags,
@@ -94,22 +99,36 @@ export function LibraryStageMoreMenu({
         >
           {page === "main" ? (
             <div className="menu-list">
+              {!embedded && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item lib-mobile-only"
+                  onClick={() => {
+                    close();
+                    onEditInChat();
+                  }}
+                >
+                  <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
+                  <span className="menu-item-label">{t("lib.editInChat")}</span>
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
-                className="menu-item lib-mobile-only"
+                className="menu-item"
                 onClick={() => {
                   close();
-                  onEditInChat();
+                  onCopyLink();
                 }}
               >
-                <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
-                <span className="menu-item-label">{t("lib.editInChat")}</span>
+                <span className="menu-item-icon"><CopyIcon size={14} /></span>
+                <span className="menu-item-label">{t("lib.copyLink")}</span>
               </button>
               <button
                 type="button"
                 role="menuitem"
-                className="menu-item lib-mobile-only"
+                className={`menu-item ${embedded ? "" : "lib-mobile-only"}`}
                 onClick={() => {
                   close();
                   onTogglePin();
@@ -118,19 +137,21 @@ export function LibraryStageMoreMenu({
                 <span className="menu-item-icon"><PinIcon size={14} /></span>
                 <span className="menu-item-label">{item.pinned ? t("lib.unpin") : t("lib.pin")}</span>
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item"
-                onClick={() => {
-                  setMoveNotebookId(null);
-                  setPage("move-notebooks");
-                }}
-              >
-                <span className="menu-item-icon"><FolderIcon size={14} /></span>
-                <span className="menu-item-label">{t("lib.moveTo")}</span>
-                <ChevronRightIcon size={13} />
-              </button>
+              {onMoveItem && tree && tree.notebooks.length > 0 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    setMoveNotebookId(null);
+                    setPage("move-notebooks");
+                  }}
+                >
+                  <span className="menu-item-icon"><FolderIcon size={14} /></span>
+                  <span className="menu-item-label">{t("lib.moveTo")}</span>
+                  <ChevronRightIcon size={13} />
+                </button>
+              )}
               {versions.length > 0 && (
                 <button
                   type="button"
@@ -160,7 +181,7 @@ export function LibraryStageMoreMenu({
                   {tagCount > 0 ? ` (${tagCount})` : ""}
                 </span>
               </button>
-              {!item.parent_id && (
+              {!item.parent_id && onAddSubpage && (
                 <button
                   type="button"
                   role="menuitem"
@@ -174,7 +195,7 @@ export function LibraryStageMoreMenu({
                   <span className="menu-item-label">{t("lib.addSubpage")}</span>
                 </button>
               )}
-              {item.source_session_id && (
+              {!embedded && item.source_session_id && (
                 <button
                   type="button"
                   role="menuitem"
@@ -263,7 +284,7 @@ export function LibraryStageMoreMenu({
                     onClick={() => {
                       if (nb.sections.length === 1) {
                         const only = nb.sections[0];
-                        onMoveItem(item.id, only.id, nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`);
+                        onMoveItem?.(item.id, only.id, nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`);
                         close();
                       } else {
                         setMoveNotebookId(nb.id);
@@ -304,7 +325,7 @@ export function LibraryStageMoreMenu({
                         role="menuitem"
                         className="menu-item"
                         onClick={() => {
-                          onMoveItem(item.id, sec.id, `${nb?.name ?? ""} / ${sec.name}`);
+                          onMoveItem?.(item.id, sec.id, `${nb?.name ?? ""} / ${sec.name}`);
                           close();
                         }}
                       >

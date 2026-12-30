@@ -76,6 +76,7 @@ export function Composer({
   botSlot,
   quotes = NO_QUOTES,
   onRemoveQuotes,
+  onOpenLibraryItem,
   focusSignal,
   above,
 }: {
@@ -125,6 +126,8 @@ export function Composer({
   /** Excerpts queued to be quoted in the next message. */
   quotes?: Quote[];
   onRemoveQuotes?: (ids: number[]) => void;
+  /** Opens a referenced Library item directly in the Chat side pane. */
+  onOpenLibraryItem?: (id: string) => void;
   /** Changing it moves the cursor to the textarea. */
   focusSignal?: number;
   /** Shown just above the input. */
@@ -529,6 +532,7 @@ export function Composer({
               onCycleSessionMode={(oldPath, nextPath) =>
                 setMentions(mentions.map((x) => (x === oldPath ? nextPath : x)))
               }
+              onOpenLibraryItem={onOpenLibraryItem}
             />
             {chips.map((c) => (
               <span key={c.name} className="attached-chip" title={c.description}>

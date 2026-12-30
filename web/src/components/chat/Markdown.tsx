@@ -6,6 +6,8 @@ import "katex/dist/katex.min.css";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
+import { parseLibraryHref } from "../../lib/libraryLinks";
+import { LibraryMarkdownLink } from "../../views/library/LibraryMarkdownLink";
 import { prepareMath } from "./mathPrep";
 import { MermaidBlock } from "./MermaidBlock";
 import { Lightbox, useLightboxGallery } from "./Lightbox";
@@ -177,7 +179,8 @@ function MarkdownLink({ node, href, children, onClick, ...rest }: ComponentProps
   const isAttachment = isAttachmentHref(href);
   const resolvedHref = isAttachment ? inlineAttachmentHref(href) : href;
   const rawUrl = isAttachment ? attachmentBaseUrl(href) : undefined;
-  const localFile = useMemo(() => (isAttachment ? null : parseLocalFileHref(href)), [isAttachment, href]);
+  const libraryRef = useMemo(() => (isAttachment ? null : parseLibraryHref(href)), [isAttachment, href]);
+  const localFile = useMemo(() => (isAttachment || libraryRef ? null : parseLocalFileHref(href)), [isAttachment, libraryRef, href]);
   const label = useMemo(() => (isAttachment ? hastText(node).trim() || undefined : undefined), [isAttachment, node]);
 
   useEffect(() => {
@@ -250,6 +253,14 @@ function MarkdownLink({ node, href, children, onClick, ...rest }: ComponentProps
           </Suspense>
         )}
       </>
+    );
+  }
+
+  if (libraryRef) {
+    return (
+      <LibraryMarkdownLink {...rest} parsed={libraryRef} onClick={onClick}>
+        <InLink.Provider value={true}>{children}</InLink.Provider>
+      </LibraryMarkdownLink>
     );
   }
 

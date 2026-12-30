@@ -117,6 +117,10 @@ fn oort_display_tools_need_no_permission() {
     assert!(is_display_only(&named("mcp__oort__render_canvas")));
     assert!(is_display_only(&named("mcp__oort__search_stickers")));
     assert!(is_display_only(&named("mcp__oort__channel_react")));
+    assert!(is_display_only(&named("mcp__oort__list_library_notebooks")));
+    assert!(is_display_only(&named("mcp__oort__search_library")));
+    assert!(is_display_only(&named("mcp__oort__read_library_item")));
+    assert!(!is_display_only(&named("mcp__oort__save_library_item")));
     assert!(!is_display_only(&named("mcp__oort__memory_save")));
     assert!(!is_display_only(&named("mcp__other__render_widget")));
     assert!(!is_display_only(&named("mcp__other__search_stickers")));
@@ -127,6 +131,9 @@ fn widget_calls_keep_oort_names() {
     let mut c = ExternalToolCall::new("1", "mcp__oort__render_widget");
     c.raw_input = Some(json!({"type": "markdown"}));
     assert_eq!(call_name(&c), RENDER_WIDGET);
+    let mut lib = ExternalToolCall::new("2", "mcp__oort__save_library_item");
+    lib.raw_input = Some(json!({"title": "Note", "content": "hi"}));
+    assert_eq!(call_name(&lib), crate::library::SAVE_LIBRARY_ITEM);
     assert_eq!(
         call_name(&ExternalToolCall::new("1", "Run cargo test")),
         "Run cargo test"
