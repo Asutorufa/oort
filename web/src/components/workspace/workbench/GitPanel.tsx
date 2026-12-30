@@ -17,13 +17,11 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { NO_AUTOFILL_PROPS } from "../../../lib/noAutofill";
 import {
+  CheckIcon,
   ChevronRightIcon,
-  HistoryIcon,
   MinusIcon,
   PlusIcon,
-  RefreshIcon,
   SparkIcon,
-  Spinner,
   UndoIcon,
 } from "../../../brand/Icons";
 import { collapse, glide, instantCollapse, unfold } from "../../../lib/motion";
@@ -37,8 +35,6 @@ import { GitWorktreeFooter } from "./GitWorktreeFooter";
 import { FileNodeIcon } from "./treeIcons";
 import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
-export { GitBranchSyncBar };
-
 interface GitPanelProps {
   sessionId: string;
   roots: WorkbenchRootInfo[];
@@ -50,11 +46,12 @@ interface GitPanelProps {
   forceReadOnly?: boolean;
   onSelectWorktree?: (worktreeId: string | null) => void;
   onOpenSession?: (targetSessionId: string) => void;
-  historyRefRequest?: { ref: string; seq: number } | null;
   refreshKey: number;
   isPhone?: boolean;
   initialFile?: { root: string; path: string } | null;
   onStatusChanged: (count: number, status: GitStatusResponse | null) => void;
+  /** A sync or a checkout: what the pane shows elsewhere may have changed too. */
+  onMutated: () => void;
   onSendReviewComment?: (prompt: string) => void;
   onError: (msg: string) => void;
   onToast: (msg: string) => void;
@@ -75,11 +72,11 @@ export function GitPanel({
   forceReadOnly = false,
   onSelectWorktree,
   onOpenSession,
-  historyRefRequest,
   refreshKey,
   isPhone = false,
   initialFile,
   onStatusChanged,
+  onMutated,
   onSendReviewComment,
   onError,
   onToast,
@@ -120,7 +117,7 @@ export function GitPanel({
   const [loadingCompare, setLoadingCompare] = useState(false);
   const [activeCompareFile, setActiveCompareFile] = useState<GitCommitFile | null>(null);
 
-  const [sidebarWidth, setSidebarWidth] = useState(() => loadSize(SIZE_KEYS.gitSidebarPx, 296, 180, 480));
+  const [sidebarWidth, setSidebarWidth] = useState(() => loadSize(SIZE_KEYS.gitSidebarPx, 296, 200, 480));
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
 
@@ -144,13 +141,6 @@ export function GitPanel({
     setActiveCompareFile(null);
   }, [activeRoot, worktreeId, inspectedWorktree?.base_ref]);
 
-  // Honor external "View commit history" requests from the header branch picker.
-  useEffect(() => {
-    if (!historyRefRequest) return;
-    setHistoryRef(historyRefRequest.ref);
-    setView("history");
-  }, [historyRefRequest]);
-
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -158,7 +148,7 @@ export function GitPanel({
     const startW = sidebarWidth;
     setResizingSidebar(true);
     const onMove = (ev: PointerEvent) => {
-      last = Math.max(180, Math.min(480, Math.round(startW + (ev.clientX - startX))));
+      last = Math.max(200, Math.min(480, Math.round(startW + (ev.clientX - startX))));
       setSidebarWidth(last);
     };
     let last = startW;
@@ -609,254 +599,223 @@ export function GitPanel({
   };
 
   const sidebarHidden = historyCollapsed && view === "history" && !isPhone;
-  const compareTabLabel = compare?.base || compareBase
-    ? t("wb.compareTab", { base: compare?.base || compareBase })
-    : t("wb.compareLabel");
+  // The log may be of another branch.
+  const headCommit = status?.head_sha ? commits.find((c) => c.sha.startsWith(status.head_sha ?? "")) : undefined;
 
   return (
-    <div ref={layoutRef} className={`wb-git-layout view-${view} ${sidebarHidden ? "sidebar-collapsed" : ""}`}>
-      <AnimatePresence initial={false}>
-        {!sidebarHidden && (
-          <motion.div
-            key="git-sidebar"
-            className="wb-git-sidebar"
-            initial={isPhone ? false : { width: 0, opacity: 0 }}
-            animate={isPhone ? undefined : { width: sidebarWidth, opacity: 1 }}
-            exit={isPhone ? undefined : { width: 0, opacity: 0 }}
-            transition={reduced || resizingSidebar || isPhone ? { duration: 0 } : unfold}
-          >
-            {roots.length > 1 && (
-              <div className="wb-git-root-select">
-                <Select
-                  value={activeRoot}
-                  onChange={onSelectRoot}
-                  ariaLabel="Workspace root"
-                  align="stretch"
-                  options={roots.map((r) => ({ value: r.alias, label: r.label }))}
-                />
-              </div>
-            )}
+    <div className="wb-git">
+      <GitBranchSyncBar
+        sessionId={sessionId}
+        activeRoot={activeRoot}
+        worktreeId={worktreeId}
+        worktrees={worktrees}
+        inspectedWorktreeId={inspectedWorktree?.id}
+        forceReadOnly={forceReadOnly}
+        status={status}
+        onSelectWorktree={onSelectWorktree}
+        onViewBranchHistory={(branch) => {
+          setHistoryRef(branch);
+          setView("history");
+        }}
+        onOpenSession={onOpenSession}
+        refreshing={refreshing}
+        onRefresh={isPhone ? undefined : () => void refreshAll()}
+        onMutated={onMutated}
+        onError={onError}
+        onToast={onToast}
+      />
+      <div ref={layoutRef} className={`wb-git-layout view-${view} ${sidebarHidden ? "sidebar-collapsed" : ""}`}>
+        <AnimatePresence initial={false}>
+          {!sidebarHidden && (
+            <motion.div
+              key="git-sidebar"
+              className="wb-git-sidebar"
+              initial={isPhone ? false : { width: 0, opacity: 0 }}
+              animate={isPhone ? undefined : { width: sidebarWidth, opacity: 1 }}
+              exit={isPhone ? undefined : { width: 0, opacity: 0 }}
+              transition={reduced || resizingSidebar || isPhone ? { duration: 0 } : unfold}
+            >
+              {roots.length > 1 && (
+                <div className="wb-git-root-select">
+                  <Select
+                    value={activeRoot}
+                    onChange={onSelectRoot}
+                    ariaLabel="Workspace root"
+                    align="stretch"
+                    options={roots.map((r) => ({ value: r.alias, label: r.label }))}
+                  />
+                </div>
+              )}
 
-            {isPhone && (
-              <div className="wb-git-branch-bar">
-                <GitBranchSyncBar
-                  sessionId={sessionId}
-                  activeRoot={activeRoot}
-                  worktreeId={worktreeId}
-                  worktrees={worktrees}
-                  forceReadOnly={forceReadOnly}
-                  status={status}
-                  onSelectWorktree={onSelectWorktree}
-                  onViewBranchHistory={(branch) => {
-                    setHistoryRef(branch);
-                    setView("history");
-                  }}
-                  onOpenSession={onOpenSession}
-                  onMutated={() => void refreshAll()}
-                  onError={onError}
-                  onToast={onToast}
-                />
-              </div>
-            )}
-
-            <div className="wb-git-view-switch">
-              <div className="wb-seg wb-seg-3">
+              <div className="wb-git-view-switch">
                 {(["changes", "compare", "history"] as const).map((tab) => (
                   <button
                     key={tab}
                     type="button"
-                    className={view === tab ? "active" : ""}
+                    className={`wb-git-tab ${view === tab ? "active" : ""}`}
                     aria-current={view === tab || undefined}
                     onClick={() => showView(tab)}
                   >
+                    <span>{t(tab === "changes" ? "wb.changesTab" : tab === "compare" ? "wb.compareLabel" : "wb.historyTab")}</span>
+                    {tab === "changes" && totalChanges > 0 && <span className="wb-git-tab-count">{totalChanges}</span>}
                     {view === tab && (
-                      <motion.span
-                        layoutId="wb-git-view-pill"
-                        className="wb-seg-pill"
-                        transition={reduced ? { duration: 0 } : glide}
-                      />
+                      <motion.i layoutId="wb-git-view-line" className="wb-git-tab-line" transition={reduced ? { duration: 0 } : glide} />
                     )}
-                    <span className="wb-seg-label">
-                      {tab === "changes"
-                        ? t("wb.changesTab", { count: totalChanges })
-                        : tab === "compare"
-                          ? compareTabLabel
-                          : t("wb.historyTab", { count: commits.length })}
-                    </span>
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                className="wb-icon-btn"
-                title={t("wb.reload")}
-                aria-label={t("wb.reload")}
-                disabled={refreshing}
-                onClick={() => void refreshAll()}
-              >
-                {refreshing ? <Spinner size={12} /> : <RefreshIcon size={13} />}
-              </button>
-            </div>
 
-            {view === "history" ? (
-              <CommitHistoryList
-                commits={commits}
-                selectedSha={selectedSha}
-                expandedSha={expandedSha}
-                activeDetail={commitDetail}
-                loadingDetail={loadingCommitDetail}
-                activeFile={activeCommitFile}
-                branches={branches}
-                historyRef={historyRef}
-                onHistoryRefChange={setHistoryRef}
-                onSelectCommit={handleSelectCommit}
-                onSelectFile={(f) => f !== activeCommitFile && slideDiff(".wb-commit-files-drawer", () => setActiveCommitFile(f))}
-                onCollapse={isPhone ? undefined : () => setHistoryCollapsed(true)}
-              />
-            ) : view === "compare" ? (
-              <CompareFileList
-                compare={compare}
-                loading={loadingCompare}
-                branches={branches}
-                baseRef={compareBase || compare?.base || ""}
-                onBaseChange={setCompareBase}
-                activeFile={activeCompareFile}
-                onSelectFile={(f) => f !== activeCompareFile && slideDiff(".wb-git-changes-scroll", () => setActiveCompareFile(f))}
-              />
-            ) : (
-              <>
-                {!effectiveReadOnly && (
-                  <div className="wb-commit-box">
-                    <textarea
-                      {...NO_AUTOFILL_PROPS}
-                      rows={2}
-                      value={commitMsg}
-                      onChange={(e) => setCommitMsg(e.target.value)}
-                      placeholder={t("wb.commitPlaceholder")}
-                      aria-label={t("wb.commitPlaceholder")}
-                    />
-                    <div className="wb-commit-controls">
-                      <label className="wb-amend-label">
-                        <input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} />
-                        <span>{t("wb.amend")}</span>
-                      </label>
-                      <div className="wb-commit-btns">
-                        <button
-                          type="button"
-                          className="wb-btn-outline wb-ai-msg-btn"
-                          disabled={generatingMsg || busyAction}
-                          onClick={() => void handleAiMessage()}
-                        >
-                          <span className="wb-ai-spark" aria-hidden="true">
-                            <SparkIcon size={13} />
-                          </span>
-                          <span>{generatingMsg ? "…" : t("wb.aiMsg")}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="wb-btn-primary"
-                          disabled={!commitMsg.trim() || busyAction}
-                          onClick={handleCommit}
-                        >
-                          {t("wb.commit")}
-                        </button>
+              {view === "history" ? (
+                <CommitHistoryList
+                  commits={commits}
+                  selectedSha={selectedSha}
+                  expandedSha={expandedSha}
+                  activeDetail={commitDetail}
+                  loadingDetail={loadingCommitDetail}
+                  activeFile={activeCommitFile}
+                  branches={branches}
+                  historyRef={historyRef}
+                  onHistoryRefChange={setHistoryRef}
+                  onSelectCommit={handleSelectCommit}
+                  onSelectFile={(f) => f !== activeCommitFile && slideDiff(".wb-commit-files-drawer", () => setActiveCommitFile(f))}
+                  onCollapse={isPhone ? undefined : () => setHistoryCollapsed(true)}
+                />
+              ) : view === "compare" ? (
+                <CompareFileList
+                  compare={compare}
+                  loading={loadingCompare}
+                  branches={branches}
+                  baseRef={compareBase || compare?.base || ""}
+                  onBaseChange={setCompareBase}
+                  activeFile={activeCompareFile}
+                  onSelectFile={(f) => f !== activeCompareFile && slideDiff(".wb-git-changes-scroll", () => setActiveCompareFile(f))}
+                />
+              ) : (
+                <>
+                  {!effectiveReadOnly && (
+                    <div className="wb-commit-box">
+                      <textarea
+                        {...NO_AUTOFILL_PROPS}
+                        rows={2}
+                        value={commitMsg}
+                        onChange={(e) => setCommitMsg(e.target.value)}
+                        placeholder={t("wb.commitPlaceholder")}
+                        aria-label={t("wb.commitPlaceholder")}
+                      />
+                      <div className="wb-commit-controls">
+                        <label className="wb-amend-label">
+                          <input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} />
+                          <span>{t("wb.amend")}</span>
+                        </label>
+                        <div className="wb-commit-btns">
+                          <button
+                            type="button"
+                            className="wb-btn-outline wb-ai-msg-btn"
+                            disabled={generatingMsg || busyAction}
+                            onClick={() => void handleAiMessage()}
+                          >
+                            <span className="wb-ai-spark" aria-hidden="true">
+                              <SparkIcon size={13} />
+                            </span>
+                            <span>{generatingMsg ? "…" : t("wb.aiMsg")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="wb-btn-primary"
+                            disabled={!commitMsg.trim() || busyAction}
+                            onClick={handleCommit}
+                          >
+                            {t("wb.commit")}
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
-
-                <div className="wb-git-changes-scroll">
-                  {status &&
-                  status.staged.length === 0 &&
-                  status.unstaged.length === 0 &&
-                  status.untracked.length === 0 ? (
-                    <div className="wb-tree-empty">{t("wb.noChanges")}</div>
-                  ) : (
-                    <>
-                      {status && status.staged.length > 0 && renderGroup(t("wb.statusStaged"), status.staged, "staged")}
-                      {status && status.unstaged.length > 0 && renderGroup(t("wb.statusUnstaged"), status.unstaged, "unstaged")}
-                      {status && status.untracked.length > 0 && renderGroup(t("wb.statusUntracked"), status.untracked, "untracked")}
-                    </>
                   )}
-                </div>
 
-                <button type="button" className="wb-log-footer" onClick={() => showView("history")}>
-                  <span className="wb-log-footer-left">
-                    <HistoryIcon size={14} />
-                    <span>
-                      {t("wb.commitLog")} ({commits.length})
-                    </span>
-                  </span>
-                  <span className="wb-log-footer-sha mono">{status?.head_sha ?? ""}</span>
-                </button>
-              </>
-            )}
-            {footerSessionId && (
-              <GitWorktreeFooter
-                sessionId={footerSessionId}
-                refreshKey={status}
-                busySession={footerBusy}
-                onChanged={() => {
-                  void refreshAll();
-                  onWorktreeChanged?.();
-                }}
+                  <div className="wb-git-changes-scroll">
+                    {status && status.staged.length > 0 && renderGroup(t("wb.statusStaged"), status.staged, "staged")}
+                    {status && status.unstaged.length > 0 && renderGroup(t("wb.statusUnstaged"), status.unstaged, "unstaged")}
+                    {status && status.untracked.length > 0 && renderGroup(t("wb.statusUntracked"), status.untracked, "untracked")}
+                  </div>
+                </>
+              )}
+              {footerSessionId && (
+                <GitWorktreeFooter
+                  sessionId={footerSessionId}
+                  refreshKey={status}
+                  busySession={footerBusy}
+                  onChanged={() => {
+                    void refreshAll();
+                    onWorktreeChanged?.();
+                  }}
+                />
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="wb-git-main">
+          {!isPhone && !sidebarHidden && (
+            <div
+              className={`wb-split-resizer ${resizingSidebar ? "dragging" : ""}`}
+              onPointerDown={startSidebarResize}
+              role="separator"
+              aria-orientation="vertical"
+            />
+          )}
+          {view === "history" ? (
+            selectedSha ? (
+              <CommitDetailView
+                sessionId={sessionId}
+                root={activeRoot}
+                worktreeId={worktreeId}
+                detail={commitDetail}
+                loadingDetail={loadingCommitDetail}
+                activeFile={activeCommitFile}
+                onError={onError}
+                onToast={onToast}
+                onExpandSidebar={sidebarHidden ? () => setHistoryCollapsed(false) : undefined}
               />
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <div className="wb-git-main">
-        {!isPhone && !sidebarHidden && (
-          <div
-            className={`wb-split-resizer ${resizingSidebar ? "dragging" : ""}`}
-            onPointerDown={startSidebarResize}
-            role="separator"
-            aria-orientation="vertical"
-          />
-        )}
-        {view === "history" ? (
-          selectedSha ? (
-            <CommitDetailView
+            ) : null
+          ) : view === "compare" ? (
+            <CompareFileDiffView
               sessionId={sessionId}
               root={activeRoot}
               worktreeId={worktreeId}
-              detail={commitDetail}
-              loadingDetail={loadingCommitDetail}
-              activeFile={activeCommitFile}
+              baseRef={compare?.base ?? compareBase}
+              activeFile={activeCompareFile}
+              hasFiles={!!compare?.files.length}
               onError={onError}
-              onToast={onToast}
-              onExpandSidebar={sidebarHidden ? () => setHistoryCollapsed(false) : undefined}
             />
-          ) : (
-            <div className="wb-editor-empty">{t("wb.noCommits")}</div>
-          )
-        ) : view === "compare" ? (
-          <CompareFileDiffView
-            sessionId={sessionId}
-            root={activeRoot}
-            worktreeId={worktreeId}
-            baseRef={compare?.base ?? compareBase}
-            activeFile={activeCompareFile}
-            onError={onError}
-          />
-        ) : selected ? (
-          <EditableDiffView
-            sessionId={sessionId}
-            root={activeRoot}
-            worktreeId={worktreeId}
-            path={selected.path}
-            staged={selected.staged}
-            readOnly={effectiveReadOnly}
-            diff={diff}
-            loading={loadingDiff}
-            onRefresh={() => void refreshAll()}
-            onSendReviewComment={onSendReviewComment}
-            onError={onError}
-          />
-        ) : (
-          <div className="wb-editor-empty">{t("wb.noChanges")}</div>
-        )}
+          ) : selected ? (
+            <EditableDiffView
+              sessionId={sessionId}
+              root={activeRoot}
+              worktreeId={worktreeId}
+              path={selected.path}
+              staged={selected.staged}
+              readOnly={effectiveReadOnly}
+              diff={diff}
+              loading={loadingDiff}
+              onRefresh={() => void refreshAll()}
+              onSendReviewComment={onSendReviewComment}
+              onError={onError}
+            />
+          ) : status ? (
+            <div className="wb-git-clean">
+              <CheckIcon size={18} />
+              <span className="wb-git-clean-title">{t("wb.noChanges")}</span>
+              {headCommit && (
+                <button type="button" className="wb-git-clean-commit" title={t("wb.commitLog")} onClick={() => showView("history")}>
+                  <span className="wb-git-clean-subject">{headCommit.subject}</span>
+                  <span className="wb-git-clean-meta">
+                    <span className="mono">{headCommit.short_sha}</span> · {headCommit.author} · {headCommit.relative_date}
+                  </span>
+                </button>
+              )}
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );

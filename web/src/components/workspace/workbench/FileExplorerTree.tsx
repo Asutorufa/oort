@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
+import { remoteRoot, workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { MoreIcon, RefreshIcon, Spinner } from "../../../brand/Icons";
@@ -698,7 +698,7 @@ export function FileExplorerTree({
                   <span className="wb-root-dot" aria-hidden="true" />
                   <span className="wb-root-label">{r.label}</span>
                 </span>
-                <span className="wb-root-meta mono">
+                <span className="wb-root-meta mono" title={remoteRoot(r) ?? undefined}>
                   {r.ssh_host ? "SSH" : r.remote_node ? "Node" : effectiveReadOnly ? t("wb.readOnly") : "root"}
                 </span>
               </button>

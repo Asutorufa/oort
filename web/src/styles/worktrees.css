@@ -123,26 +123,18 @@
 .wt-strip-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wt-strip-stats { flex: none; font-variant-numeric: tabular-nums; }
 
-.wt-foot {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
-}
-.wt-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.wt-foot-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; font-weight: 500; letter-spacing: 0.2px; }
-.wt-foot-state.ok { color: var(--ok); }
-.wt-foot-state.warn { color: var(--warn); }
-.wt-foot-dot { flex: none; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
-.wt-foot-path { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wt-foot-buttons { display: flex; align-items: center; gap: 6px; }
-.wt-foot-buttons .btn { height: 34px; border-radius: 12px; }
-.wt-merge-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
-.wt-merge-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wt-foot-buttons .btn.wt-discard-btn { color: var(--danger); }
+.wt-foot { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 8px; border-top: 1px solid var(--border-subtle); }
+.wt-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 0 4px; font-size: 11.5px; line-height: 18px; color: var(--text-muted); }
+.wt-foot-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-foot-counts { flex: none; font-variant-numeric: tabular-nums; }
+.wt-foot-gone { flex: none; color: var(--warn); }
+.wt-foot-buttons { display: flex; align-items: center; gap: 4px; }
+button.wb-bar-btn.wt-merge-btn { flex: 0 1 auto; background: var(--bg-hover); color: var(--text-primary); }
+button.wb-bar-btn.wt-merge-btn:hover:not(:disabled) { background: var(--bg-active); }
+.wt-merge-btn > span { overflow: hidden; text-overflow: ellipsis; }
+.wt-foot-buttons > :nth-child(2) { flex: none; }
+.wt-foot-buttons > .wt-discard-btn { margin-left: auto; }
+button.wb-bar-btn.wt-discard-btn:hover:not(:disabled) { color: var(--danger); }
 .wt-foot-panel {
   display: flex;
   flex-direction: column;
@@ -186,11 +178,7 @@
 .wt-foot-conflict .btn { align-self: flex-start; }
 
 @media (max-width: 640px) {
-  /* Sticky bottom actions: the primary merge on its own row, PR and discard below. */
-  .wt-foot { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
-  .wt-foot-buttons { flex-wrap: wrap; }
-  .wt-merge-btn { flex-basis: 100%; }
-  .wt-foot-buttons .btn:not(.wt-merge-btn) { flex: 1; }
+  .wt-foot { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
   .wt-strip { padding: 6px 12px; flex-wrap: wrap; row-gap: 2px; }
 }
 

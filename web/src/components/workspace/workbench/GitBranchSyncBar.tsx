@@ -13,37 +13,48 @@ import {
   ChevronDown,
   HistoryIcon,
   PlusIcon,
+  RefreshIcon,
   SearchIcon,
   Spinner,
   XIcon,
 } from "../../../brand/Icons";
 import { Popover } from "../../ui";
+import { WorktreeSwitcher } from "./WorktreeSwitcher";
 
 interface GitBranchSyncBarProps {
   sessionId: string;
   activeRoot: string;
   worktreeId?: string;
   worktrees?: GitWorktreeEntry[];
+  /** The worktree looked at, when it is not the one of the chat. */
+  inspectedWorktreeId?: string | null;
   forceReadOnly?: boolean;
   status: GitStatusResponse | null;
   onSelectWorktree?: (worktreeId: string | null) => void;
   onViewBranchHistory?: (branch: string) => void;
   onOpenSession?: (targetSessionId: string) => void;
+  refreshing: boolean;
+  /** Left out where the bar above has a reload button (phones). */
+  onRefresh?: () => void;
   onMutated: () => void;
   onError: (msg: string) => void;
   onToast: (msg: string) => void;
 }
 
+/** The bar of the Git tab: which worktree and branch, then syncing with the remote. */
 export function GitBranchSyncBar({
   sessionId,
   activeRoot,
   worktreeId,
   worktrees = [],
+  inspectedWorktreeId = null,
   forceReadOnly = false,
   status,
   onSelectWorktree,
   onViewBranchHistory,
   onOpenSession,
+  refreshing,
+  onRefresh,
   onMutated,
   onError,
   onToast,
@@ -141,12 +152,34 @@ export function GitBranchSyncBar({
     );
   };
 
+  const ahead = status?.ahead ?? 0;
+  const behind = status?.behind ?? 0;
+  const syncBtn = (action: "fetch" | "pull" | "push", label: string, done: string, count = "") => (
+    <button
+      type="button"
+      className={`wb-bar-btn ${count ? "is-due" : ""}`}
+      disabled={busy}
+      onClick={() =>
+        void runSync(
+          () => workspaceWorkbench.gitSync(sessionId, { root: activeRoot || undefined, worktree: worktreeId, action }),
+          done,
+        )
+      }
+    >
+      <span>{label}</span>
+      {count && <span className="wb-bar-count">{count}</span>}
+    </button>
+  );
+
   return (
     <div className="wb-branch-sync-bar">
+      {onSelectWorktree && (
+        <WorktreeSwitcher worktrees={worktrees} activeWorktreeId={inspectedWorktreeId} onSelectWorktree={onSelectWorktree} />
+      )}
       <button
         ref={branchBtnRef}
         type="button"
-        className="wb-btn-outline wb-branch-trigger mono"
+        className="wb-bar-btn wb-branch-trigger"
         aria-expanded={branchesOpen}
         aria-haspopup="menu"
         title={status?.branch ?? "HEAD"}
@@ -163,7 +196,7 @@ export function GitBranchSyncBar({
         open={branchesOpen}
         onClose={() => setBranchesOpen(false)}
         placement="bottom"
-        align="end"
+        align="start"
         className="wb-branch-popover"
         role="menu"
       >
@@ -298,65 +331,20 @@ export function GitBranchSyncBar({
       </Popover>
 
       <div className="wb-sync-btns">
-        <button
-          type="button"
-          className="wb-btn-outline"
-          disabled={busy}
-          onClick={() =>
-            void runSync(
-              () =>
-                workspaceWorkbench.gitSync(sessionId, {
-                  root: activeRoot || undefined,
-                  worktree: worktreeId,
-                  action: "fetch",
-                }),
-              "Fetched",
-            )
-          }
-        >
-          {t("wb.fetch")}
-        </button>
-        {!effectiveReadOnly && (
-          <>
-            <button
-              type="button"
-              className="wb-btn-outline"
-              disabled={busy}
-              onClick={() =>
-                void runSync(
-                  () =>
-                    workspaceWorkbench.gitSync(sessionId, {
-                      root: activeRoot || undefined,
-                      worktree: worktreeId,
-                      action: "pull",
-                    }),
-                  "Pulled",
-                )
-              }
-            >
-              {t("wb.pull")}
-              {status && status.behind > 0 ? ` ↓${status.behind}` : ""}
-            </button>
-            <button
-              type="button"
-              className="wb-btn-primary"
-              disabled={busy}
-              onClick={() =>
-                void runSync(
-                  () =>
-                    workspaceWorkbench.gitSync(sessionId, {
-                      root: activeRoot || undefined,
-                      worktree: worktreeId,
-                      action: "push",
-                    }),
-                  "Pushed",
-                )
-              }
-            >
-              {t("wb.push")}
-              {status && status.ahead > 0 ? ` ↑${status.ahead}` : ""}
-            </button>
-          </>
+        {syncBtn("fetch", t("wb.fetch"), "Fetched")}
+        {!effectiveReadOnly && syncBtn("pull", t("wb.pull"), "Pulled", behind > 0 ? `↓${behind}` : "")}
+        {!effectiveReadOnly && syncBtn("push", t("wb.push"), "Pushed", ahead > 0 ? `↑${ahead}` : "")}
+        {onRefresh && (
+          <button
+            type="button"
+            className="wb-bar-btn wb-bar-icon"
+            title={t("wb.reload")}
+            aria-label={t("wb.reload")}
+            disabled={refreshing}
+            onClick={onRefresh}
+          >
+            {refreshing ? <Spinner size={12} /> : <RefreshIcon size={13} />}
+          </button>
         )}
       </div>
     </div>

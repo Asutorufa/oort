@@ -10,7 +10,7 @@ interface WorktreeSwitcherProps {
   onSelectWorktree: (worktreeId: string | null) => void;
 }
 
-/** Compact worktree selector shown in the Workbench header when the repo has >= 2 worktrees. */
+/** Compact worktree selector over the file list and in the bar of the Git tab, when the repo has >= 2 worktrees. */
 export function WorktreeSwitcher({
   worktrees,
   activeWorktreeId,
@@ -34,7 +34,7 @@ export function WorktreeSwitcher({
       <button
         ref={btnRef}
         type="button"
-        className={`wb-btn-outline wb-wt-trigger mono ${isOther ? "is-other" : ""}`}
+        className={`wb-bar-btn wb-wt-trigger ${isOther ? "is-other" : ""}`}
         aria-expanded={open}
         aria-haspopup="menu"
         title={t("wb.switchWorktree")}
@@ -51,7 +51,7 @@ export function WorktreeSwitcher({
         open={open}
         onClose={() => setOpen(false)}
         placement="bottom"
-        align="end"
+        align="start"
         className="wb-wt-popover"
         role="menu"
       >

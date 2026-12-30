@@ -97,7 +97,7 @@
   /* In a bar a button is a tint of the bar: a face with a line of its own would be a box in a box. */
   [data-theme="native"] :is(#native,
     .fork-lineage-action, .goal-danger-btn, .wb-wt-banner-btn:not(.is-primary), .canvas-tool-btn, .cv-btn, .insp-action,
-    :is(.goal-bar, .ho-bar, .private-bar) .btn, :is(.wb-branch-sync-bar, .wb-find-bar, .wb-diff-bar, .wb-hunk-head) :is(.wb-btn-outline, .wb-btn-soft, .wb-btn-danger)
+    :is(.goal-bar, .ho-bar, .private-bar) .btn, :is(.wb-find-bar, .wb-diff-bar, .wb-hunk-head) :is(.wb-btn-outline, .wb-btn-soft, .wb-btn-danger)
   ) { --face: var(--bg-hover); --face-hover: var(--bg-active); --face-press: var(--bg-selected); --face-line: transparent; --face-shadow: none; }
   [data-theme="native"] :is(#native, .fork-lineage-pill.active) { background: var(--bg-active); }
   /* Several of these can be on at once, side by side: the tint tells them apart from the raised ones. */
@@ -138,8 +138,8 @@
   /* ===== segments ===== */
   [data-theme="native"] :is(#native, .segmented, .sb-group-toggle, .wb-seg, .canvas-viewports) { padding: 2px; border: 0; border-radius: 7px; background: var(--seg-track); box-shadow: none; }
   [data-theme="native"] :is(#native, .segmented button, .sb-group-toggle button) { height: 24px; min-height: 0; padding: 0 11px; border-radius: 5px; font-size: 12px; font-weight: 500; line-height: 18px; }
-  [data-theme="native"] :is(#native, .segmented-pill, .sb-group-pill, .wb-seg-pill) { border: 0; border-radius: 5px; background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); }
-  [data-theme="native"] :is(#native, .wb-seg button.active:not(:has(.wb-seg-pill)), .cv-seg-btn[aria-pressed="true"]) { border-radius: 5px; background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); }
+  [data-theme="native"] :is(#native, .segmented-pill, .sb-group-pill) { border: 0; border-radius: 5px; background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); }
+  [data-theme="native"] :is(#native, .wb-seg button.active, .cv-seg-btn[aria-pressed="true"]) { border-radius: 5px; background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); }
 
   [data-theme="native"] :is(#native, .canvas-vp-btn).on { background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); font-weight: 500; }
   [data-theme="native"] :is(#native, .canvas-kind-badge) { border-radius: 5px; font-weight: 500; letter-spacing: 0; }

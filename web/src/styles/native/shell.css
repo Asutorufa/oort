@@ -94,7 +94,7 @@
   [data-theme="native"] .chat-top { height: var(--bar, 44px); gap: 8px; padding-inline: 14px 10px; }
   [data-theme="native"] .chat-title { padding-block: 0; font-size: 13px; line-height: 20px; }
   [data-theme="native"] :is(.inspector-head, .canvas-head, .wb-header) { min-height: var(--bar, 44px); }
-  [data-theme="native"] :is(.canvas-head, .wb-header:not(:has(.wb-branch-sync-bar))) { height: var(--bar, 44px); box-sizing: border-box; }
+  [data-theme="native"] :is(.canvas-head, .wb-header) { height: var(--bar, 44px); box-sizing: border-box; }
   [data-theme="native"] :is(.inspector-head, .canvas-head) { height: var(--bar, 44px); }
   :root[data-theme="native"] :is(.lib-nav-head, .lib-list-top, .lib-stage-bar) { height: var(--bar); }
   :root[data-theme="native"] :is(.lib-title-inline, .canvas-head-title h3, .canvas-head .canvas-select) { font-size: 13px; letter-spacing: 0; }

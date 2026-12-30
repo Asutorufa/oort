@@ -102,6 +102,7 @@ export function CompareFileDiffView({
   worktreeId,
   baseRef,
   activeFile,
+  hasFiles,
   onError,
 }: {
   sessionId: string;
@@ -109,6 +110,8 @@ export function CompareFileDiffView({
   worktreeId?: string;
   baseRef: string;
   activeFile: GitCommitFile | null;
+  /** Without files the list says so; this side stays empty. */
+  hasFiles: boolean;
   onError: (msg: string) => void;
 }) {
   const t = useT();
@@ -145,19 +148,16 @@ export function CompareFileDiffView({
   }, [sessionId, root, worktreeId, baseRef, activeFile, onError]);
 
   if (!activeFile) {
-    return <div className="wb-editor-empty">{t("wb.clickFileForDiff")}</div>;
+    return hasFiles ? <div className="wb-editor-empty">{t("wb.clickFileForDiff")}</div> : null;
   }
 
   return (
-    <div className="wb-diff-view">
+    <div className="wb-diff-pane">
       <div className="wb-diff-bar">
-        <div className="wb-diff-bar-left">
-          <span className="wb-diff-path mono" title={activeFile.path}>
-            {activeFile.orig_path ? `${activeFile.orig_path} → ${activeFile.path}` : activeFile.path}
-          </span>
-          <span className="wb-pill mono">vs. {baseRef}</span>
-        </div>
-        <div className="wb-diff-bar-right">
+        <span className="wb-diff-title mono" title={activeFile.path}>
+          {activeFile.orig_path ? `${activeFile.orig_path} → ${activeFile.path}` : activeFile.path} · vs. {baseRef}
+        </span>
+        <div className="wb-diff-controls">
           <DiffModeToggle
             value={viewMode}
             onChange={setViewMode}
@@ -166,7 +166,7 @@ export function CompareFileDiffView({
           />
         </div>
       </div>
-      <div className="wb-diff-body">
+      <div className="wb-diff-scroll">
         {loading ? (
           <div className="wb-editor-empty">
             <Spinner size={16} />
@@ -179,7 +179,7 @@ export function CompareFileDiffView({
           diff.hunks.map((hunk) => (
             <div key={hunk.index} className="wb-hunk">
               <div className="wb-hunk-head">
-                <span className="wb-hunk-header mono">{hunk.header}</span>
+                <span className="wb-hunk-hdr mono">{hunk.header}</span>
               </div>
               <DiffHunkLines hunk={hunk} viewMode={viewMode} path={activeFile.path} />
             </div>
