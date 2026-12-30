@@ -16,6 +16,7 @@ use crate::api::{
 };
 use crate::config::SessionConfig;
 use oort_agent::Lineage;
+use oort_workbench::NamedLocalRoot;
 
 use super::{SessionManager, session_settings};
 
@@ -525,7 +526,8 @@ impl SessionManager {
         if roots.len() == 1 {
             roots[0].alias.clear();
         }
-        let (remote, local): (Vec<_>, Vec<_>) = roots.into_iter().partition(|r| r.ssh.is_some());
+        let (remote, local): (Vec<_>, Vec<_>) =
+            roots.into_iter().partition(NamedLocalRoot::is_remote);
         let mut out = if !local.is_empty() {
             let q = query.to_string();
             tokio::task::spawn_blocking(move || {

@@ -28,14 +28,6 @@ pub struct CodexListedThread {
     pub updated_at: Option<String>,
 }
 
-fn probe_cwd(rec: &AcpAgentRecord) -> String {
-    crate::acp::config::working_dir(rec, None).unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "/".into())
-    })
-}
-
 /// Connects to a `codex app-server` agent, runs `initialize` + `model/list` + `account/read`,
 /// and returns a standard [`ProbeReport`] compatible with Oort's existing Settings UI.
 pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
@@ -45,7 +37,7 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         capabilities: json!({}),
         ..Default::default()
     };
-    let cwd = probe_cwd(rec);
+    let cwd = crate::acp::config::start_dir(m.registry(), rec, None).await;
     let spec = match process_spec(m.registry(), rec, Some(&cwd), vec![]).await {
         Ok(s) => s,
         Err(e) => {
@@ -126,9 +118,7 @@ pub async fn list_threads(
     rec: &AcpAgentRecord,
     cwd_filter: Option<&str>,
 ) -> Result<Vec<CodexListedThread>, ApiError> {
-    let cwd = cwd_filter
-        .map(ToString::to_string)
-        .unwrap_or_else(|| probe_cwd(rec));
+    let cwd = crate::acp::config::start_dir(registry, rec, cwd_filter).await;
     let spec = process_spec(registry, rec, Some(&cwd), vec![]).await?;
     let timeout = Duration::from_secs(rec.options.startup_timeout_secs);
     let connected = oort_codex_app_server::connect(&spec, timeout)
@@ -294,7 +284,7 @@ pub async fn import_thread(
 
 /// Calls `account/logout` on a `codex app-server` agent.
 pub async fn logout(registry: &Registry, rec: &AcpAgentRecord) -> Result<(), ApiError> {
-    let cwd = probe_cwd(rec);
+    let cwd = crate::acp::config::start_dir(registry, rec, None).await;
     let spec = process_spec(registry, rec, Some(&cwd), vec![]).await?;
     let timeout = Duration::from_secs(rec.options.startup_timeout_secs);
     let connected = oort_codex_app_server::connect(&spec, timeout)

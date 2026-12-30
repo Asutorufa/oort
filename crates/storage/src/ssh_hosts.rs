@@ -53,7 +53,8 @@ pub trait SshHostStore: Send + Sync {
     async fn update_ssh_host(&self, id: &str, input: SshHostInput) -> Result<SshHost, StoreError>;
     /// Fails with `Conflict` while a project root still uses the host.
     async fn delete_ssh_host(&self, id: &str) -> Result<(), StoreError>;
-    /// Binds (or unbinds) a standalone session's `workspace_root` to a host.
+    /// Binds a standalone session's `workspace_root` to a host (instead of a remote node), or
+    /// unbinds it.
     async fn set_session_ssh_host(
         &self,
         session_id: &str,
@@ -150,12 +151,15 @@ impl SshHostStore for SqliteSessionStore {
         session_id: &str,
         ssh_host_id: Option<&str>,
     ) -> Result<(), StoreError> {
-        let done = sqlx::query("UPDATE sessions SET workspace_ssh_host_id = ? WHERE id = ?")
-            .bind(ssh_host_id)
-            .bind(session_id)
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)?;
+        let done = sqlx::query(
+            "UPDATE sessions SET workspace_ssh_host_id = ?1, remote_node_id = \
+             CASE WHEN ?1 IS NULL THEN remote_node_id END WHERE id = ?2",
+        )
+        .bind(ssh_host_id)
+        .bind(session_id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 }
@@ -203,6 +207,7 @@ mod tests {
                 read_only: false,
                 sort_order: None,
                 ssh_host_id: Some(h.id.clone()),
+                remote_node_id: None,
                 instructions_enabled: None,
             }],
             ..Default::default()

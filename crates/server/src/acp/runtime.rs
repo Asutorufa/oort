@@ -106,11 +106,7 @@ impl ExternalConnector for AcpConnector {
         has_history: bool,
         bridge_ctx: BridgeSessionContext,
     ) -> Result<(LiveConn, bool), ApiError> {
-        let cwd = super::config::working_dir(rec, cwd).unwrap_or_else(|| {
-            std::env::current_dir()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| "/".into())
-        });
+        let cwd = super::config::start_dir(registry, rec, cwd).await;
         let spec = super::config::transport_spec(registry, rec, Some(&cwd)).await?;
         let mut connected = oort_acp::connect_with(
             &spec,
@@ -123,12 +119,8 @@ impl ExternalConnector for AcpConnector {
         let mut mcp =
             super::config::forwarded_mcp(registry, rec, caps.mcp_capabilities.http).await?;
         if rec.options.expose_oort_internal_mcp {
-            // An SSH agent with a reverse tunnel reaches Oort through its own loopback.
             let reverse = super::config::reverse_port(registry, rec);
-            let base = match reverse {
-                Some(port) => format!("http://127.0.0.1:{port}"),
-                None => registry.loopback_url.clone(),
-            };
+            let base = super::config::bridge_base(registry, rec);
             let grant = BridgeGrant::from_options(
                 session_id,
                 bridge_ctx.project_id.clone(),

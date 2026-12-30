@@ -147,13 +147,13 @@ pub fn list_workspace_files(
     Ok(matches)
 }
 
-/// Lists files of a remote SSH root matching `query` (paths prefixed with a non-empty alias).
+/// Lists files of a remote root matching `query` (paths prefixed with a non-empty alias).
 pub async fn list_remote_root_files(
     root: &NamedLocalRoot,
     query: &str,
     limit: usize,
 ) -> Vec<WorkspaceFileEntry> {
-    let Some(backend) = &root.ssh else {
+    let Some(backend) = &root.remote else {
         return Vec::new();
     };
     let needle = query.trim().trim_start_matches('@').to_ascii_lowercase();
@@ -634,7 +634,7 @@ pub async fn render_mentions_multi_root_with_sessions(
                 })?;
             (primary, unprefixed)
         };
-        let (total, bytes) = match &target_root.ssh {
+        let (total, bytes) = match &target_root.remote {
             Some(remote) => remote
                 .read_bytes(rel_inside)
                 .await

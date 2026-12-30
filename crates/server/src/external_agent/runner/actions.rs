@@ -126,6 +126,7 @@ impl Runner {
             sandbox_driver: oort_tools::sandboxing::driver_name(prepared.as_ref()),
             output_byte_limit: req.output_byte_limit.map(|n| n as usize),
             origin: oort_tools::CommandOrigin::Acp,
+            remote: None,
         };
         match self.terminals.spawn_command(spec) {
             Ok(term) => {

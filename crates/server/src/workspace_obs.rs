@@ -13,7 +13,7 @@ use axum::extract::{Json, Path as AxumPath, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use futures_util::{Stream, StreamExt};
-use oort_tools::{BgTaskRead, BgTaskSummary, WorkspaceBackend};
+use oort_tools::{BgTaskRead, BgTaskSummary};
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 use tokio::process::Command;
@@ -213,6 +213,9 @@ pub struct WorkspaceRootChanges {
     /// SSH host of a remote root (#100).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_host: Option<String>,
+    /// Remote node, likewise (#322).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_node: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     /// The commit the changes are compared with (a worktree's base, #106; else `HEAD`).
@@ -230,6 +233,9 @@ pub struct WorkspaceChangesResponse {
     /// SSH host of a single-root remote session (#100).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_host: Option<String>,
+    /// Remote node, likewise (#322).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_node: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     /// Abbreviated worktree base commit the diff is relative to (#106).
@@ -265,10 +271,10 @@ pub(crate) async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::
     tokio::time::timeout(GIT_TIMEOUT, fut).await.ok()?.ok()
 }
 
-/// `git <args>` in a root: locally, or over SSH for remote roots.
+/// `git <args>` in a root: locally, or on the machine of a remote root.
 pub(crate) async fn git_for(root: &NamedLocalRoot, args: &[&str]) -> Option<std::process::Output> {
-    match &root.ssh {
-        Some(remote) => remote.git(args).await,
+    match &root.remote {
+        Some(remote) => remote.git(args, None, GIT_TIMEOUT).await,
         None => run_git(&root.path, args).await,
     }
 }
@@ -316,7 +322,7 @@ fn worktree_base<'a>(lineage: &'a oort_agent::Lineage, root: &NamedLocalRoot) ->
     lineage
         .worktree
         .as_ref()
-        .filter(|w| root.ssh.is_none() && root.path == Path::new(&w.path))
+        .filter(|w| !root.is_remote() && root.path == Path::new(&w.path))
         .map(|w| w.base_commit.as_str())
 }
 
@@ -403,6 +409,7 @@ pub(crate) async fn inspect_root_git(
         read_only: root.read_only,
         is_git_repo,
         ssh_host: root.ssh_host(),
+        remote_node: root.remote_node(),
         branch,
         base: base.map(short_sha),
         insertions: 0,
@@ -433,6 +440,7 @@ pub(crate) async fn inspect_root_git(
             read_only: root.read_only,
             is_git_repo: true,
             ssh_host: root.ssh_host(),
+            remote_node: root.remote_node(),
             branch,
             base: Some(short_sha(base)),
             insertions,
@@ -511,6 +519,7 @@ pub(crate) async fn inspect_root_git(
         read_only: root.read_only,
         is_git_repo: true,
         ssh_host: root.ssh_host(),
+        remote_node: root.remote_node(),
         branch,
         base: None,
         insertions: total_ins,
@@ -568,6 +577,7 @@ async fn list_changes(
             has_workspace: false,
             is_git_repo: false,
             ssh_host: None,
+            remote_node: None,
             branch: None,
             base: None,
             files: Vec::new(),
@@ -604,13 +614,12 @@ async fn list_changes(
     }
 
     let include_roots = multi || root_results.iter().any(|r| !r.alias.is_empty());
-    let ssh_host = (local_roots.len() == 1)
-        .then(|| local_roots[0].ssh_host())
-        .flatten();
+    let only = (local_roots.len() == 1).then(|| &local_roots[0]);
     Ok(Json(WorkspaceChangesResponse {
         has_workspace: true,
         is_git_repo,
-        ssh_host,
+        ssh_host: only.and_then(NamedLocalRoot::ssh_host),
+        remote_node: only.and_then(NamedLocalRoot::remote_node),
         branch: primary_branch,
         base: root_results.iter().find_map(|r| r.base.clone()),
         files: flat_files,
@@ -646,7 +655,7 @@ async fn file_diff(
     };
 
     if diff_text.trim().is_empty() {
-        let untracked = match &target.ssh {
+        let untracked = match &target.remote {
             Some(remote) => remote.read_bytes(rel_str).await.ok().map(|(_, b)| b),
             None => match root.join(&rel).canonicalize() {
                 Ok(canon) if canon.starts_with(&root) && canon.is_file() => {
@@ -744,7 +753,7 @@ async fn read_workspace_file(
     let local_roots = mgr.session_local_roots(&id).await?;
     let (target, rel_str) = resolve_session_root(&local_roots, q.root.as_deref(), &q.path)?;
     let rel = validate_rel_path(rel_str)?;
-    if let Some(remote) = &target.ssh {
+    if let Some(remote) = &target.remote {
         let (size, bytes) = remote
             .read_bytes(rel_str)
             .await
@@ -832,9 +841,9 @@ async fn write_workspace_file(
             MAX_WORKSPACE_WRITE_BYTES / (1024 * 1024)
         )));
     }
-    if let Some(remote) = &target.ssh {
+    if let Some(remote) = &target.remote {
         remote
-            .write_file(rel_str, Some(&req.content), None, None, false)
+            .write_bytes(rel_str, req.content.as_bytes())
             .await
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
         return Ok(Json(WorkspaceFileWriteResponse {

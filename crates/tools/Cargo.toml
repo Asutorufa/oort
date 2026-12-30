@@ -10,7 +10,9 @@ description = "oort builtin tools: self-config, plan/ask, memory, utilities, loc
 oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
 oort-mcp = { path = "../mcp" }
+oort-node-proto = { path = "../node-proto", features = ["client"] }
 oort-sandbox = { path = "../sandbox" }
+oort-workspace-fs = { path = "../workspace-fs" }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 libc = "0.2"
@@ -25,8 +27,6 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
-ignore = "0.4"
-globset = "0.4"
 
 [dev-dependencies]
 oort-agent = { path = "../agent", features = ["testing"] }

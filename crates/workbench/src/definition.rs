@@ -12,7 +12,7 @@ use oort_lsp::LspNav;
 
 use super::definition_heuristic::{
     build_definition_regex, dedup_locations, is_searchable_symbol, resolve_import_target,
-    search_local_definitions, search_ssh_definitions, symbol_col, trim_preview,
+    search_local_definitions, search_remote_definitions, symbol_col, trim_preview,
 };
 use super::lsp_target::{DefinitionLocation, DefinitionResponse, NavRequest, NavTarget};
 use super::navigation::query_lsp;
@@ -107,8 +107,8 @@ pub async fn resolve_definition(
 
     // 3b. Workspace-wide definition search if not found in the current file.
     if locations.is_empty() {
-        if root.ssh.is_some() {
-            locations = search_ssh_definitions(root, symbol, ext, &rel_unix).await;
+        if root.is_remote() {
+            locations = search_remote_definitions(root, symbol, ext, &rel_unix).await;
         } else if let Ok(canon_root) = root.path.canonicalize() {
             let root_alias = root.alias.clone();
             let sym_owned = symbol.to_string();

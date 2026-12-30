@@ -1,0 +1,24 @@
+[package]
+name = "oort-node-proto"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Wire protocol between oort-server and reverse-connected oort-node agents"
+
+[features]
+default = []
+# Async multiplexer over one connection and the server's handle to a node. The protocol types
+# themselves stay free of a runtime (FFI, mobile clients).
+client = ["dep:tokio", "dep:tokio-util"]
+
+[dependencies]
+bytes = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "sync", "time"], optional = true }
+tokio-util = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

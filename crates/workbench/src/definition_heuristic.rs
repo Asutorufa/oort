@@ -416,13 +416,13 @@ pub(crate) fn search_local_definitions(
     scored.into_iter().map(|(_, _, loc)| loc).collect()
 }
 
-pub(crate) async fn search_ssh_definitions(
+pub(crate) async fn search_remote_definitions(
     root: &NamedLocalRoot,
     symbol: &str,
     ext: &str,
     cur_rel_unix: &str,
 ) -> Vec<DefinitionLocation> {
-    // Use `git grep -n -E` over the existing SSH transport (fast, respects .gitignore).
+    // Use `git grep -n -E` on the remote machine (fast, respects .gitignore).
     let pattern = definition_pattern_str(symbol, ext)
         .replace("(?m)", "")
         .replace(r"\b", "");

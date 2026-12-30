@@ -72,7 +72,7 @@ async fn create_agent(
     State(m): State<AppState>,
     Json(input): Json<AcpAgentInput>,
 ) -> Result<(StatusCode, Json<AcpAgentRecord>), ApiError> {
-    let input = resolve_ssh_host(&m, config::clean(input)?).await?;
+    let input = resolve_host(&m, config::clean(input)?).await?;
     let rec = m.registry().acp_agents.create_acp_agent(input).await?;
     Ok((StatusCode::CREATED, Json(config::masked(rec))))
 }
@@ -84,7 +84,7 @@ async fn update_agent(
 ) -> ApiResult<AcpAgentRecord> {
     let current = m.registry().acp_agents.get_acp_agent(&id).await?;
     let input = config::merge_secrets(&current, input);
-    let input = resolve_ssh_host(&m, config::clean(input)?).await?;
+    let input = resolve_host(&m, config::clean(input)?).await?;
     let rec = m.registry().acp_agents.update_acp_agent(&id, input).await?;
     Ok(Json(config::masked(rec)))
 }
@@ -97,8 +97,9 @@ async fn delete_agent(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `ssh_host_id` may name the host instead of giving its id (as imported configs tend to).
-async fn resolve_ssh_host(
+/// `ssh_host_id` and `remote_node_id` may be a name instead of an id (as imported configs tend
+/// to have).
+async fn resolve_host(
     m: &SessionManager,
     mut input: AcpAgentInput,
 ) -> Result<AcpAgentInput, ApiError> {
@@ -111,6 +112,15 @@ async fn resolve_ssh_host(
                 .ok_or_else(|| ApiError::BadRequest(format!("unknown SSH host `{ssh_host_id}`")))?;
             *ssh_host_id = host.id.clone();
         }
+    }
+    if let AcpTransport::Node { remote_node_id, .. } = &mut input.transport {
+        *remote_node_id = m
+            .registry()
+            .nodes
+            .find(remote_node_id.trim())
+            .await?
+            .id
+            .clone();
     }
     Ok(input)
 }
@@ -175,11 +185,7 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         capabilities: json!({}),
         ..Default::default()
     };
-    let cwd = config::working_dir(rec, None).unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "/".into())
-    });
+    let cwd = config::start_dir(m.registry(), rec, None).await;
     let spec = match config::transport_spec(m.registry(), rec, Some(&cwd)).await {
         Ok(s) => s,
         Err(e) => {
@@ -340,7 +346,7 @@ async fn test_draft(
         let current = m.registry().acp_agents.get_acp_agent(id).await?;
         input = config::merge_secrets(&current, input);
     }
-    let input = resolve_ssh_host(&m, config::clean(input)?).await?;
+    let input = resolve_host(&m, config::clean(input)?).await?;
     Ok(Json(probe(&m, &draft_record(input)).await))
 }
 
@@ -401,7 +407,7 @@ async fn import_agents(
     let mut inputs = Vec::with_capacity(map.len());
     for (key, v) in map {
         let input = config::clean(import_entry(&key, v)?)?;
-        inputs.push(resolve_ssh_host(&m, input).await?);
+        inputs.push(resolve_host(&m, input).await?);
     }
     let existing = m.registry().acp_agents.list_acp_agents().await?;
     let mut result = ImportResult {

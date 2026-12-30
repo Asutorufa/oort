@@ -14,6 +14,7 @@ name = "oort-codex-app-server-mock"
 path = "src/bin/oort-codex-app-server-mock/main.rs"
 
 [dependencies]
+oort-node-proto = { path = "../node-proto", features = ["client"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

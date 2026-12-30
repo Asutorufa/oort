@@ -84,6 +84,9 @@ pub struct CreateSessionRequest {
     /// SSH host of `workspace_root` (#100): the path is then a directory on that host.
     #[serde(default)]
     pub workspace_ssh_host_id: Option<String>,
+    /// Remote node of `workspace_root` (#322), instead of an SSH host.
+    #[serde(default)]
+    pub remote_node_id: Option<String>,
     /// Optional first-class Project ID (#62): binds multi-root workspace, defaults, and instructions.
     #[serde(default)]
     pub project_id: Option<String>,
@@ -179,6 +182,9 @@ pub struct PatchSessionRequest {
     /// SSH host of `workspace_root` (`""` = local, #100).
     #[serde(default)]
     pub workspace_ssh_host_id: Option<String>,
+    /// Remote node of `workspace_root` (`""` = local, #322).
+    #[serde(default)]
+    pub remote_node_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

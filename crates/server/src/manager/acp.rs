@@ -6,12 +6,13 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, Phase, StoredSession, TitleSource};
-use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ExternalAgentProtocol};
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, AcpTransport, ExternalAgentProtocol};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::{ActiveSession, SessionManager, canonical_workspace, remote_workspace_path};
+use super::workspace::AgentWorkspace;
+use super::{ActiveSession, SessionManager};
 use crate::api::{ApiError, CreateSessionRequest, Envelope, LoopError};
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
@@ -164,33 +165,11 @@ impl SessionManager {
             Some(p) => self.registry.named_roots_for_project(p).await,
             None => Vec::new(),
         };
-        let requested_ssh = nonempty(req.workspace_ssh_host_id.clone());
-        // The agent works in one directory: the Project's primary local root, or the folder.
-        let (workspace_root, workspace_ssh_host_id, root_alias) = if !project_roots.is_empty() {
-            let primary = project_roots
-                .iter()
-                .filter(|r| r.ssh.is_none())
-                .find(|r| r.is_primary)
-                .or_else(|| project_roots.iter().find(|r| r.ssh.is_none()));
-            (
-                primary.map(|r| r.path.display().to_string()),
-                None,
-                primary.map(|r| r.alias.clone()).unwrap_or_default(),
-            )
-        } else {
-            match (nonempty(req.workspace_root.clone()), &requested_ssh) {
-                (Some(root), Some(host)) => {
-                    self.registry.ssh_target(host).await?;
-                    (
-                        Some(remote_workspace_path(&root)?),
-                        Some(host.clone()),
-                        String::new(),
-                    )
-                }
-                (Some(root), None) => (Some(canonical_workspace(&root)?), None, String::new()),
-                (None, _) => (None, None, String::new()),
-            }
-        };
+        let AgentWorkspace {
+            path: workspace_root,
+            alias: root_alias,
+            place,
+        } = self.agent_workspace(&agent, &req, &project_roots).await?;
         let session_id = crate::new_id();
         let worktree = match req.isolation.as_deref().map(str::trim) {
             // A takeover (#200) works on in the source's worktree.
@@ -198,7 +177,7 @@ impl SessionManager {
             Some("worktree") => {
                 let source = workspace_root
                     .clone()
-                    .filter(|_| workspace_ssh_host_id.is_none())
+                    .filter(|_| place.is_local())
                     .ok_or_else(|| {
                         ApiError::BadRequest(
                             "worktree isolation needs a local workspace folder".into(),
@@ -229,7 +208,8 @@ impl SessionManager {
         };
         let mut lineage = Lineage {
             workspace_root: workspace_root.clone(),
-            workspace_ssh_host_id: workspace_ssh_host_id.clone(),
+            workspace_ssh_host_id: place.ssh_host_id(),
+            remote_node_id: place.remote_node_id(),
             project_id: project.as_ref().map(|p| p.id.clone()),
             worktree,
             kind: nonempty(req.kind.clone()).unwrap_or_else(|| "chat".into()),
@@ -243,7 +223,7 @@ impl SessionManager {
         let mut roots = if project_roots.is_empty() {
             workspace_root
                 .iter()
-                .filter(|_| workspace_ssh_host_id.is_none())
+                .filter(|_| place.is_local())
                 .map(|r| {
                     oort_workbench::NamedLocalRoot::local(String::new(), r.into(), true, false)
                 })
@@ -366,7 +346,8 @@ impl SessionManager {
             return Err(e.into());
         }
         *created_worktree = None;
-        if let (Some(root), None) = (&req.workspace_root, &workspace_ssh_host_id)
+        if let Some(root) = &req.workspace_root
+            && place.is_local()
             && !root.trim().is_empty()
         {
             crate::fs_api::remember(&self.registry.workspaces, root).await;
@@ -395,12 +376,8 @@ impl SessionManager {
         if wanted.is_empty() {
             return Err(ApiError::BadRequest("`acp_session_id` is required".into()));
         }
-        let cwd = req
-            .cwd
-            .clone()
-            .filter(|c| !c.trim().is_empty())
-            .or_else(|| crate::acp::config::working_dir(&rec, None))
-            .unwrap_or_else(|| "/".into());
+        let wanted_cwd = req.cwd.as_deref().filter(|c| !c.trim().is_empty());
+        let cwd = crate::acp::config::start_dir(&self.registry, &rec, wanted_cwd).await;
         let (sid, history) = if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
             crate::codex_app_server::discovery::import_thread(
                 &self.registry,
@@ -451,22 +428,18 @@ impl SessionManager {
             client.shutdown().await;
             result?
         };
-        let (workspace_root, workspace_ssh_host_id) = match &rec.transport {
-            oort_storage::acp::AcpTransport::Ssh { ssh_host_id, .. } => {
-                (Some(cwd.clone()), Some(ssh_host_id.clone()))
-            }
-            oort_storage::acp::AcpTransport::Stdio { .. }
-                if std::path::Path::new(&cwd).is_dir() =>
-            {
-                (Some(cwd.clone()), None)
-            }
-            _ => (None, None),
+        let (workspace_ssh_host_id, remote_node_id, known) = match &rec.transport {
+            AcpTransport::Ssh { ssh_host_id, .. } => (Some(ssh_host_id.clone()), None, true),
+            AcpTransport::Node { remote_node_id, .. } => (None, Some(remote_node_id.clone()), true),
+            AcpTransport::Stdio { .. } => (None, None, std::path::Path::new(&cwd).is_dir()),
+            _ => (None, None, false),
         };
         let create = CreateSessionRequest {
             acp_agent_id: Some(rec.id.clone()),
             title: req.title.clone().filter(|t| !t.trim().is_empty()),
-            workspace_root,
+            workspace_root: known.then(|| cwd.clone()),
             workspace_ssh_host_id,
+            remote_node_id,
             ..Default::default()
         };
         let mut worktree = None;
@@ -497,11 +470,8 @@ impl SessionManager {
             ApiError::Conflict("the agent has not opened this session yet; nothing to fork".into())
         })?;
         let rec = self.registry.acp_agents.get_acp_agent(&agent_id).await?;
-        let cwd = crate::acp::config::working_dir(
-            &rec,
-            crate::registry::effective_workspace_root(lineage).as_deref(),
-        )
-        .unwrap_or_else(|| "/".into());
+        let root = crate::registry::effective_workspace_root(lineage);
+        let cwd = crate::acp::config::start_dir(&self.registry, &rec, root.as_deref()).await;
         let unsupported = || {
             ApiError::Conflict(format!(
                 "ACP agent `{}` does not support session/fork",

@@ -19,7 +19,7 @@ use crate::protocol::{
     ThreadReadParams, ThreadResponse, ThreadResumeParams, ThreadStartParams, TurnInterruptParams,
     TurnResponse, TurnStartParams, TurnSteerParams, TurnSteerResult,
 };
-use crate::transport::{self, ProcessSpec, SpawnedProcess};
+use crate::transport::{self, LaunchSpec, Running, SpawnedProcess};
 
 /// Maximum retries on `-32001` ("Server overloaded; retry later.").
 const MAX_OVERLOAD_RETRIES: u32 = 4;
@@ -93,14 +93,18 @@ struct ClientInner {
     pending: Mutex<PendingMap>,
     closed: CancellationToken,
     stderr_buf: Arc<Mutex<VecDeque<String>>>,
-    child: tokio::sync::Mutex<Option<tokio::process::Child>>,
+    process: tokio::sync::Mutex<Option<Running>>,
 }
 
 /// Spawns `spec`, performs the `initialize` + `initialized` handshake, and returns a live
 /// [`ConnectedCodex`].
-pub async fn connect(spec: &ProcessSpec, timeout: Duration) -> Result<ConnectedCodex, CodexError> {
+pub async fn connect(spec: &LaunchSpec, timeout: Duration) -> Result<ConnectedCodex, CodexError> {
     let started = Instant::now();
-    let spawned = SpawnedProcess::spawn(spec)?;
+    let spawned = tokio::time::timeout(timeout, SpawnedProcess::launch(spec))
+        .await
+        .map_err(|_| CodexError::Timeout {
+            operation: "start".into(),
+        })??;
     let (client, events) = CodexClient::from_spawned(spawned);
     let init_params = InitializeParams {
         client_info: ClientInfo {
@@ -149,7 +153,7 @@ pub async fn connect(spec: &ProcessSpec, timeout: Duration) -> Result<ConnectedC
 impl CodexClient {
     fn from_spawned(spawned: SpawnedProcess) -> (Self, mpsc::Receiver<CodexEvent>) {
         let SpawnedProcess {
-            child,
+            process,
             mut stdin,
             stdout,
             stderr_buf,
@@ -163,7 +167,7 @@ impl CodexClient {
             pending: Mutex::new(BTreeMap::new()),
             closed: closed.clone(),
             stderr_buf,
-            child: tokio::sync::Mutex::new(Some(child)),
+            process: tokio::sync::Mutex::new(Some(process)),
         });
 
         // Writer task: sends newline-delimited JSON frames to child stdin.
@@ -521,10 +525,9 @@ impl CodexClient {
     /// Terminates the child process and marks the client closed.
     pub async fn shutdown(&self) {
         self.inner.closed.cancel();
-        let child = self.inner.child.lock().await.take();
-        if let Some(mut c) = child {
-            let _ = c.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(2), c.wait()).await;
+        let process = self.inner.process.lock().await.take();
+        if let Some(p) = process {
+            p.stop().await;
         }
     }
 }

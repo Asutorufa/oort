@@ -3,8 +3,11 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use std::time::Duration;
+
+use oort_node_proto::client::{StdioSpec, StreamHandle};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
+use tokio::process::{Child, Command};
 
 use crate::error::CodexError;
 
@@ -21,15 +24,101 @@ pub struct ProcessSpec {
     pub cwd: Option<PathBuf>,
 }
 
+/// Where `codex app-server` runs.
+#[derive(Debug, Clone)]
+pub enum LaunchSpec {
+    Process(ProcessSpec),
+    /// On a reverse-connected remote node.
+    Node(StdioSpec),
+}
+
+impl From<ProcessSpec> for LaunchSpec {
+    fn from(p: ProcessSpec) -> Self {
+        Self::Process(p)
+    }
+}
+
+impl LaunchSpec {
+    pub fn args_mut(&mut self) -> &mut Vec<String> {
+        match self {
+            Self::Process(p) => &mut p.args,
+            Self::Node(p) => &mut p.args,
+        }
+    }
+
+    pub fn env_mut(&mut self) -> &mut BTreeMap<String, String> {
+        match self {
+            Self::Process(p) => &mut p.env,
+            Self::Node(p) => &mut p.env,
+        }
+    }
+}
+
+/// The running process. Dropping it kills the process.
+pub enum Running {
+    Child(Child),
+    Node(StreamHandle),
+}
+
+impl Running {
+    pub async fn stop(self) {
+        const GRACE: Duration = Duration::from_secs(2);
+        match self {
+            Self::Child(mut c) => {
+                let _ = c.start_kill();
+                let _ = tokio::time::timeout(GRACE, c.wait()).await;
+            }
+            Self::Node(s) => s.stop(GRACE).await,
+        }
+    }
+}
+
 /// Spawned stdio process with drained stderr ring buffer.
 pub struct SpawnedProcess {
-    pub child: Child,
-    pub stdin: ChildStdin,
-    pub stdout: ChildStdout,
+    pub process: Running,
+    pub stdin: Box<dyn AsyncWrite + Send + Unpin>,
+    pub stdout: Box<dyn AsyncRead + Send + Unpin>,
     pub stderr_buf: Arc<Mutex<VecDeque<String>>>,
 }
 
+/// Keeps the last lines of `stderr`.
+fn collect(stderr: impl AsyncRead + Send + Unpin + 'static) -> Arc<Mutex<VecDeque<String>>> {
+    let kept = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_CAP)));
+    let buf = Arc::clone(&kept);
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = reader.next_line().await {
+            let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.len() >= STDERR_CAP {
+                guard.pop_front();
+            }
+            guard.push_back(line);
+        }
+    });
+    kept
+}
+
 impl SpawnedProcess {
+    pub async fn launch(spec: &LaunchSpec) -> Result<Self, CodexError> {
+        match spec {
+            LaunchSpec::Process(p) => Self::spawn(p),
+            LaunchSpec::Node(p) => Self::on_node(p).await,
+        }
+    }
+
+    async fn on_node(spec: &StdioSpec) -> Result<Self, CodexError> {
+        let mut stream = spec.spawn().await.map_err(|e| CodexError::Spawn {
+            command: spec.command.clone(),
+            source: e.into(),
+        })?;
+        Ok(Self {
+            stdin: Box::new(stream.take_stdin().into_async_write()),
+            stdout: Box::new(stream.take_stdout()),
+            stderr_buf: collect(stream.take_stderr()),
+            process: Running::Node(stream),
+        })
+    }
+
     pub fn spawn(spec: &ProcessSpec) -> Result<Self, CodexError> {
         let mut cmd = Command::new(&spec.command);
         cmd.args(&spec.args)
@@ -61,26 +150,15 @@ impl SpawnedProcess {
             .stdout
             .take()
             .ok_or_else(|| CodexError::Protocol("child stdout pipe unavailable".into()))?;
-        let stderr = child.stderr.take();
-        let stderr_buf = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_CAP)));
-        if let Some(stderr) = stderr {
-            let buf = Arc::clone(&stderr_buf);
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
-                    if guard.len() >= STDERR_CAP {
-                        guard.pop_front();
-                    }
-                    guard.push_back(line);
-                }
-            });
-        }
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| CodexError::Protocol("child stderr pipe unavailable".into()))?;
         Ok(Self {
-            child,
-            stdin,
-            stdout,
-            stderr_buf,
+            process: Running::Child(child),
+            stdin: Box::new(stdin),
+            stdout: Box::new(stdout),
+            stderr_buf: collect(stderr),
         })
     }
 }

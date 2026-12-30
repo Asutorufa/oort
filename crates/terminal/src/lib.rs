@@ -1,7 +1,8 @@
 //! Interactive PTY terminals and managed Command PTYs (#107, #127).
 //!
 //! `TerminalManager` unifies three PTY origins under one lifecycle:
-//! - `"shell"`: user-opened login shell (local PTY or `ssh -tt`). Unlocked by default.
+//! - `"shell"`: user-opened login shell (local PTY, `ssh -tt` or a PTY of a
+//!   remote node, #322). Unlocked by default.
 //! - `"command"`: native `run_command` tool call. Read-only (`interactive_lock = true`) by default
 //!   until the user clicks **Take over**; supports per-command **Stop** without aborting the turn.
 //! - `"acp"`: ACP `terminal/create|output|wait_for_exit|kill|release` delegation (#126, #127).
@@ -9,25 +10,25 @@
 //! The HTTP and WebSocket endpoints that show them are the server's (`terminal_api.rs`).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use oort_agent::ToolError;
-use oort_tools::{CommandExitStatus, CommandPtySpec, normalize_pty_output, truncate_from_start};
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use oort_tools::{CommandExitStatus, RemoteHost, normalize_pty_output, truncate_from_start};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 mod backend;
+mod spawn;
 #[cfg(test)]
 mod tests;
+mod transport;
 
 pub use backend::TerminalBackendAdapter;
-use backend::*;
+pub use spawn::{OpenRequest, TerminalTarget};
+use transport::PtyTransport;
 
 /// Why a terminal could not be opened.
 #[derive(Debug, thiserror::Error)]
@@ -52,11 +53,6 @@ pub const MAX_COMMAND_ACCUM_BYTES: usize = 2 * 1024 * 1024;
 /// A terminal nobody is attached to is closed after this long without output.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-const DEFAULT_COLS: u16 = 100;
-const DEFAULT_ROWS: u16 = 24;
-const DEFAULT_CMD_COLS: u16 = 120;
-const DEFAULT_CMD_ROWS: u16 = 36;
-
 pub type ChangeCallback = Arc<dyn Fn(&TerminalInfo, bool) + Send + Sync>;
 
 // ----- manager -------------------------------------------------------------------------------
@@ -68,9 +64,9 @@ pub struct TerminalInfo {
     pub session_id: String,
     /// Root alias in a multi-root project (empty for a single-root workspace).
     pub root: String,
-    /// `local · ~/oort`, `ssh · gpu-box`, or the command summary.
+    /// `local · ~/oort`, `ssh · gpu-box`, `node · nas`, or the command summary.
     pub label: String,
-    /// Transport kind: `local` or `ssh`.
+    /// Transport kind: `local`, `ssh` or `node`.
     pub kind: String,
     /// Origin: `shell` (user-opened), `command` (native `run_command`), or `acp` (ACP `terminal/*`).
     pub origin: String,
@@ -82,7 +78,9 @@ pub struct TerminalInfo {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_host: Option<String>,
-    /// Working directory the process started in (remote path for SSH).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_node: Option<String>,
+    /// Working directory the process started in (a path of the remote machine, if any).
     pub cwd: String,
     /// `zsh`, `ssh -tt gpu-box`, `sh`, …
     pub program: String,
@@ -139,16 +137,13 @@ pub struct Terminal {
     /// The tool call the terminal shows; ACP binds it after `terminal/create` (#133).
     pub(crate) tool_call_id: Mutex<Option<String>>,
     pub(crate) command: Option<String>,
-    pub(crate) ssh_host: Option<String>,
+    pub(crate) host: Option<RemoteHost>,
     pub(crate) sandbox_driver: Option<String>,
     pub(crate) output_byte_limit: Option<usize>,
     pub(crate) cwd: String,
     pub(crate) program: String,
     pub(crate) created_at_ms: i64,
-    pub(crate) pid: Option<u32>,
-    pub(crate) master: Mutex<Box<dyn MasterPty + Send>>,
-    pub(crate) writer: Mutex<Box<dyn Write + Send>>,
-    pub(crate) killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    pub(crate) pty: Box<dyn PtyTransport>,
     pub(crate) out: broadcast::Sender<Bytes>,
     pub(crate) ctrl: broadcast::Sender<String>,
     pub(crate) state: Mutex<TermState>,
@@ -177,7 +172,16 @@ impl Terminal {
                 .clone(),
             command: self.command.clone(),
             status: if st.running { "running" } else { "exited" }.to_string(),
-            ssh_host: self.ssh_host.clone(),
+            ssh_host: self
+                .host
+                .as_ref()
+                .and_then(|h| h.ssh_host())
+                .map(str::to_string),
+            remote_node: self
+                .host
+                .as_ref()
+                .and_then(|h| h.remote_node())
+                .map(str::to_string),
             cwd: self.cwd.clone(),
             program: self.program.clone(),
             cols: st.cols,
@@ -260,9 +264,7 @@ impl Terminal {
         if !self.st().running {
             return Ok(());
         }
-        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        w.write_all(bytes)?;
-        w.flush()
+        self.pty.write(bytes)
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -276,29 +278,12 @@ impl Terminal {
             st.cols = cols;
             st.rows = rows;
         }
-        let _ = self
-            .master
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            });
+        self.pty.resize(cols, rows);
     }
 
     /// Ends the process and its process group immediately (`SIGHUP` + `SIGKILL`).
     pub fn kill(&self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.pid {
-            // SAFETY: plain syscalls; the child leads its own session/process group (setsid).
-            unsafe {
-                libc::killpg(pid as libc::pid_t, libc::SIGHUP);
-                libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-            }
-        }
-        let _ = self.killer.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        self.pty.kill();
         self.done.cancel();
     }
 
@@ -313,12 +298,7 @@ impl Terminal {
                 st.aborted_by_user = true;
             }
         }
-        #[cfg(unix)]
-        if let Some(pid) = self.pid {
-            // SAFETY: plain syscall to the child's process group.
-            unsafe {
-                libc::killpg(pid as libc::pid_t, libc::SIGTERM);
-            }
+        if self.pty.terminate() {
             let term = Arc::clone(self);
             std::thread::Builder::new()
                 .name(format!("oort-pty-kill-{}", self.id))
@@ -337,6 +317,12 @@ impl Terminal {
             return;
         }
         self.kill();
+    }
+
+    /// New output: kept, and sent to everyone attached.
+    pub(crate) fn show(&self, bytes: Bytes) {
+        self.append(&bytes);
+        let _ = self.out.send(bytes);
     }
 
     pub(crate) fn append(&self, bytes: &[u8]) {
@@ -394,25 +380,6 @@ impl Drop for Attachment {
 /// backspaces applied, so it reads like the screen did.
 pub fn plain_text(raw: &[u8]) -> String {
     normalize_pty_output(raw)
-}
-
-/// What a new user terminal runs.
-pub enum TerminalTarget {
-    Local {
-        dir: std::path::PathBuf,
-    },
-    Ssh {
-        target: oort_tools::SshTarget,
-        dir: String,
-    },
-}
-
-pub struct OpenRequest {
-    pub session_id: String,
-    pub root: String,
-    pub target: TerminalTarget,
-    pub cols: u16,
-    pub rows: u16,
 }
 
 /// The in-memory registry of open terminals (user shells + managed command PTYs).
@@ -589,240 +556,6 @@ impl TerminalManager {
         });
     }
 
-    /// Spawns a user shell on a new PTY.
-    pub fn open(self: &Arc<Self>, req: OpenRequest) -> Result<Arc<Terminal>, TerminalError> {
-        {
-            let m = self.map();
-            let shell_count = m.values().filter(|t| !t.is_command()).count();
-            if shell_count >= MAX_TERMINALS {
-                return Err(TerminalError::Conflict(format!(
-                    "at most {MAX_TERMINALS} terminals can be open on this server; close one first"
-                )));
-            }
-            if m.values()
-                .filter(|t| !t.is_command() && t.session_id == req.session_id)
-                .count()
-                >= MAX_PER_SESSION
-            {
-                return Err(TerminalError::Conflict(format!(
-                    "at most {MAX_PER_SESSION} terminals can be open per chat; close one first"
-                )));
-            }
-        }
-        self.start_reaper();
-
-        let cols = if req.cols == 0 {
-            DEFAULT_COLS
-        } else {
-            req.cols
-        }
-        .clamp(2, 1000);
-        let rows = if req.rows == 0 {
-            DEFAULT_ROWS
-        } else {
-            req.rows
-        }
-        .clamp(1, 500);
-        let (cmd, kind, ssh_host, cwd, program, label) = build_command(&req.target);
-
-        let term = self.spawn_pty(SpawnPtyParams {
-            session_id: req.session_id,
-            root: req.root,
-            label,
-            kind,
-            origin: "shell",
-            tool_call_id: None,
-            command: None,
-            ssh_host,
-            sandbox_driver: None,
-            output_byte_limit: None,
-            cwd,
-            program,
-            cols,
-            rows,
-            interactive_lock: false,
-            cmd,
-        })?;
-        tracing::info!(term = %term.id, session = %term.session_id, program = %term.program, "terminal opened");
-        Ok(term)
-    }
-
-    /// Spawns a managed command PTY (`run_command` or ACP `terminal/create`).
-    pub fn spawn_command(
-        self: &Arc<Self>,
-        spec: CommandPtySpec,
-    ) -> Result<Arc<Terminal>, TerminalError> {
-        self.start_reaper();
-        let cols = if spec.cols == 0 {
-            DEFAULT_CMD_COLS
-        } else {
-            spec.cols
-        }
-        .clamp(2, 1000);
-        let rows = if spec.rows == 0 {
-            DEFAULT_CMD_ROWS
-        } else {
-            spec.rows
-        }
-        .clamp(1, 500);
-
-        let mut cmd = CommandBuilder::new(&spec.program);
-        cmd.args(&spec.args);
-        cmd.cwd(&spec.cwd);
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-        cmd.env("PAGER", "cat");
-        cmd.env("GIT_PAGER", "cat");
-        cmd.env("OORT_TERMINAL", "1");
-        for (k, v) in &spec.env {
-            cmd.env(k, v);
-        }
-
-        let label = command_tab_label(&spec.command_display);
-        let cwd = spec.cwd.display().to_string();
-        let term = self.spawn_pty(SpawnPtyParams {
-            session_id: spec.session_id,
-            root: spec.root,
-            label,
-            kind: "local",
-            origin: spec.origin.as_str(),
-            tool_call_id: spec.tool_call_id,
-            command: Some(spec.command_display),
-            ssh_host: None,
-            sandbox_driver: spec.sandbox_driver,
-            output_byte_limit: spec.output_byte_limit,
-            cwd,
-            program: spec.program,
-            cols,
-            rows,
-            interactive_lock: true,
-            cmd,
-        })?;
-        tracing::info!(
-            term = %term.id,
-            session = %term.session_id,
-            origin = %term.origin,
-            "command terminal spawned"
-        );
-        Ok(term)
-    }
-
-    fn spawn_pty(self: &Arc<Self>, p: SpawnPtyParams) -> Result<Arc<Terminal>, TerminalError> {
-        let pty = native_pty_system()
-            .openpty(PtySize {
-                rows: p.rows,
-                cols: p.cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| TerminalError::Internal(format!("openpty: {e}")))?;
-        let mut child = pty
-            .slave
-            .spawn_command(p.cmd)
-            .map_err(|e| TerminalError::Internal(format!("spawn {}: {e}", p.program)))?;
-        // The slave end belongs to the child now; holding it would keep EOF from arriving.
-        drop(pty.slave);
-        let reader = pty
-            .master
-            .try_clone_reader()
-            .map_err(|e| TerminalError::Internal(format!("pty reader: {e}")))?;
-        let writer = pty
-            .master
-            .take_writer()
-            .map_err(|e| TerminalError::Internal(format!("pty writer: {e}")))?;
-        let pid = child.process_id();
-        let killer = child.clone_killer();
-
-        let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let created = now_ms();
-        let term = Arc::new(Terminal {
-            id: format!("term_{n}"),
-            session_id: p.session_id,
-            root: p.root,
-            label: p.label,
-            kind: p.kind,
-            origin: p.origin,
-            tool_call_id: Mutex::new(p.tool_call_id),
-            command: p.command,
-            ssh_host: p.ssh_host,
-            sandbox_driver: p.sandbox_driver,
-            output_byte_limit: p.output_byte_limit,
-            cwd: p.cwd,
-            program: p.program,
-            created_at_ms: created,
-            pid,
-            master: Mutex::new(pty.master),
-            writer: Mutex::new(writer),
-            killer: Mutex::new(killer),
-            out: broadcast::channel(512).0,
-            ctrl: broadcast::channel(64).0,
-            state: Mutex::new(TermState {
-                ring: VecDeque::new(),
-                accum: Vec::new(),
-                accum_truncated: false,
-                running: true,
-                exit_code: None,
-                signal: None,
-                interactive_lock: p.interactive_lock,
-                aborted_by_user: false,
-                released: false,
-                attached: 0,
-                last_active: Instant::now(),
-                last_output_at_ms: created,
-                cols: p.cols,
-                rows: p.rows,
-            }),
-            done: CancellationToken::new(),
-        });
-
-        self.map().insert(term.id.clone(), Arc::clone(&term));
-        self.notify(&term.info(), false);
-
-        // Blocking PTY I/O runs on plain threads.
-        let t = Arc::clone(&term);
-        std::thread::Builder::new()
-            .name(format!("oort-pty-read-{n}"))
-            .spawn(move || pump(reader, &t))
-            .map_err(|e| TerminalError::Internal(e.to_string()))?;
-
-        let t = Arc::clone(&term);
-        let mgr = Arc::downgrade(self);
-        std::thread::Builder::new()
-            .name(format!("oort-pty-wait-{n}"))
-            .spawn(move || {
-                let status = child.wait().ok();
-                let (code, signal) = match status {
-                    Some(s) => {
-                        let sig = s.signal().map(str::to_string);
-                        let code = if sig.is_some() {
-                            None
-                        } else {
-                            Some(s.exit_code() as i32)
-                        };
-                        (code, sig)
-                    }
-                    None => (None, None),
-                };
-                {
-                    let mut st = t.st();
-                    st.running = false;
-                    st.exit_code = code;
-                    st.signal = signal;
-                    st.last_active = Instant::now();
-                }
-                t.done.cancel();
-                if let Some(mgr) = mgr.upgrade() {
-                    mgr.notify(&t.info(), false);
-                    if t.is_command() {
-                        mgr.prune_exited_commands(&t.session_id);
-                    }
-                }
-            })
-            .map_err(|e| TerminalError::Internal(e.to_string()))?;
-
-        Ok(term)
-    }
-
     /// Binds a terminal to the tool call that shows it, so "Open in Terminal" finds it by call id.
     /// Returns false for an unknown terminal or one already bound to another call.
     pub fn set_tool_call_id(&self, term_id: &str, tool_call_id: &str) -> bool {
@@ -915,4 +648,11 @@ impl TerminalManager {
         self.notify(&info, false);
         Some(info)
     }
+}
+
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }

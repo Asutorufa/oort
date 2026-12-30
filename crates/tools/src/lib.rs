@@ -3,6 +3,8 @@
 
 pub mod builtin;
 pub mod instructions;
+pub mod node;
+pub mod remote;
 pub mod sandboxing;
 pub mod ssh;
 pub mod terminal_backend;
@@ -22,15 +24,18 @@ pub use instructions::{
     InstructionStatus, NestedInstructionTracker, default_global_agents_path,
     discover_project_instructions,
 };
+pub use node::NodeWorkspaceBackend;
 pub use oort_sandbox;
+pub use remote::{RemoteFile, RemoteRoot};
 pub use sandboxing::PreparedSandbox;
 pub use ssh::{SshTarget, SshWorkspaceBackend, StrictHostKey};
 pub use terminal_backend::{
     CommandExitStatus, CommandOrigin, CommandPtySpec, CommandTerminalBackend, ManagedCommandHandle,
+    RemotePty,
 };
 pub use terminal_text::{normalize_pty_output, truncate_from_start};
 pub use workspace_backend::write_local_atomic;
 pub use workspace_backend::{
-    GrepRequest, GrepResult, LocalWorkspaceBackend, NamedRoot, PlannedFileChange, TextEdit,
-    WorkspaceBackend, WorkspaceSet,
+    GrepRequest, GrepResult, LocalWorkspaceBackend, NamedRoot, PlannedFileChange, RemoteHost,
+    TextEdit, WorkspaceBackend, WorkspaceSet,
 };

@@ -317,6 +317,10 @@ pub struct Lineage {
     /// SSH host of a standalone session's `workspace_root` (`None` = local, #100).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_ssh_host_id: Option<String>,
+    /// Reverse-connected node `workspace_root` lives on, never together with
+    /// `workspace_ssh_host_id` (#322).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_node_id: Option<String>,
     /// Session kind (`"chat"`, `"issue"`, `"discussion"`).
     #[serde(default = "default_session_kind")]
     pub kind: String,
@@ -380,6 +384,13 @@ pub struct WorktreeBinding {
     pub base_commit: String,
 }
 
+impl Lineage {
+    /// Whether `workspace_root` is a path of another machine.
+    pub fn is_remote(&self) -> bool {
+        self.workspace_ssh_host_id.is_some() || self.remote_node_id.is_some()
+    }
+}
+
 impl Default for Lineage {
     fn default() -> Self {
         Self {
@@ -393,6 +404,7 @@ impl Default for Lineage {
             fork_point_seq: None,
             project_id: None,
             workspace_ssh_host_id: None,
+            remote_node_id: None,
             kind: default_session_kind(),
             trigger_mode: default_trigger_mode(),
             worktree: None,

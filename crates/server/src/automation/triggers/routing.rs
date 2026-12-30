@@ -311,6 +311,7 @@ mod tests {
                 read_only: false,
                 sort_order: 0,
                 ssh_host_id: None,
+                remote_node_id: None,
                 instructions_enabled: None,
             }],
         }

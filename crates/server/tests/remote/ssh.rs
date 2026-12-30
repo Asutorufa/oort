@@ -2,13 +2,13 @@
 //! sessions. No SSH server is needed: the hosts point at an unresolvable name, so every
 //! connection fails fast and must surface as a clean error rather than a crash.
 
-mod common;
-
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use oort_storage::SqliteSessionStore;
 use serde_json::{Value, json};
+
+use crate::common;
 
 async fn req_json(
     srv: &common::Server,

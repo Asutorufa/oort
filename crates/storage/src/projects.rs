@@ -49,7 +49,7 @@ pub struct ProjectRoot {
     pub project_id: String,
     /// Short stable name (e.g. `backend`, `web`, `ref-lib`).
     pub alias: String,
-    /// Canonical absolute directory path (local or remote when `ssh_host_id` is set).
+    /// Canonical absolute directory path (remote when `ssh_host_id` or `remote_node_id` is set).
     pub path: String,
     pub is_primary: bool,
     pub read_only: bool,
@@ -57,6 +57,9 @@ pub struct ProjectRoot {
     /// Optional SSH host target (`None` = local root, `Some` = remote SSH root, #100).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_host_id: Option<String>,
+    /// Reverse-connected node the root lives on, never together with `ssh_host_id` (#322).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_node_id: Option<String>,
     /// Optional per-root override for instruction file discovery (`None` inherits
     /// `!read_only || project.load_from_read_only_roots`, #207).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +67,11 @@ pub struct ProjectRoot {
 }
 
 impl ProjectRoot {
+    /// Whether `path` is one of another machine.
+    pub fn is_remote(&self) -> bool {
+        self.ssh_host_id.is_some() || self.remote_node_id.is_some()
+    }
+
     /// Whether instruction files in this root should be loaded given the project setting.
     pub fn effective_instructions_enabled(&self, load_from_read_only_roots: bool) -> bool {
         self.instructions_enabled
@@ -114,6 +122,7 @@ pub struct NewProjectRoot {
     pub read_only: bool,
     pub sort_order: Option<i64>,
     pub ssh_host_id: Option<String>,
+    pub remote_node_id: Option<String>,
     pub instructions_enabled: Option<bool>,
 }
 
@@ -125,6 +134,7 @@ pub struct UpdateProjectRoot {
     pub read_only: Option<bool>,
     pub sort_order: Option<i64>,
     pub ssh_host_id: Option<Option<String>>,
+    pub remote_node_id: Option<Option<String>>,
     pub instructions_enabled: Option<Option<bool>>,
 }
 
@@ -321,8 +331,8 @@ impl ProjectStore for SqliteSessionStore {
             let path = r.path.trim().to_string();
             sqlx::query(
                 "INSERT INTO project_roots (id, project_id, alias, path, is_primary, read_only, \
-                 sort_order, ssh_host_id, instructions_enabled) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 sort_order, ssh_host_id, remote_node_id, instructions_enabled) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&root_id)
             .bind(&id)
@@ -332,6 +342,7 @@ impl ProjectStore for SqliteSessionStore {
             .bind(i64::from(r.read_only))
             .bind(sort_order)
             .bind(&r.ssh_host_id)
+            .bind(&r.remote_node_id)
             .bind(r.instructions_enabled.map(i64::from))
             .execute(&mut *tx)
             .await
@@ -345,6 +356,7 @@ impl ProjectStore for SqliteSessionStore {
                 read_only: r.read_only,
                 sort_order,
                 ssh_host_id: r.ssh_host_id,
+                remote_node_id: r.remote_node_id,
                 instructions_enabled: r.instructions_enabled,
             });
         }
@@ -470,8 +482,8 @@ impl ProjectStore for SqliteSessionStore {
         }
         sqlx::query(
             "INSERT INTO project_roots (id, project_id, alias, path, is_primary, read_only, \
-             sort_order, ssh_host_id, instructions_enabled) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             sort_order, ssh_host_id, remote_node_id, instructions_enabled) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&root_id)
         .bind(project_id)
@@ -481,6 +493,7 @@ impl ProjectStore for SqliteSessionStore {
         .bind(i64::from(input.read_only))
         .bind(sort_order)
         .bind(&input.ssh_host_id)
+        .bind(&input.remote_node_id)
         .bind(input.instructions_enabled.map(i64::from))
         .execute(&mut *tx)
         .await
@@ -502,6 +515,7 @@ impl ProjectStore for SqliteSessionStore {
             read_only: input.read_only,
             sort_order,
             ssh_host_id: input.ssh_host_id,
+            remote_node_id: input.remote_node_id,
             instructions_enabled: input.instructions_enabled,
         })
     }
@@ -531,6 +545,10 @@ impl ProjectStore for SqliteSessionStore {
             Some(v) => v,
             None => cur.ssh_host_id,
         };
+        let remote_node_id = match patch.remote_node_id {
+            Some(v) => v,
+            None => cur.remote_node_id,
+        };
         let instructions_enabled = match patch.instructions_enabled {
             Some(v) => v,
             None => cur.instructions_enabled,
@@ -551,7 +569,8 @@ impl ProjectStore for SqliteSessionStore {
         }
         sqlx::query(
             "UPDATE project_roots SET alias = ?, path = ?, is_primary = ?, read_only = ?, \
-             sort_order = ?, ssh_host_id = ?, instructions_enabled = ? WHERE id = ? AND project_id = ?",
+             sort_order = ?, ssh_host_id = ?, remote_node_id = ?, instructions_enabled = ? \
+             WHERE id = ? AND project_id = ?",
         )
         .bind(&alias)
         .bind(&path)
@@ -559,6 +578,7 @@ impl ProjectStore for SqliteSessionStore {
         .bind(i64::from(read_only))
         .bind(sort_order)
         .bind(&ssh_host_id)
+        .bind(&remote_node_id)
         .bind(instructions_enabled.map(i64::from))
         .bind(root_id)
         .bind(project_id)
@@ -582,6 +602,7 @@ impl ProjectStore for SqliteSessionStore {
             read_only,
             sort_order,
             ssh_host_id,
+            remote_node_id,
             instructions_enabled,
         })
     }

@@ -372,6 +372,7 @@ impl SessionManager {
             project_id: lineage.project_id.clone(),
             workspace_root: lineage.workspace_root.clone(),
             workspace_ssh_host_id: lineage.workspace_ssh_host_id.clone(),
+            remote_node_id: lineage.remote_node_id.clone(),
             approval_policy: Some(req.approval_policy.unwrap_or(meta.approval_policy)),
             session_mode: Some(oort_agent::SessionMode::Act),
             ..Default::default()
@@ -415,7 +416,7 @@ impl SessionManager {
         match req.worktree_mode {
             HandoffWorktreeMode::Takeover => seed.worktree = lineage.worktree.clone(),
             HandoffWorktreeMode::ForkWorktree => {
-                let root = root.filter(|r| r.ssh.is_none()).ok_or_else(|| {
+                let root = root.filter(|r| !r.is_remote()).ok_or_else(|| {
                     ApiError::BadRequest(
                         "a new worktree needs a local Git workspace; take the workspace over instead"
                             .into(),

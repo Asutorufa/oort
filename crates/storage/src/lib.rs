@@ -45,6 +45,7 @@ pub mod private;
 pub mod proactive;
 pub mod project_docs;
 pub mod projects;
+pub mod remote_nodes;
 pub mod sandbox;
 mod session_prefix;
 pub mod shares;
@@ -347,6 +348,7 @@ pub(crate) fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> 
             )?,
             project_id: row.try_get("project_id").ok().flatten(),
             workspace_ssh_host_id: row.try_get("workspace_ssh_host_id").ok().flatten(),
+            remote_node_id: row.try_get("remote_node_id").ok().flatten(),
             kind: row
                 .try_get::<String, _>("kind")
                 .unwrap_or_else(|_| "chat".to_string()),

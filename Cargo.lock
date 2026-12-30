@@ -3088,6 +3088,7 @@ dependencies = [
  "agent-client-protocol",
  "futures-util",
  "libc",
+ "oort-node-proto",
  "reqwest",
  "rustls",
  "rustls-native-certs",
@@ -3161,6 +3162,7 @@ dependencies = [
 name = "oort-codex-app-server"
 version = "0.1.0"
 dependencies = [
+ "oort-node-proto",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -3227,6 +3229,40 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "oort-node"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "futures-util",
+ "libc",
+ "oort-node-proto",
+ "oort-workspace-fs",
+ "portable-pty",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "url",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "oort-node-proto"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -3338,6 +3374,8 @@ dependencies = [
  "oort-llm",
  "oort-lsp",
  "oort-mcp",
+ "oort-node",
+ "oort-node-proto",
  "oort-plugins",
  "oort-proactive",
  "oort-project-docs",
@@ -3453,6 +3491,7 @@ dependencies = [
  "bytes",
  "libc",
  "oort-agent",
+ "oort-node-proto",
  "oort-tools",
  "portable-pty",
  "serde",
@@ -3471,13 +3510,13 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chrono",
- "globset",
- "ignore",
  "libc",
  "oort-agent",
  "oort-llm",
  "oort-mcp",
+ "oort-node-proto",
  "oort-sandbox",
+ "oort-workspace-fs",
  "regex",
  "reqwest",
  "serde",
@@ -3523,12 +3562,27 @@ dependencies = [
  "futures-util",
  "oort-lsp",
  "oort-tools",
+ "oort-workspace-fs",
  "regex",
  "serde",
  "sha2 0.11.3",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "oort-workspace-fs"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "ignore",
+ "libc",
+ "regex",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-util",
  "uuid",
 ]
 

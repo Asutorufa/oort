@@ -20,7 +20,7 @@ impl Drop for TempGuard {
 /// bytes were written (keeping an existing file's permissions). Without `overwrite` an existing
 /// file is an [`io::ErrorKind::AlreadyExists`] error; a source that fails or ends early is
 /// [`io::ErrorKind::UnexpectedEof`].
-pub async fn write_local_atomic<R: AsyncRead + Unpin + ?Sized>(
+pub async fn write_atomic<R: AsyncRead + Unpin + ?Sized>(
     full: &Path,
     size: u64,
     src: &mut R,

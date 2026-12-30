@@ -5,7 +5,6 @@
 //! `git worktree list --porcelain` output of a session-owned [`NamedLocalRoot`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -27,10 +26,17 @@ pub(crate) fn worktree_id_for_path(normalized_path: &str) -> String {
 
 /// Normalizes a worktree path consistently across `git worktree list --porcelain`,
 /// `git for-each-ref %(worktreepath)`, and `NamedLocalRoot.path`.
-pub fn normalize_path_for_id(path: &str, is_ssh: bool) -> String {
+pub fn normalize_path_for_id(path: &str, is_remote: bool) -> String {
     let trimmed = path.trim();
-    if is_ssh {
-        let stripped = trimmed.trim_end_matches('/');
+    if is_remote {
+        // Git for Windows prints `C:/repo` where the root was given as `C:\repo`.
+        let windows = trimmed.as_bytes().get(1) == Some(&b':');
+        let path = if windows {
+            trimmed.replace('\\', "/")
+        } else {
+            trimmed.to_string()
+        };
+        let stripped = path.trim_end_matches('/');
         return if stripped.is_empty() && !trimmed.is_empty() {
             "/".to_string()
         } else {
@@ -114,7 +120,7 @@ pub(crate) fn parse_worktree_porcelain(raw: &str) -> Vec<ParsedWorktree> {
     entries
 }
 
-/// Lists live Git worktrees for a session-owned root via `git_for` (supports both Local & SSH).
+/// Lists live Git worktrees for a session-owned root via `git_for` (local and remote).
 pub(crate) async fn list_git_worktrees(
     base: &NamedLocalRoot,
 ) -> Result<Vec<ParsedWorktree>, WorkbenchError> {
@@ -157,12 +163,12 @@ pub(crate) async fn resolve_target_root(
         )));
     }
 
-    let is_ssh = base.ssh.is_some();
+    let is_remote = base.is_remote();
     let entries = list_git_worktrees(base).await?;
     let matched = entries
         .into_iter()
         .find(|e| {
-            let norm = normalize_path_for_id(&e.path, is_ssh);
+            let norm = normalize_path_for_id(&e.path, is_remote);
             worktree_id_for_path(&norm) == wt_id
         })
         .ok_or_else(|| {
@@ -177,7 +183,7 @@ pub(crate) async fn resolve_target_root(
         ));
     }
 
-    let target_path = if is_ssh {
+    let target_path = if is_remote {
         PathBuf::from(&matched.path)
     } else {
         let p = PathBuf::from(&matched.path);
@@ -189,32 +195,32 @@ pub(crate) async fn resolve_target_root(
         p.canonicalize().unwrap_or(p)
     };
 
-    let ssh = base
-        .ssh
+    let remote = base
+        .remote
         .as_ref()
-        .map(|remote| Arc::new(remote.with_root(matched.path.clone())));
+        .map(|remote| remote.with_root(matched.path.clone()));
 
     Ok(NamedLocalRoot {
         alias: base.alias.clone(),
         path: target_path,
         is_primary: base.is_primary,
         read_only: base.read_only,
-        ssh,
+        remote,
     })
 }
 
 /// Computes the normalized Git toplevel path for a root (falling back to `root.path`).
 pub(crate) async fn normalized_toplevel(root: &NamedLocalRoot) -> String {
-    let is_ssh = root.ssh.is_some();
+    let is_remote = root.is_remote();
     if let Some(out) = git_for(root, &["rev-parse", "--show-toplevel"], None, GIT_TIMEOUT).await
         && out.status.success()
     {
         let top = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !top.is_empty() {
-            return normalize_path_for_id(&top, is_ssh);
+            return normalize_path_for_id(&top, is_remote);
         }
     }
-    normalize_path_for_id(&root.path.to_string_lossy(), is_ssh)
+    normalize_path_for_id(&root.path.to_string_lossy(), is_remote)
 }
 
 // ----- GET /sessions/{id}/workspace/git/worktrees --------------------------------------------
@@ -285,7 +291,7 @@ pub async fn git_worktrees(
         });
     }
 
-    let is_ssh = base.ssh.is_some();
+    let is_remote = base.is_remote();
     let current_top = normalized_toplevel(base).await;
     let parsed = list_git_worktrees(base).await?;
 
@@ -294,7 +300,7 @@ pub async fn git_worktrees(
         if wt.bare {
             continue;
         }
-        let norm = normalize_path_for_id(&wt.path, is_ssh);
+        let norm = normalize_path_for_id(&wt.path, is_remote);
         let wt_id = worktree_id_for_path(&norm);
         let is_current_session = norm == current_top;
         out.push(GitWorktreeEntry {

@@ -127,7 +127,7 @@ impl NavTarget {
                 ));
             }
             let primary = resolve_root(&roots, None)?.clone();
-            let local = match primary.ssh {
+            let local = match primary.remote {
                 Some(_) => None,
                 None => primary.path.canonicalize().ok().map(|r| (r, canon.clone())),
             };
@@ -136,7 +136,7 @@ impl NavTarget {
             let root =
                 resolve_target_root(&roots, req.root.as_deref(), req.worktree.as_deref()).await?;
             let rel = validate_rel_path(&req.path, false)?;
-            let local = match root.ssh {
+            let local = match root.remote {
                 Some(_) => None,
                 None => resolve_local_existing(&root.path, &rel).ok(),
             };
@@ -188,7 +188,7 @@ impl NavTarget {
     pub(crate) fn locate(&self, path: &Path) -> Option<(&NamedLocalRoot, String)> {
         std::iter::once(&self.root)
             .chain(self.roots.iter().filter(|r| r.alias != self.root.alias))
-            .filter(|r| r.ssh.is_none())
+            .filter(|r| !r.is_remote())
             .find_map(|r| {
                 let canon = r.path.canonicalize().ok()?;
                 Some((r, rel_to_unix(path.strip_prefix(canon).ok()?)))

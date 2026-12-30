@@ -1,0 +1,20 @@
+[package]
+name = "oort-workspace-fs"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Confined file access, glob, grep and atomic writes below a workspace root"
+
+[dependencies]
+globset = "0.4"
+ignore = "0.4"
+libc = "0.2"
+regex = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio-util = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

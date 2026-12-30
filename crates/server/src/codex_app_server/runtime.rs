@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use oort_agent::{McpAuth, McpTransportKind};
-use oort_codex_app_server::ProcessSpec;
 use oort_codex_app_server::protocol::{
     ModelListParams, SkillMetadata, SkillsListParams, ThreadResumeParams, ThreadStartParams,
 };
+use oort_codex_app_server::{LaunchSpec, ProcessSpec};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, AcpTransport};
 
 use super::bridge::{bridge_codex_events, rate_limits_from_codex};
@@ -147,11 +147,7 @@ pub(crate) async fn mcp_cli_overrides(
     if rec.options.expose_oort_internal_mcp
         && let (Some(rt), Some(sid)) = (runtime, session_id)
     {
-        let reverse = crate::acp::config::reverse_port(registry, rec);
-        let base = match reverse {
-            Some(port) => format!("http://127.0.0.1:{port}"),
-            None => registry.loopback_url.clone(),
-        };
+        let base = crate::acp::config::bridge_base(registry, rec);
         let ctx = bridge_ctx.cloned().unwrap_or_default();
         let grant = BridgeGrant::from_options(
             sid,
@@ -190,36 +186,38 @@ pub(crate) async fn mcp_cli_overrides(
     Ok((flags, extra_env))
 }
 
-/// Converts an [`AcpAgentRecord`] into a [`ProcessSpec`] for spawning `codex app-server`,
+/// Converts an [`AcpAgentRecord`] into a [`LaunchSpec`] for spawning `codex app-server`,
 /// injecting any extra `-c` overrides before the `app-server` subcommand when present.
 pub(crate) async fn process_spec(
     registry: &Registry,
     rec: &AcpAgentRecord,
     cwd: Option<&str>,
     extra_cli_overrides: Vec<String>,
-) -> Result<ProcessSpec, ApiError> {
+) -> Result<LaunchSpec, ApiError> {
     let base = crate::acp::config::transport_spec(registry, rec, cwd).await?;
     let mut spec = match base {
-        oort_acp::TransportSpec::Process(p) => ProcessSpec {
+        oort_acp::TransportSpec::Process(p) => LaunchSpec::Process(ProcessSpec {
             command: p.command,
             args: p.args,
             env: p.env,
             inherit_env: p.inherit_env,
             env_remove: p.env_remove,
             cwd: p.cwd,
-        },
+        }),
+        oort_acp::TransportSpec::Node(p) => LaunchSpec::Node(p),
         _ => {
             return Err(ApiError::BadRequest(
-                "codex_app_server protocol requires a stdio or ssh transport".into(),
+                "codex_app_server protocol requires a stdio, ssh or node transport".into(),
             ));
         }
     };
     if !extra_cli_overrides.is_empty() {
         // Insert `-c ...` before `app-server` subcommand if present; otherwise append.
-        if let Some(pos) = spec.args.iter().position(|a| a == "app-server") {
-            spec.args.splice(pos..pos, extra_cli_overrides);
+        let args = spec.args_mut();
+        if let Some(pos) = args.iter().position(|a| a == "app-server") {
+            args.splice(pos..pos, extra_cli_overrides);
         } else {
-            spec.args.extend(extra_cli_overrides);
+            args.extend(extra_cli_overrides);
         }
     }
     Ok(spec)
@@ -238,11 +236,7 @@ impl ExternalConnector for CodexAppServerConnector {
         has_history: bool,
         bridge_ctx: BridgeSessionContext,
     ) -> Result<(LiveConn, bool), ApiError> {
-        let cwd = crate::acp::config::working_dir(rec, cwd).unwrap_or_else(|| {
-            std::env::current_dir()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| "/".into())
-        });
+        let cwd = crate::acp::config::start_dir(registry, rec, cwd).await;
         // Sticker and Project instructions live in the thread's developer layer (#245).
         let developer_instructions =
             crate::external_agent::instructions::native(registry, session_id, rec).await;
@@ -255,7 +249,7 @@ impl ExternalConnector for CodexAppServerConnector {
         )
         .await?;
         let mut spec = process_spec(registry, rec, Some(&cwd), overrides).await?;
-        spec.env.extend(extra_env);
+        spec.env_mut().extend(extra_env);
         let timeout = Duration::from_secs(rec.options.startup_timeout_secs);
         let connected = oort_codex_app_server::connect(&spec, timeout)
             .await

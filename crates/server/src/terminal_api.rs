@@ -26,6 +26,7 @@ use oort_terminal::{
     OpenRequest, Terminal, TerminalConfigView, TerminalInfo, TerminalManager, TerminalTarget,
     plain_text,
 };
+use oort_tools::RemoteRoot;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -109,9 +110,13 @@ async fn open_for_session(
                 ApiError::BadRequest("this chat has no workspace to open a terminal in".into())
             })?,
     };
-    let target = match &root.ssh {
-        Some(b) => TerminalTarget::Ssh {
+    let target = match &root.remote {
+        Some(RemoteRoot::Ssh(b)) => TerminalTarget::Ssh {
             target: b.target().clone(),
+            dir: b.root().to_string(),
+        },
+        Some(RemoteRoot::Node(b)) => TerminalTarget::Node {
+            node: b.node().clone(),
             dir: b.root().to_string(),
         },
         None => {
@@ -126,7 +131,7 @@ async fn open_for_session(
             }
         }
     };
-    Ok(m.terminals().open(OpenRequest {
+    let request = OpenRequest {
         session_id: req.session_id.clone(),
         root: if roots.len() > 1 {
             root.alias.clone()
@@ -136,7 +141,8 @@ async fn open_for_session(
         target,
         cols: req.cols,
         rows: req.rows,
-    })?)
+    };
+    Ok(m.terminals().open(request).await?)
 }
 
 async fn delete_terminal(

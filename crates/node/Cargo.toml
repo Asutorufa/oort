@@ -1,0 +1,36 @@
+[package]
+name = "oort-node"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Lightweight agent that connects a machine to an Oort server"
+
+[lib]
+name = "oort_node"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oort-node"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+futures-util = { workspace = true }
+libc = "0.2"
+oort-node-proto = { path = "../node-proto", features = ["client"] }
+oort-workspace-fs = { path = "../workspace-fs" }
+portable-pty = "0.9.0"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
+tokio-util = { workspace = true }
+url = { workspace = true }
+webpki-root-certs = "1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

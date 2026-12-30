@@ -588,7 +588,7 @@ impl Registry {
             let enabled_roots: std::collections::HashMap<String, bool> = project
                 .roots
                 .iter()
-                .filter(|r| r.ssh_host_id.is_none())
+                .filter(|r| !r.is_remote())
                 .map(|r| {
                     (
                         r.alias.clone(),
@@ -599,7 +599,7 @@ impl Registry {
             let mut root_paths: std::collections::HashMap<String, std::path::PathBuf> = project
                 .roots
                 .iter()
-                .filter(|r| r.ssh_host_id.is_none())
+                .filter(|r| !r.is_remote())
                 .map(|r| (r.alias.clone(), std::path::PathBuf::from(&r.path)))
                 .collect();
             if let Some(ws) = &workspace {

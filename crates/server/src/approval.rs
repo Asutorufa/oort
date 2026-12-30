@@ -19,6 +19,7 @@ use oort_approval_rules::{StaticEvalOutcome, evaluate_rules, extract_target};
 use oort_reviewer::{
     ApprovalReviewRequest, JudgementApiReviewer, NoopReviewer, ReviewVerdict, ToolApprovalReviewer,
 };
+use oort_tools::RemoteHost;
 
 /// Resolves a configured reviewer backend into a `ToolApprovalReviewer` instance.
 #[async_trait]
@@ -84,7 +85,7 @@ pub struct DynamicApproval {
     events: Option<mpsc::Sender<AgentEvent>>,
     /// Offline sandboxed `run_command` calls may be approved without a human (#103).
     sandbox: Option<oort_sandbox::SandboxHandle>,
-    /// The session's roots: calls on remote SSH roots skip allow rules (#100).
+    /// The session's roots: calls on remote roots skip allow rules (#100).
     workspace: Option<Arc<oort_tools::WorkspaceSet>>,
     /// Checks `save_skill` calls before the user is asked about them (#265).
     skills: Option<Arc<dyn oort_agent::SkillStore>>,
@@ -155,8 +156,8 @@ impl DynamicApproval {
         self
     }
 
-    /// The SSH host a call would act on, when its target root is remote.
-    fn remote_host(&self, call: &ToolCall) -> Option<String> {
+    /// The other machine a call would act on, when its target root is remote.
+    fn remote_host(&self, call: &ToolCall) -> Option<RemoteHost> {
         let ws = self.workspace.as_ref()?;
         let arg = |k: &str| call.arguments.get(k).and_then(serde_json::Value::as_str);
         let target = if call.name == "run_command" {
@@ -308,7 +309,7 @@ impl LoopHook for DynamicApproval {
         };
         let session_rules = self.handle.session_rules();
 
-        // 3a. Remote SSH targets (#100): deny rules still apply, but no allow rule, sandbox or
+        // 3a. Targets on another machine (#100, #322): deny rules still apply, but no allow rule, sandbox or
         //     reviewer may approve a call on another host without the human.
         if let Some(host) = self.remote_host(call) {
             if let StaticEvalOutcome::Deny {
@@ -338,7 +339,7 @@ impl LoopHook for DynamicApproval {
                 return ToolDecision::Deny { reason };
             }
             let reason = format!(
-                "`{}` runs on the remote SSH host `{host}`; local allow rules do not apply",
+                "`{}` runs on the remote {host}; local allow rules do not apply",
                 call.name
             );
             self.emit_evaluated(

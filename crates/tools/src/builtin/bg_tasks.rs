@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use oort_agent::{LocalTool, LocalToolExecutor, ToolContext, ToolError, ToolOutput};
+use oort_workspace_fs::kill_group;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
@@ -25,18 +26,6 @@ const MAX_BG_OUTPUT_BYTES: usize = 1024 * 1024;
 const DEFAULT_READ_BYTES: usize = 16 * 1024;
 const MAX_READ_BYTES: usize = 64 * 1024;
 const MAX_WAIT_SECS: u64 = 30;
-
-pub(crate) fn kill_group(pid: Option<u32>) {
-    #[cfg(unix)]
-    if let Some(pid) = pid {
-        // SAFETY: plain syscall; the group was created for this child (`process_group(0)`).
-        unsafe {
-            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BgTaskStatus {

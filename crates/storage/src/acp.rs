@@ -42,6 +42,17 @@ pub enum AcpTransport {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd_override: Option<String>,
     },
+    /// The same on a reverse-connected node (#322).
+    Node {
+        remote_node_id: String,
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd_override: Option<String>,
+    },
     /// A remote ACP server over Streamable HTTP.
     Http {
         url: String,
@@ -65,6 +76,7 @@ impl AcpTransport {
         match self {
             Self::Stdio { .. } => "stdio",
             Self::Ssh { .. } => "ssh",
+            Self::Node { .. } => "node",
             Self::Http { .. } => "http",
             Self::Ws { .. } => "ws",
         }

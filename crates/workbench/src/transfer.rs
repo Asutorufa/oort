@@ -1,7 +1,7 @@
 //! Streaming download & upload of whole files for the workspace file explorer (#247).
 //!
-//! Neither direction buffers the file in memory: downloads stream from disk (or `cat` over the
-//! shared ssh connection) with a `Content-Length`, and uploads take the raw request body
+//! Neither direction buffers the file in memory: downloads stream from disk (or from the remote
+//! machine) with a `Content-Length`, and uploads take the raw request body
 //! (`application/octet-stream`, target in the query string) and pipe it into a temp file that
 //! is renamed over the destination only once every declared byte arrived.
 
@@ -43,13 +43,13 @@ pub struct Download {
 pub async fn download(ws: &Workbench, q: TransferQuery) -> Result<Download, WorkbenchError> {
     let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let rel = validate_rel_path(&q.path, false)?;
-    let (size, reader): (u64, Pin<Box<dyn AsyncRead + Send>>) = match &target.ssh {
+    let (size, reader): (u64, Pin<Box<dyn AsyncRead + Send>>) = match &target.remote {
         Some(remote) => {
             let dl = remote
                 .open_download(&rel_to_unix(&rel))
                 .await
                 .map_err(|e| WorkbenchError::NotFound(e.to_string()))?;
-            (dl.size, Box::pin(dl))
+            (dl.size, dl.reader)
         }
         None => {
             let (_, canon) = resolve_local_existing(&target.path, &rel)?;
@@ -108,7 +108,7 @@ impl UploadTarget {
         let Self { root: target, rel } = self;
         let rel_str = rel_to_unix(&rel);
         let mut src = HashingReader::new(src.take(size));
-        let mtime_ms = match &target.ssh {
+        let mtime_ms = match &target.remote {
             Some(remote) => {
                 remote
                     .upload_stream(&rel_str, size, &mut src, true)

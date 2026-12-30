@@ -11,6 +11,7 @@ async-trait = { workspace = true }
 bytes = { workspace = true }
 libc = "0.2.191"
 oort-agent = { path = "../agent" }
+oort-node-proto = { path = "../node-proto", features = ["client"] }
 oort-tools = { path = "../tools" }
 portable-pty = "0.9.0"
 serde = { workspace = true }

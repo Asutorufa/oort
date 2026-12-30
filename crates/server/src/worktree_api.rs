@@ -101,18 +101,18 @@ pub fn pick_root<'a>(
             .ok_or_else(|| ApiError::BadRequest(format!("unknown workspace root `{alias}`")))?,
         None => roots
             .iter()
-            .filter(|r| r.ssh.is_none() && !r.read_only)
+            .filter(|r| !r.is_remote() && !r.read_only)
             .find(|r| r.is_primary)
-            .or_else(|| roots.iter().find(|r| r.ssh.is_none() && !r.read_only))
+            .or_else(|| roots.iter().find(|r| !r.is_remote() && !r.read_only))
             .ok_or_else(|| {
                 ApiError::BadRequest(
                     "worktree isolation needs a local, writable workspace folder".into(),
                 )
             })?,
     };
-    if target.ssh.is_some() {
+    if target.is_remote() {
         return Err(ApiError::BadRequest(
-            "worktree isolation is not available for SSH workspaces yet".into(),
+            "worktree isolation is only available for workspaces on this machine".into(),
         ));
     }
     if target.read_only {

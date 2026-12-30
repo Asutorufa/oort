@@ -20,6 +20,7 @@ pub use client::{
     AcpClient, AcpEvent, ClientOffer, Connected, ElicitationRequest, PermissionRequest,
     SteerOutcome, connect, connect_with, is_auth_required, steering_supported,
 };
+pub use oort_node_proto::client::StdioSpec;
 pub use transport::{ProcessSpec, RemoteSpec, StderrLog, TransportSpec};
 
 /// A JSON-RPC error the agent answered with.

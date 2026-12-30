@@ -1,7 +1,5 @@
 //! Creating sessions: native setup of tools, skills, project prompt and workspace.
 
-use std::sync::Arc;
-
 use oort_agent::{AgentState, NewSession, Phase, SessionMode, TitleSource};
 use oort_llm::Message;
 
@@ -9,12 +7,12 @@ use crate::api::{ApiError, CreateSessionRequest};
 use crate::attachments::{check_ids, user_message};
 use crate::config::PrefixSource;
 use crate::plan_mode;
-use crate::registry::Registry;
+use crate::registry::{Place, Registry};
 use oort_agent::Lineage;
 use oort_tools::Group;
 
 use super::prefix::{Prefix, PrefixPlan};
-use super::{SessionManager, canonical_workspace, private, remote_workspace_path};
+use super::{SessionManager, private};
 
 impl SessionManager {
     pub async fn create(&self, req: CreateSessionRequest) -> Result<String, ApiError> {
@@ -134,21 +132,19 @@ impl SessionManager {
             _ => Vec::new(),
         };
 
-        let requested_ssh = req
-            .workspace_ssh_host_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        let requested_place = Place::new(
+            req.workspace_ssh_host_id.as_deref(),
+            req.remote_node_id.as_deref(),
+        )?;
 
         let project_roots = match &project {
             Some(proj) => self.registry.named_roots_for_project(proj).await,
             None => Vec::new(),
         };
-        // `workspace_root` is the primary root's path; `workspace_ssh_host_id` says when it is
-        // on a remote host (standalone sessions only: Project roots carry their own host).
+        // `workspace_root` is the primary root's path; `place` says which machine it is on
+        // (standalone sessions only: Project roots carry their own host).
         choices.cap.check_workspace(!project_roots.is_empty())?;
-        let (workspace_root, workspace_ssh_host_id, local_roots) = if !project_roots.is_empty() {
+        let (workspace_root, place, local_roots) = if !project_roots.is_empty() {
             if !choices.groups.contains(&Group::Workspace) {
                 choices.groups.push(Group::Workspace);
                 choices.groups.sort();
@@ -156,56 +152,34 @@ impl SessionManager {
             // Only a local root may become the session's `workspace_root` (MCP roots, rules).
             let primary_local = project_roots
                 .iter()
-                .filter(|r| r.ssh.is_none())
+                .filter(|r| !r.is_remote())
                 .find(|r| r.is_primary)
-                .or_else(|| project_roots.iter().find(|r| r.ssh.is_none()))
+                .or_else(|| project_roots.iter().find(|r| !r.is_remote()))
                 .map(|r| r.path.display().to_string());
-            (primary_local, None, project_roots)
+            (primary_local, Place::Local, project_roots)
         } else if !preset_roots.is_empty() {
             let primary = preset_roots
                 .iter()
                 .find(|r| r.is_primary)
                 .map(|r| r.path.clone());
-            (primary, None, crate::preset_roots::named(&preset_roots))
+            (
+                primary,
+                Place::Local,
+                crate::preset_roots::named(&preset_roots),
+            )
         } else {
-            match (
-                choices.groups.contains(&Group::Workspace),
-                &requested_root,
-                &requested_ssh,
-            ) {
-                (true, Some(root), Some(host_id)) => {
-                    let path = remote_workspace_path(root)?;
-                    let target = self.registry.ssh_target(host_id).await?;
-                    let backend = Arc::new(oort_tools::SshWorkspaceBackend::new(
-                        target,
-                        path.clone(),
-                        false,
-                    ));
-                    let named = oort_workbench::NamedLocalRoot {
-                        alias: String::new(),
-                        path: path.clone().into(),
-                        is_primary: true,
-                        read_only: false,
-                        ssh: Some(backend),
-                    };
-                    (Some(path), Some(host_id.clone()), vec![named])
+            match (choices.groups.contains(&Group::Workspace), &requested_root) {
+                (true, Some(root)) => {
+                    let path = self.registry.workspace_path(&requested_place, root).await?;
+                    let root = self.registry.single_root(&requested_place, &path).await?;
+                    (Some(path), requested_place, vec![root])
                 }
-                (true, Some(root), None) => {
-                    let root = canonical_workspace(root)?;
-                    let named = oort_workbench::NamedLocalRoot::local(
-                        String::new(),
-                        root.clone().into(),
-                        true,
-                        false,
-                    );
-                    (Some(root), None, vec![named])
-                }
-                (true, None, _) => {
+                (true, None) => {
                     return Err(ApiError::BadRequest(
                         "the workspace tool group needs a workspace_root".into(),
                     ));
                 }
-                (false, _, _) => (None, None, Vec::new()),
+                (false, _) => (None, Place::Local, Vec::new()),
             }
         };
         // Git worktree isolation (#106): which local root gets its own worktree.
@@ -254,7 +228,8 @@ impl SessionManager {
         };
         let wt_lineage = Lineage {
             workspace_root: workspace_root.clone(),
-            workspace_ssh_host_id: workspace_ssh_host_id.clone(),
+            workspace_ssh_host_id: place.ssh_host_id(),
+            remote_node_id: place.remote_node_id(),
             worktree: worktree.clone(),
             ..Default::default()
         };
@@ -352,7 +327,8 @@ impl SessionManager {
         };
         let mut lineage = Lineage {
             workspace_root,
-            workspace_ssh_host_id: workspace_ssh_host_id.clone(),
+            workspace_ssh_host_id: place.ssh_host_id(),
+            remote_node_id: place.remote_node_id(),
             builtin_groups: choices
                 .groups
                 .iter()
@@ -408,10 +384,9 @@ impl SessionManager {
         *created_worktree = None;
         // The path as the user wrote it (not the canonical one), so that picking a symlinked
         // folder and chatting in it stay one history entry.
-        if let (true, Some(root), None) = (
-            !req.ephemeral && choices.groups.contains(&Group::Workspace),
+        if let (true, Some(root)) = (
+            !req.ephemeral && place.is_local() && choices.groups.contains(&Group::Workspace),
             &requested_root,
-            &workspace_ssh_host_id,
         ) {
             crate::fs_api::remember(&self.registry.workspaces, root).await;
         }

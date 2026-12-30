@@ -76,8 +76,8 @@ pub async fn find_references(
         return Ok(DefinitionResponse::none());
     }
 
-    let mut locations = if target.root.ssh.is_some() {
-        search_ssh_references(&target, symbol).await
+    let mut locations = if target.root.is_remote() {
+        search_remote_references(&target, symbol).await
     } else {
         let symbol = symbol.to_string();
         tokio::task::spawn_blocking(move || search_local_references(&target, &symbol))
@@ -196,8 +196,8 @@ fn search_local_references(target: &NavTarget, symbol: &str) -> Vec<DefinitionLo
     out
 }
 
-async fn search_ssh_references(target: &NavTarget, symbol: &str) -> Vec<DefinitionLocation> {
-    // Fast over the existing SSH transport, and respects .gitignore.
+async fn search_remote_references(target: &NavTarget, symbol: &str) -> Vec<DefinitionLocation> {
+    // Runs on the remote machine, and respects .gitignore.
     let args = ["grep", "-n", "-I", "-w", "-F", "-e", symbol];
     let Some(out) = git_for(&target.root, &args, None, GIT_TIMEOUT).await else {
         return Vec::new();

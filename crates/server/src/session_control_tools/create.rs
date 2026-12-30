@@ -127,6 +127,7 @@ impl LocalTool for CreateSessionTool {
         let mut inherited = None;
         let mut builtin_groups = None;
         let mut workspace_ssh_host_id = None;
+        let mut remote_node_id = None;
 
         // Inherit backend & workspace defaults from the caller session when omitted.
         if acp_agent_id.is_none()
@@ -137,6 +138,8 @@ impl LocalTool for CreateSessionTool {
             if workspace_root.is_none() {
                 workspace_root = caller.meta.lineage.workspace_root.clone();
             }
+            // The path is one on the caller's node (#322); its agent, if it has one, runs there.
+            remote_node_id = caller.meta.lineage.remote_node_id.clone();
             if caller.meta.provider == ACP_PROVIDER {
                 // The caller's agent, with its mode and config options.
                 inherited = m
@@ -174,6 +177,7 @@ impl LocalTool for CreateSessionTool {
             acp_agent_id,
             workspace_root,
             workspace_ssh_host_id,
+            remote_node_id,
             builtin_groups,
             message,
             spawn_depth: next_depth,
