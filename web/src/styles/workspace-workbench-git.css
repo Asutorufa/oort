@@ -160,6 +160,7 @@ button.wb-branch-item.current .wb-branch-icon { color: var(--accent-text); }
   flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none;
   color: var(--text-primary); font-size: 12.5px; font-family: inherit;
 }
+.wb-history-search input:focus { box-shadow: none; }
 .wb-commit-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; }
 .wb-commit-group { display: flex; flex-direction: column; gap: 1px; }
 .wb-commit-card {

@@ -143,6 +143,152 @@
   [data-theme="native"] .accent-card { height: 30px; padding: 0 10px 0 9px; }
 }
 
+/* ----- material: push buttons, switches, segments, fields and filters -----
+   Only with a mouse on a wide window, as the sizes above. */
+@media (min-width: 768px) and (pointer: fine) {
+  [data-theme="native"][data-mode="light"] {
+    --native-face: linear-gradient(#FFFFFF, #F7F7F9);
+    --native-face-hover: linear-gradient(#F9F9FB, #F9F9FB);
+    --native-face-active: linear-gradient(#EFEFF2, #EFEFF2);
+    --native-face-line: rgba(0, 0, 0, 0.14);
+    --native-face-foot: rgba(0, 0, 0, 0.20);
+    --native-face-depth: 0 1px 1px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --native-primary: #4A4A52;
+    --native-primary-hover: #55555E;
+    --native-primary-active: #3E3E46;
+    --native-primary-line: rgba(0, 0, 0, 0.12);
+    --native-switch: #5A5A64;
+    --seg-pill: #FFFFFF;
+    --seg-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  }
+  [data-theme="native"][data-mode="dark"] {
+    --native-face: linear-gradient(#2E2E34, #27272C);
+    --native-face-hover: linear-gradient(#333339, #333339);
+    --native-face-active: linear-gradient(#242429, #242429);
+    --native-face-line: rgba(255, 255, 255, 0.12);
+    --native-face-foot: rgba(255, 255, 255, 0.12);
+    --native-face-depth: 0 1px 1px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --native-primary: #5A5A64;
+    --native-primary-hover: #666671;
+    --native-primary-active: #4E4E57;
+    --native-primary-line: rgba(255, 255, 255, 0.12);
+    --native-switch: #7C7C88;
+    --seg-pill: #34343B;
+    --seg-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  [data-theme="native"] {
+    --native-on-primary: #FFFFFF;
+    /* A button with no class of its own takes its face from here. Not `--btn-secondary-hover`: tabs and
+       rows without a hover of their own take that one, and they are flat. */
+    --btn-secondary-bg: var(--native-face);
+  }
+  /* The chat of a bot with another accent has the same material in that accent. */
+  [data-theme="native"] [data-theme]:not([data-theme="native"]) {
+    --native-primary: var(--primary);
+    --native-primary-hover: var(--primary-hover);
+    --native-primary-active: var(--primary-hover);
+    --native-switch: var(--primary);
+    --native-on-primary: var(--on-primary);
+  }
+
+  /* What the pointer does to a button; the faces below read it. */
+  [data-theme="native"] :is(button, .btn, .button):hover:not(:disabled) {
+    --face: var(--native-face-hover);
+    --primary-face: var(--native-primary-hover);
+  }
+  [data-theme="native"] :is(button, .btn, .button):is(:active, .on, .active, .chosen, [aria-pressed="true"]):not(:disabled) {
+    --face: var(--native-face-active);
+    --face-depth: inset 0 1px 1px rgba(0, 0, 0, 0.06);
+    --primary-face: var(--native-primary-active);
+  }
+
+  /* `#native-material` is no element: it makes these lists outrank the rules each page has for its own
+     buttons, some of which are seven classes long. */
+  [data-theme="native"] :is(#native-material,
+    .btn:not(.primary, .ghost, .danger, .send, .tool-btn, .link), .danger-outline:not(.ghost), .settings button.danger,
+    .head-action:not(.primary-action), .pf-btn.secondary, .mc-btn.outline,
+    .wb-btn-outline, .wb-btn-soft, .wb-btn-danger, .wb-chip-btn, .wb-wt-banner-btn:not(.is-primary),
+    .canvas-tool-btn, .cv-btn, .term-btn:not(.primary), .insp-action, .history-seq-btn,
+    .kb-btn-sm, .ch-test, .au-action:not(.primary), .nc-deny, .fork-lineage-action, .goal-danger-btn,
+    .acp-preset, .mini-chip, .toggle-chip, .chip-btn
+  ) {
+    border: 1px solid var(--native-face-line);
+    border-bottom-color: var(--native-face-foot);
+    border-radius: 6px;
+    background: var(--face, var(--native-face)) border-box;
+    box-shadow: var(--face-depth, var(--native-face-depth));
+  }
+  [data-theme="native"] :is(#native-material,
+    button.primary:not(.send), .btn.primary:not(.send), .head-action.primary-action, .pf-btn.save, .mc-btn.primary,
+    .wb-btn-primary, .wb-wt-banner-btn.is-primary, .wb-tab-save-btn, .term-btn.primary, .nc-approve
+  ) {
+    height: 28px;
+    min-height: 0;
+    padding: 0 11px;
+    border: 1px solid var(--native-primary-line);
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  [data-theme="native"] :is(#native-material, .wb-btn-primary, .wb-tab-save-btn, .nc-approve, .btn.small.primary, .btn.sm.primary, .dock-actions .btn.primary:not(.send)) {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  [data-theme="native"] :is(#native-material,
+    button.primary, .btn.primary, .btn.send:not(:disabled, .danger), .head-action.primary-action, .pf-btn.save, .mc-btn.primary,
+    .wb-btn-primary, .wb-wt-banner-btn.is-primary, .wb-tab-save-btn, .term-btn.primary, .nc-approve
+  ) {
+    background: linear-gradient(rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0)) border-box, var(--primary-face, var(--native-primary));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.14);
+    color: var(--native-on-primary);
+  }
+  :root[data-theme="native"] .mission .mc-btn.primary:hover:not(:disabled) { opacity: 1; }
+  :root[data-theme="native"] :is(.pf-actions .pf-btn, .mission .mc-btn, .mc-drawer .mc-btn) { height: 28px; padding: 0 11px; font-size: 12.5px; }
+
+  [data-theme="native"] :is(.wb-btn-outline, .wb-btn-soft, .wb-btn-danger) { height: 26px; padding: 0 9px; }
+  [data-theme="native"] .ch-test { height: 28px; padding: 0 10px; }
+
+  /* Switches and check boxes. */
+  [data-theme="native"] :is(#native-material, .switch) { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12); }
+  [data-theme="native"] :is(#native-material, .switch.on) { background: var(--native-switch); }
+  [data-theme="native"] :is(#native-material, .switch.on:hover:not(:disabled)) { background: color-mix(in srgb, var(--native-switch) 90%, var(--text-primary)); }
+  [data-theme="native"] .switch .switch-knob { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.08); }
+  [data-theme="native"] .switch.on .switch-knob { background: var(--native-on-primary); }
+  [data-theme="native"] .checkbox.on .checkbox-box { border-color: transparent; background: var(--native-switch); color: var(--native-on-primary); }
+  [data-theme="native"] :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--native-switch); }
+
+  /* Segments: a sunk track, a raised piece. */
+  [data-theme="native"] :is(.segmented, .sb-actions .sb-group-toggle, .wb-seg, .cv-mode-group) { box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05); }
+  [data-theme="native"] :is(.wb-seg-pill, .wb-seg button.active:not(:has(.wb-seg-pill)), .cv-seg-btn[aria-pressed="true"], .sb-group-pill) {
+    background: var(--seg-pill);
+    box-shadow: var(--seg-pill-shadow);
+  }
+
+  /* Fields are sunk where buttons are raised. The plain rule is as weak as the one in index.css, so
+     a field inside another box stays bare; that box is listed below. */
+  :where([data-theme="native"]) :is(input, textarea, select):where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], .lib-search-input)) {
+    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.04);
+  }
+  [data-theme="native"] :is(
+    .select-trigger:not(.tool, .ghost), .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box,
+    .au-box, .au-text, .ch-input, .ch-box, .ch-textarea, .wb-commit-box textarea
+  ):not(:focus, :focus-within, .open) { border: 1px solid var(--border-default); box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.04); }
+  /* Focus is one thin line, on the box where there is one. */
+  [data-theme="native"] :is(
+    .wsp-field, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .au-box, .ch-box
+  ):focus-within { border: 1px solid var(--border-strong); box-shadow: 0 0 0 1px var(--border-default); }
+  [data-theme="native"] .settings :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):not(:focus) { border-color: var(--border-default); }
+
+  /* Filters and badges of Mission Control: a quiet plane, never a black pill. */
+  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab) { padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
+  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab):hover:not(:disabled, .on) { background: var(--bg-hover); color: var(--text-primary); }
+  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab).on,
+  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab).on:hover:not(:disabled) { color: var(--text-primary); }
+  :root[data-theme="native"] :is(.mc-chip-pill, .mc-tab-pill) { inset: -1px; border: 1px solid var(--border-default); background: var(--bg-selected); }
+  :root[data-theme="native"] :is(.mc-pill, .mc-live, .mc-quota .acp-quota, .badge, .dsk-state-badge) { border-radius: 5px; }
+}
+
 /* ===== 4. Conversation: cards and code (messages are in message.css) ===== */
 [data-theme="native"] .row-user .sticker-user { align-self: flex-start; }
 [data-theme="native"] .edit-card { max-width: 100%; border-width: 1px; border-radius: 8px; box-shadow: none; }

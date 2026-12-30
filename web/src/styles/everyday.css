@@ -95,8 +95,10 @@
 /* ----- main views (apps, bots) ----- */
 .main-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; margin-right: 8px; overflow: hidden; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 16px; box-shadow: var(--shadow-canvas); }
 .ev-page { flex: 1; min-height: 0; overflow: auto; padding: 24px 32px 32px; display: flex; flex-direction: column; gap: 20px; }
-.ev-page-head { display: flex; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle); }
-.ev-page-head > div:first-child, .ev-page-head > .grow { flex: 1; min-width: 0; }
+/* The title keeps a readable width: actions that do not fit beside it take the next line together. */
+.ev-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle); }
+.ev-page-head > div:first-child, .ev-page-head > .grow { flex: 1 1 260px; min-width: 0; }
+.ev-page-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 12px; margin-left: auto; }
 .ev-page-head h1 { font-size: 18px; line-height: 24px; letter-spacing: -0.2px; }
 .ev-page-head p { margin: 4px 0 0; font-size: 13px; color: var(--text-secondary); }
 .ev-empty { margin: 0; color: var(--text-muted); font-size: 13px; }
@@ -246,7 +248,6 @@
 @media (max-width: 767px) {
   .main-view { margin-right: 0; border-radius: 0; border: 0; }
   .ev-page { padding: 16px; }
-  .ev-page-head { flex-wrap: wrap; }
   .modal.onboard { padding: 20px; }
 }
 

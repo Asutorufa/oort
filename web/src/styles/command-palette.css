@@ -84,6 +84,8 @@
   line-height: 22px;
 }
 
+.cmdk-input:focus { box-shadow: none; }
+
 .cmdk-input::placeholder {
   color: var(--text-muted);
 }

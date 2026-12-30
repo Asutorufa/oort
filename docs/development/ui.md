@@ -58,6 +58,7 @@ Accent themes change colors; `native` also changes the layout, in CSS only. Pane
 - Fonts, corners and message blocks are in `styles/message.css`, because shared pages need them. Everything else is in `styles/theme-native.css`.
 - There, `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.
 - The plain rules for buttons and fields in `index.css` read their size from `--btn-*` and `--field-*`, with the usual sizes as fallbacks. The theme sets those instead of overriding the rules, so a control with a size of its own keeps it.
+- The material of controls (raised push buttons, sunk fields and tracks) is one block there: two lists of button classes read `--native-*`, and `--face*` carries hover and press. A new button class with a fill of its own joins one of the lists; borderless ones stay flat.
 - Phones keep the usual layout, and touch screens the large targets. Floating panels are see-through only where their blur is drawn (not under reduced motion or transparency).
 
 ## Chat scenes (#309)

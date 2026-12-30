@@ -232,28 +232,30 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
           <h1>{t(bot ? "bots.editTitle" : "bots.newTitle")}</h1>
           <p>{t("bots.editSubtitle", { name: form.display_name || t("bots.thisBot") })}</p>
         </div>
-        {bot && (
-          <button type="button" className="btn ghost danger-outline" onClick={() => setConfirmDelete(true)}>
-            {t("common.delete")}
+        <div className="ev-page-actions">
+          {bot && (
+            <button type="button" className="btn ghost danger-outline" onClick={() => setConfirmDelete(true)}>
+              {t("common.delete")}
+            </button>
+          )}
+          {bot && (
+            <motion.button type="button" className="btn ghost" whileTap={tap} disabled={busy} onClick={() => void duplicate()}>
+              {t("bots.duplicate")}
+            </motion.button>
+          )}
+          <button type="button" className="btn" onClick={() => guard(onClose)}>
+            {t("common.cancel")}
           </button>
-        )}
-        {bot && (
-          <motion.button type="button" className="btn ghost" whileTap={tap} disabled={busy} onClick={() => void duplicate()}>
-            {t("bots.duplicate")}
+          {bot && (
+            <motion.button type="button" className="btn" whileTap={tap} onClick={() => guard(() => chatWith(bot))}>
+              <ChatBubbleIcon size={14} />
+              {t("bots.chatNow")}
+            </motion.button>
+          )}
+          <motion.button type="button" className="btn primary" whileTap={tap} disabled={busy} onClick={() => void save()}>
+            {t("bots.save")}
           </motion.button>
-        )}
-        <button type="button" className="btn" onClick={() => guard(onClose)}>
-          {t("common.cancel")}
-        </button>
-        {bot && (
-          <motion.button type="button" className="btn" whileTap={tap} onClick={() => guard(() => chatWith(bot))}>
-            <ChatBubbleIcon size={14} />
-            {t("bots.chatNow")}
-          </motion.button>
-        )}
-        <motion.button type="button" className="btn primary" whileTap={tap} disabled={busy} onClick={() => void save()}>
-          {t("bots.save")}
-        </motion.button>
+        </div>
       </div>
       <ErrorBar error={error} onDismiss={() => setError(null)} />
       <AnimatePresence initial={false}>

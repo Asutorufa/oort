@@ -347,6 +347,9 @@ button.lib-new-btn:hover:not(:disabled) { background: var(--bg-hover); color: va
   outline: none;
 }
 
+/* The box shows the focus; the plain ring of a field would be a second one inside it. */
+.lib-search-input:focus, .lib-tags-inline-input:focus { box-shadow: none; }
+
 .lib-search-input::placeholder {
   color: var(--text-muted);
 }
