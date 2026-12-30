@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use crate::canvas::{self, CanvasSnapshot, Fit};
 use crate::conversation::{Block, Bot, ConversationSnapshot, Source, Speaker, Table, Turn};
-use crate::richtext::{self, Diagrams};
+use crate::richtext::{self, Diagrams, Images};
 use crate::schema::{AgentPayload, Payload, ShareBundle, ShareKind};
 use crate::{Look, date, escape_html as esc, highlight, is_image_data_url, style};
 
@@ -42,7 +42,7 @@ section.part{display:flex;flex-direction:column;gap:8px}\
 @media (max-width:767px){main{padding:20px 14px 32px;gap:18px}.row-assistant{gap:10px}.widget-picture{min-width:520px}.bubble.user{max-width:88%}}\
 @media print{main{max-width:none;padding:0}.table-scroll{max-height:none}details{break-inside:avoid}}";
 
-fn page(title: &str, look: Look, css: &str, body: &str) -> String {
+pub(crate) fn page(title: &str, look: Look, css: &str, body: &str) -> String {
     let timeline = if body.contains("class=\"tl") {
         style::timeline_css()
     } else {
@@ -171,7 +171,7 @@ pub fn conversation(c: &ConversationSnapshot) -> String {
         );
     }
     for t in &c.turns {
-        turn(&mut body, t, c.bot.as_ref(), &c.diagrams);
+        turn(&mut body, t, c.bot.as_ref(), &c.diagrams, &c.images);
     }
     if c.show_footer {
         let _ = writeln!(
@@ -187,11 +187,11 @@ pub fn conversation(c: &ConversationSnapshot) -> String {
     page(&c.title, c.look, &face.unwrap_or_default(), &body)
 }
 
-fn turn(out: &mut String, t: &Turn, bot: Option<&Bot>, diagrams: &Diagrams) {
+fn turn(out: &mut String, t: &Turn, bot: Option<&Bot>, diagrams: &Diagrams, images: &Images) {
     if t.role == Speaker::User {
         out.push_str("<section class=\"row-user\">\n");
         for b in &t.blocks {
-            block(out, b, t.role, diagrams);
+            block(out, b, t.role, diagrams, images);
         }
         out.push_str("</section>\n");
         return;
@@ -222,7 +222,7 @@ fn turn(out: &mut String, t: &Turn, bot: Option<&Bot>, diagrams: &Diagrams) {
             out.push_str("<div class=\"tl-rail\">");
         }
         for b in run {
-            block(out, b, t.role, diagrams);
+            block(out, b, t.role, diagrams, images);
         }
         if rail {
             out.push_str("</div>\n");
@@ -231,7 +231,7 @@ fn turn(out: &mut String, t: &Turn, bot: Option<&Bot>, diagrams: &Diagrams) {
     out.push_str("</div></section>\n");
 }
 
-fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
+fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams, images: &Images) {
     match b {
         // What a person typed is shown as typed, not as Markdown.
         Block::Text { text, .. } if role == Speaker::User => {
@@ -245,7 +245,7 @@ fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
             let _ = write!(
                 out,
                 "<div class=\"markdown\">{}</div>",
-                richtext::to_html(text, diagrams)
+                richtext::to_html_with_images(text, diagrams, images)
             );
             push_sources(out, sources);
         }
@@ -327,7 +327,7 @@ fn block(out: &mut String, b: &Block, role: Speaker, diagrams: &Diagrams) {
                 esc(name)
             );
         }
-        Block::Canvas { canvas, height, .. } => figure(out, canvas, *height, diagrams),
+        Block::Canvas { canvas, height, .. } => figure(out, canvas, *height, diagrams, images),
         Block::Widget {
             title,
             widget_type,
@@ -466,7 +466,13 @@ fn data_table(out: &mut String, title: &str, t: &Table) {
 }
 
 /// A canvas inside of a conversation: pictures as pictures, HTML in a sandboxed frame.
-fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &Diagrams) {
+fn figure(
+    out: &mut String,
+    c: &CanvasSnapshot,
+    height: Option<u32>,
+    diagrams: &Diagrams,
+    images: &Images,
+) {
     out.push_str("<figure>");
     if !c.title.is_empty() {
         let _ = write!(
@@ -496,10 +502,11 @@ fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &
             } else {
                 diagrams
             };
+            let images = if images.is_empty() { &c.images } else { images };
             let _ = write!(
                 out,
                 "<div class=\"markdown\">{}</div>",
-                richtext::to_html(&c.content, diagrams)
+                richtext::to_html_with_images(&c.content, diagrams, images)
             );
         }
         kind => {

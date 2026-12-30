@@ -142,7 +142,11 @@ impl Source {
         }
     }
 
-    pub(crate) async fn snapshot(self, m: &SessionManager) -> Result<Snapshot, ApiError> {
+    pub(crate) async fn snapshot(
+        self,
+        m: &SessionManager,
+        embed_markdown_images: bool,
+    ) -> Result<Snapshot, ApiError> {
         match self {
             Self::Conversation {
                 session_id,
@@ -158,6 +162,28 @@ impl Source {
                     ));
                 }
                 c.add_pictures(diagrams, &widgets, tables);
+                if embed_markdown_images {
+                    let texts: Vec<&str> = c
+                        .turns
+                        .iter()
+                        .filter(|t| t.role == conversation::Speaker::Assistant)
+                        .flat_map(|t| &t.blocks)
+                        .filter_map(|b| match b {
+                            conversation::Block::Text { text, .. } => Some(text.as_str()),
+                            conversation::Block::Canvas { canvas, .. }
+                                if canvas.kind == "markdown" =>
+                            {
+                                Some(canvas.content.as_str())
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if !texts.is_empty() {
+                        c.add_images(
+                            pictures::markdown_images(m, &texts, MAX_IMAGES_BYTES as usize).await,
+                        );
+                    }
+                }
                 Ok(Snapshot::Conversation(c))
             }
             Self::Canvas {
@@ -184,6 +210,12 @@ impl Source {
                 let mut c = version.freeze(live.as_deref(), look, &clean);
                 c.image = image.filter(|i| oort_share::is_image_data_url(i));
                 c.add_diagrams(diagrams);
+                if embed_markdown_images && c.kind == "markdown" {
+                    c.add_images(
+                        pictures::markdown_images(m, &[&c.content], MAX_IMAGES_BYTES as usize)
+                            .await,
+                    );
+                }
                 c.exported_at = Some(crate::now_ms());
                 Ok(Snapshot::Canvas(c))
             }
@@ -203,6 +235,12 @@ impl Source {
                 let mut c = canvas::freeze("inline", &title, &kind, 1, &content, look, &clean);
                 c.image = image.filter(|i| oort_share::is_image_data_url(i));
                 c.add_diagrams(diagrams);
+                if embed_markdown_images && c.kind == "markdown" {
+                    c.add_images(
+                        pictures::markdown_images(m, &[&c.content], MAX_IMAGES_BYTES as usize)
+                            .await,
+                    );
+                }
                 c.exported_at = Some(crate::now_ms());
                 Ok(Snapshot::Canvas(c))
             }
@@ -346,11 +384,11 @@ async fn preview(
     State(m): State<AppState>,
     Json(source): Json<Source>,
 ) -> Result<Json<Snapshot>, ApiError> {
-    Ok(Json(source.snapshot(&m).await?))
+    Ok(Json(source.snapshot(&m, false).await?))
 }
 
 async fn html(State(m): State<AppState>, Json(source): Json<Source>) -> Result<Response, ApiError> {
-    let snapshot = source.snapshot(&m).await?;
+    let snapshot = source.snapshot(&m, true).await?;
     let name = format!("{}.html", oort_share::file_stem(snapshot.title()));
     Ok((
         [

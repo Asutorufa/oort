@@ -7,7 +7,7 @@ use oort_llm::{ContentPart, Message, Role, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::richtext::Diagrams;
+use crate::richtext::{Diagrams, Images};
 use crate::{Look, Sanitizer, date, escape_html, richtext, style};
 
 pub const RENDER_CANVAS: &str = "render_canvas";
@@ -77,6 +77,9 @@ pub struct CanvasSnapshot {
     /// Drawn Mermaid diagrams inside a `markdown` canvas: trimmed source → picture (data URL).
     #[serde(default, skip_serializing_if = "Diagrams::is_empty")]
     pub diagrams: Diagrams,
+    /// Embedded Markdown images inside a `markdown` canvas: original URL → picture (data URL).
+    #[serde(default, skip_serializing_if = "Images::is_empty")]
+    pub images: Images,
     /// When the snapshot was exported, in milliseconds since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exported_at: Option<i64>,
@@ -87,6 +90,12 @@ impl CanvasSnapshot {
     /// URL is left out.
     pub fn add_diagrams(&mut self, diagrams: Diagrams) {
         self.diagrams = richtext::normalize_diagrams(diagrams);
+    }
+
+    /// Adds embedded Markdown images for a `markdown` canvas. Anything that is not an image data
+    /// URL is left out.
+    pub fn add_images(&mut self, images: Images) {
+        self.images = richtext::normalize_images(images);
     }
 }
 
@@ -132,6 +141,7 @@ pub fn freeze(
         look,
         image: None,
         diagrams: Diagrams::new(),
+        images: Images::new(),
         exported_at: None,
     }
 }
@@ -372,7 +382,8 @@ fn footer_text(exported_at: Option<i64>) -> String {
     }
 }
 
-/// A static, script-free HTML document for `markdown` and `mermaid` canvases.
+/// A static, script-free HTML document for `markdown` and `mermaid` canvases, reusing the same
+/// page shell and stylesheet cascade as shared conversations (`html::page`).
 fn static_document(canvas: &CanvasSnapshot) -> String {
     let footer = footer_text(canvas.exported_at);
     let (extra_css, body) = if canvas.kind == "mermaid" {
@@ -389,41 +400,22 @@ fn static_document(canvas: &CanvasSnapshot) -> String {
         };
         (
             "body{min-height:100vh;display:flex;flex-direction:column}\
-             main{flex:1;display:flex;flex-direction:column;max-width:960px;width:100%;margin:0 auto;padding:32px 24px 40px;gap:24px}\
+             main{flex:1;max-width:960px;width:100%}\
              .diagram{flex:1;display:flex;align-items:center;justify-content:center}\
              .diagram img{display:block;max-width:100%;height:auto}\
-             .diagram pre{white-space:pre-wrap;margin:0}\
-             footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}\
-             @media (max-width:767px){main{padding:20px 14px 32px}}\
-             @media print{main{max-width:none;padding:0}}",
-            format!("<div class=\"diagram\">{diagram}</div><footer>{footer}</footer>"),
+             .diagram pre{white-space:pre-wrap;margin:0}",
+            format!("<div class=\"diagram\">{diagram}</div>\n<footer>{footer}</footer>\n"),
         )
     } else {
         (
-            "main{max-width:760px;margin:0 auto;padding:32px 24px 40px;display:flex;flex-direction:column;gap:24px}\
-             math{font-size:1.2em}\
-             footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}\
-             @media (max-width:767px){main{padding:20px 14px 32px;gap:18px}}\
-             @media print{main{max-width:none;padding:0}}",
+            "",
             format!(
-                "<article class=\"markdown\">{}</article>\n<footer>{footer}</footer>",
-                richtext::to_html(&canvas.content, &canvas.diagrams)
+                "<article class=\"markdown\">{}</article>\n<footer>{footer}</footer>\n",
+                richtext::to_html_with_images(&canvas.content, &canvas.diagrams, &canvas.images)
             ),
         )
     };
-    format!(
-        "<!doctype html>\n<html lang=\"{lang}\" {attributes}>\n<head>\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-         <meta name=\"generator\" content=\"Oort\">\n<meta name=\"referrer\" content=\"no-referrer\">\n\
-         <title>{title}</title>\n<style>:root{{{vars}}}{message}{shared}{extra_css}</style>\n</head>\n<body>\n\
-         <main>\n{body}\n</main>\n</body>\n</html>\n",
-        lang = canvas.look.lang.as_str(),
-        attributes = canvas.look.attributes(),
-        title = escape_html(&canvas.title),
-        vars = canvas.look.variables(),
-        message = style::message_css(),
-        shared = style::PAGE_CSS,
-    )
+    crate::html::page(&canvas.title, canvas.look, extra_css, &body)
 }
 
 fn build(canvas: &CanvasSnapshot, fit: Option<Fit>) -> String {
@@ -469,7 +461,7 @@ fn build(canvas: &CanvasSnapshot, fit: Option<Fit>) -> String {
                 canvas.look.variables(),
                 style::message_css(),
                 style::PAGE_CSS,
-                richtext::to_html(&canvas.content, &canvas.diagrams)
+                richtext::to_html_with_images(&canvas.content, &canvas.diagrams, &canvas.images)
             ),
         ),
     };
@@ -610,6 +602,7 @@ mod tests {
             look: dark(),
             image: None,
             diagrams: Diagrams::new(),
+            images: Images::new(),
             exported_at: None,
         }
     }
