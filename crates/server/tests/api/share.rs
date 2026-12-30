@@ -594,3 +594,64 @@ async fn markdown_share_renders_mermaid_diagrams_and_footer() {
     );
     s.stop().await;
 }
+
+#[tokio::test]
+async fn markdown_share_embeds_attachments_and_stickers() {
+    use base64::Engine as _;
+    const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(PNG_B64)
+        .unwrap();
+
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &workspace()).await;
+
+    // Upload a real attachment and read the built-in Oort mascot sticker URL.
+    let form = reqwest::multipart::Form::new().part(
+        "file",
+        reqwest::multipart::Part::bytes(png.clone())
+            .file_name("shot.png")
+            .mime_str("image/png")
+            .unwrap(),
+    );
+    let uploaded: Value = reqwest::Client::new()
+        .post(format!("{}/attachments", s.base))
+        .multipart(form)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let att_id = uploaded["attachments"][0]["id"].as_str().unwrap();
+
+    let catalog = s.get("/stickers").await;
+    let first = catalog["stickers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|st| st["pack_id"] == "oort-mascot")
+        .unwrap();
+    let pack_id = first["pack_id"].as_str().unwrap();
+    let sticker_id = first["id"].as_str().unwrap();
+
+    let md = format!(
+        "![Shot](/api/attachments/{att_id}?inline=1)\n\n\
+         ![Mascot](/api/stickers/{pack_id}/{sticker_id}/file)\n"
+    );
+
+    let inline = json!({
+        "type": "inline",
+        "title": "Rich Note",
+        "kind": "markdown",
+        "content": md,
+    });
+    let html = s.post("/share/html", inline).await.text().await.unwrap();
+    assert!(
+        html.contains("alt=\"Shot\"") && html.contains("alt=\"Mascot\""),
+        "{html}"
+    );
+    assert_eq!(html.matches("<img src=\"data:image/").count(), 2, "{html}");
+    assert!(!html.contains("/api/attachments/") && !html.contains("/api/stickers/"));
+    s.stop().await;
+}

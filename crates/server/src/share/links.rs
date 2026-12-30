@@ -59,7 +59,7 @@ pub(super) async fn create(
         reject_private(id, "sharing by link")?;
     }
     check_expiry(req.expires_at)?;
-    let snapshot = req.source.snapshot(&m).await?;
+    let snapshot = req.source.snapshot(&m, true).await?;
     let payload =
         serde_json::to_string(&snapshot).map_err(|e| ApiError::Internal(e.to_string()))?;
     if payload.len() > MAX_SNAPSHOT_BYTES {

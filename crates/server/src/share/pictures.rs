@@ -2,6 +2,7 @@
 //! loads nothing, and a browser may not copy what another site shows, so a picture at a web
 //! address is fetched here, with the same guard as `web_fetch` (no local or private addresses).
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -82,17 +83,60 @@ pub(super) async fn picture(
     Json(Picture { data_url })
 }
 
-/// The picture at a web address or among the attachments as a data URL.
+/// Resolves unique non-`data:` Markdown images across `texts` as embedded data URLs within `budget`.
+pub(super) async fn markdown_images(
+    m: &SessionManager,
+    texts: &[&str],
+    mut budget: usize,
+) -> BTreeMap<String, String> {
+    let mut urls = Vec::new();
+    for text in texts {
+        for url in oort_share::richtext::image_urls(text) {
+            if !urls.contains(&url) {
+                urls.push(url);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for url in urls {
+        if let Some(data_url) = portable(m, url.trim(), Use::Card).await
+            && data_url.len() <= budget
+        {
+            budget -= data_url.len();
+            out.insert(url, data_url);
+        }
+    }
+    out
+}
+
+/// The picture at a web address, among the attachments, or in a sticker pack as a data URL.
 async fn portable(m: &SessionManager, r: &str, usage: Use) -> Option<String> {
     let reg = m.registry();
     if let Some(rest) = r.strip_prefix("/api/attachments/") {
-        let id = rest.split(['/', '?']).next()?;
+        let id = rest.split(['/', '?', '#']).next()?;
         let a = reg.attachments.get_attachment(id).await.ok()??;
         if a.size_bytes > MAX_BYTES as u64 {
             return None;
         }
         let bytes = reg.attachments.read_attachment(&a).await.ok()?;
         return embed(a.mime_type, bytes, usage).await;
+    }
+    let path = r.split(['?', '#']).next().unwrap_or(r);
+    if let Some(rest) = path.strip_prefix("/api/stickers/")
+        && let Some(stem) = rest.strip_suffix("/file")
+        && let Some((pack, id)) = stem.split_once('/')
+        && !pack.is_empty()
+        && !id.is_empty()
+        && !id.contains('/')
+    {
+        let (bytes, mime) = reg.stickers.file(pack, id).await.ok()?;
+        if bytes.len() > MAX_BYTES {
+            return None;
+        }
+        return embed(mime.to_string(), bytes, usage).await;
+    }
+    if !r.starts_with("http://") && !r.starts_with("https://") {
+        return None;
     }
     if let Ok(mut kept) = FETCHED.lock() {
         kept.retain(|f| f.until > Instant::now());

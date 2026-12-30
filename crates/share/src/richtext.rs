@@ -10,6 +10,9 @@ use crate::{escape_html, highlight, is_image_data_url};
 /// Drawn Mermaid diagrams: trimmed source → data URL of a picture.
 pub type Diagrams = BTreeMap<String, String>;
 
+/// Embedded Markdown images: original `dest_url` → data URL of a picture.
+pub type Images = BTreeMap<String, String>;
+
 /// Keeps only valid image data URLs and normalizes diagram source keys (CRLF → LF, trimmed).
 pub(crate) fn normalize_diagrams(diagrams: Diagrams) -> Diagrams {
     diagrams
@@ -29,6 +32,39 @@ pub(crate) fn normalize_diagrams(diagrams: Diagrams) -> Diagrams {
         .collect()
 }
 
+/// Keeps only valid image data URLs keyed by their original Markdown URL.
+pub(crate) fn normalize_images(images: Images) -> Images {
+    images
+        .into_iter()
+        .filter(|(src, url)| !src.is_empty() && is_image_data_url(url))
+        .collect()
+}
+
+fn parser_options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_MATH
+}
+
+/// Extracts all unique non-`data:` Markdown image URLs (`![alt](url)`) in document order.
+pub fn image_urls(markdown: &str) -> Vec<String> {
+    if !markdown.contains("![") {
+        return Vec::new();
+    }
+    let mut urls = Vec::new();
+    for event in Parser::new_ext(markdown, parser_options()) {
+        if let Event::Start(Tag::Image { dest_url, .. }) = event {
+            let url = dest_url.to_string();
+            if !url.is_empty() && !is_image_data_url(&url) && !urls.contains(&url) {
+                urls.push(url);
+            }
+        }
+    }
+    urls
+}
+
 fn link_allowed(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     ["https://", "http://", "mailto:", "#"]
@@ -43,13 +79,12 @@ enum Open {
 }
 
 pub fn to_html(markdown: &str, diagrams: &Diagrams) -> String {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_MATH;
+    to_html_with_images(markdown, diagrams, &Images::new())
+}
+
+pub fn to_html_with_images(markdown: &str, diagrams: &Diagrams, images: &Images) -> String {
     let mut open: Option<Open> = None;
-    let events = Parser::new_ext(markdown, options).filter_map(|event| {
+    let events = Parser::new_ext(markdown, parser_options()).filter_map(|event| {
         if let Some(current) = &mut open {
             return match (current, event) {
                 (Open::Code { text, .. }, Event::Text(t)) => {
@@ -66,7 +101,7 @@ pub fn to_html(markdown: &str, diagrams: &Diagrams) -> String {
                     let Some(Open::Image { url, alt }) = open.take() else {
                         return None;
                     };
-                    Some(raw(picture(&url, &alt)))
+                    Some(raw(picture(&url, &alt, images)))
                 }
                 (Open::Image { alt, .. }, Event::Text(t) | Event::Code(t)) => {
                     alt.push_str(&t);
@@ -187,10 +222,13 @@ fn code_block(lang: &str, text: &str, diagrams: &Diagrams) -> String {
     )
 }
 
-fn picture(url: &str, alt: &str) -> String {
+fn picture(url: &str, alt: &str, images: &Images) -> String {
     let alt = escape_html(alt);
     if is_image_data_url(url) {
         return format!("<img src=\"{url}\" alt=\"{alt}\">");
+    }
+    if let Some(data_url) = images.get(url).filter(|u| is_image_data_url(u)) {
+        return format!("<img src=\"{data_url}\" alt=\"{alt}\">");
     }
     let label = if alt.is_empty() { "image" } else { &alt };
     if link_allowed(url) {
@@ -223,10 +261,35 @@ mod tests {
 
     #[test]
     fn nothing_is_loaded() {
-        let out = md("![a *cat*](https://e.com/cat.png) ![x](data:image/png;base64,eA==)");
+        let md_src = "![a *cat*](https://e.com/cat.png) ![x](data:image/png;base64,eA==) ![att](/api/attachments/1?inline=1)\n\n```\n![ignored](https://e.com/code.png)\n```";
+        assert_eq!(
+            image_urls(md_src),
+            vec![
+                "https://e.com/cat.png".to_string(),
+                "/api/attachments/1?inline=1".to_string(),
+            ]
+        );
+        let out = md(md_src);
         assert!(out.contains("<a href=\"https://e.com/cat.png\""));
         assert!(out.contains("[a cat]"));
         assert!(out.contains("<img src=\"data:image/png;base64,eA==\" alt=\"x\">"));
+        assert!(out.contains("[att]"));
+
+        let images = normalize_images(Images::from([
+            (
+                "https://e.com/cat.png".into(),
+                "data:image/png;base64,Y2F0".into(),
+            ),
+            (
+                "/api/attachments/1?inline=1".into(),
+                "data:image/png;base64,YXR0".into(),
+            ),
+            ("evil".into(), "javascript:alert(1)".into()),
+        ]));
+        let embedded = to_html_with_images(md_src, &Diagrams::new(), &images);
+        assert!(embedded.contains("<img src=\"data:image/png;base64,Y2F0\" alt=\"a cat\">"));
+        assert!(embedded.contains("<img src=\"data:image/png;base64,YXR0\" alt=\"att\">"));
+        assert!(!embedded.contains("https://e.com/cat.png"));
     }
 
     #[test]

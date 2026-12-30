@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::canvas::{self, CanvasSnapshot, CanvasSource, CanvasVersion, LiveFile};
-use crate::richtext::Diagrams;
+use crate::richtext::{Diagrams, Images};
 use crate::schema::SCHEMA_VERSION;
 use crate::{Look, Sanitizer};
 
@@ -87,6 +87,9 @@ pub struct ConversationSnapshot {
     /// Drawn Mermaid diagrams: source → picture (data URL).
     #[serde(default, skip_serializing_if = "Diagrams::is_empty")]
     pub diagrams: Diagrams,
+    /// Embedded Markdown images: original URL → picture (data URL).
+    #[serde(default, skip_serializing_if = "Images::is_empty")]
+    pub images: Images,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +670,7 @@ pub fn snapshot(
         }),
         turns,
         diagrams: Diagrams::new(),
+        images: Images::new(),
     }
 }
 
@@ -704,6 +708,12 @@ impl ConversationSnapshot {
                 _ => {}
             }
         }
+    }
+
+    /// Adds embedded Markdown images resolved by the host. Anything that is not an image data URL
+    /// is left out.
+    pub fn add_images(&mut self, images: Images) {
+        self.images = crate::richtext::normalize_images(images);
     }
 }
 
