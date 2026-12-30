@@ -22,7 +22,7 @@ import { sideOfSelected, slidePane } from "../../lib/paneSlide";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
 import { TermTabSwitcher } from "./TermTabSwitcher";
-import { saveTerminalHeight, TERM_MIN_HEIGHT, type TerminalDock } from "./terminalDock";
+import { CHAT_MIN_HEIGHT_WITH_TERMINAL, saveTerminalHeight, TERM_MIN_HEIGHT, TERM_RESIZE_HANDLE_PX, type TerminalDock } from "./terminalDock";
 import { useTabOrder } from "./useTabOrder";
 
 /** A workspace root a terminal can open in. */
@@ -366,8 +366,13 @@ export default function TerminalDrawer({
     const startY = e.clientY;
     const startH = height;
     let last = startH;
+    const col = e.currentTarget.closest(".chat-col");
     const onMove = (ev: PointerEvent) => {
-      const max = Math.max(TERM_MIN_HEIGHT, window.innerHeight * 0.75);
+      const colH = col ? col.getBoundingClientRect().height : window.innerHeight;
+      const max = Math.max(
+        TERM_MIN_HEIGHT,
+        Math.min(window.innerHeight * 0.75, colH - CHAT_MIN_HEIGHT_WITH_TERMINAL - TERM_RESIZE_HANDLE_PX),
+      );
       last = Math.min(max, Math.max(TERM_MIN_HEIGHT, startH + (startY - ev.clientY)));
       onHeightChange(last);
     };

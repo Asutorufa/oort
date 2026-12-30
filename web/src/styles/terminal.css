@@ -18,6 +18,11 @@
   overflow: hidden;
 }
 
+/* Keep enough room in .chat-main for the header and composer so the dock never collides with the header. */
+.term-slot-bottom:not(.maximized) {
+  max-height: max(148px, calc(100% - 260px));
+}
+
 .wb-terminal-body,
 .term-slot-side {
   flex: 1;
@@ -465,6 +470,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .term-host .xterm,

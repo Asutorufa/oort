@@ -10,6 +10,8 @@ const HEIGHT_KEY = "oort.terminal.height";
 export const TERM_MIN_HEIGHT = 140;
 export const TERM_DEFAULT_HEIGHT = 280;
 export const TERM_RESIZE_HANDLE_PX = 8;
+/** Minimum height reserved for `.chat-main` above a non-maximized bottom terminal (matches `terminal.css`). */
+export const CHAT_MIN_HEIGHT_WITH_TERMINAL = 260;
 
 export function loadTerminalHeight(): number {
   try {
