@@ -31,9 +31,32 @@ server keeps only hashes of both.
 | `--no-exec` | off | File access and read-only Git, but no commands, terminals or external agents |
 | `--config <FILE>` | see above | Where the identity is kept |
 
-`oort-node status` says whether a node runs here and what it is connected to. There is no
-installer for a background service: run it under systemd, launchd or a terminal multiplexer.
-It does not use an HTTP proxy.
+`oort-node status` says whether a node runs here and what it is connected to. It does not use an
+HTTP proxy.
+
+### Running in the background
+
+`oort-node connect` ends with its terminal. `oort-node service install` takes the same options,
+pairs if it has a token, and leaves a node running that also comes back after a crash or a restart
+of the machine. The dialog shows this command with **Keep it connected in the background** on.
+
+| | Registered as | Starts | Log |
+|---|---|---|---|
+| Linux | systemd user unit `oort-node.service`; a system unit for root | At boot (it turns on lingering for the user; where that is refused, it says how) | `journalctl --user -u oort-node` |
+| macOS | launchd agent `io.github.asutorufa.oort-node`; a daemon for root | At login; at boot for root | `~/Library/Logs/oort-node.log` |
+| Windows | `HKCU\…\CurrentVersion\Run`, no administrator needed | At sign-in; not restarted after a crash | `%APPDATA%\oort-node\config.log` |
+
+- `--root` (or the current directory), `--read-only`, `--no-exec` and `--name` are saved in
+  `config.service.json` next to the identity. Run `service install` again to change them; options
+  left out go back to their defaults.
+- The `PATH` of the shell that installs it is kept (Linux, macOS), so that `git` and external agents
+  are found. Install again after changing it.
+- `oort-node service restart` starts it again, for example after replacing the program;
+  Windows does not replace a running program: uninstall first and install again there.
+  `oort-node service uninstall` stops and removes it. The machine stays paired, and lingering stays on.
+- One identity connects once: a manual `oort-node connect` takes over from the service, which then
+  stops until `service restart`. It also stops for good when its token is revoked.
+- Without systemd, let the init system run `oort-node connect` with the options and `--config`.
 
 ### What the server can do there
 
@@ -66,7 +89,7 @@ Sessions of a deleted node stay, without a workspace.
 | Path | What it does |
 |---|---|
 | `crates/node-proto` | The protocol: control messages, frames, and the server's side of a connection (`client/`): RPCs, streams with flow control, `StdioSpec` |
-| `crates/node` | `oort-node`: roots and permissions, file and search operations, processes, PTYs, Git, reconnecting |
+| `crates/node` | `oort-node`: roots and permissions, file and search operations, processes, PTYs, Git, reconnecting; `service/` registers it with systemd, launchd or Windows |
 | `crates/workspace-fs` | File operations, glob and grep in pure Rust, shared by the node and the local workspace |
 | `crates/server/src/nodes/` | `NodeHub` (saved nodes and live connections), the WebSocket endpoint, the REST API |
 | `crates/server/src/registry/roots.rs` | `Place`: whether a folder is on this machine, an SSH host or a node |

@@ -6,7 +6,7 @@ use oort_node_proto::Auth;
 use crate::config::{self, Config, Identity};
 use crate::connection::{self, Connect};
 use crate::roots::Policy;
-use crate::{log, status};
+use crate::{log, service, status};
 
 /// Environment variable that can hold the enrollment token, so that it does not show up in the
 /// process list.
@@ -32,9 +32,26 @@ enum Command {
     Connect(ConnectArgs),
     /// Show whether a node runs here and what it is connected to
     Status,
+    /// Keep the node running in the background, also after a restart of the machine
+    #[command(subcommand)]
+    Service(ServiceCommand),
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Subcommand)]
+enum ServiceCommand {
+    /// Pair if needed, then connect in the background from now on. Takes the options of
+    /// `connect`; run it again to change them
+    Install(ConnectArgs),
+    /// Start it again with the same options, for example after updating oort-node
+    Restart,
+    /// Stop it and do not start it any more
+    Uninstall,
+    /// What the service manager starts
+    #[command(hide = true)]
+    Run,
+}
+
+#[derive(Debug, Default, Args)]
 struct ConnectArgs {
     /// The Oort server, e.g. https://oort.example.com (remembered after the first time)
     #[arg(long, value_name = "URL")]
@@ -65,10 +82,15 @@ pub async fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Connect(args) => connect(path, args).await,
         Command::Status => status::print(&path),
+        Command::Service(ServiceCommand::Install(args)) => install(path, args).await,
+        Command::Service(ServiceCommand::Restart) => service::restart(&path).await,
+        Command::Service(ServiceCommand::Uninstall) => service::uninstall(&path),
+        Command::Service(ServiceCommand::Run) => run_service(path).await,
     }
 }
 
-async fn connect(path: PathBuf, args: ConnectArgs) -> Result<(), String> {
+/// A connection as the options ask for it, and what to authenticate with.
+fn prepare(path: PathBuf, args: ConnectArgs) -> Result<(Connect, Auth), String> {
     let policy = Policy::new(&args.roots, args.read_only, args.no_exec)?;
     let saved = config::load(&path)?;
     let server = match args.server.as_deref() {
@@ -84,14 +106,24 @@ async fn connect(path: PathBuf, args: ConnectArgs) -> Result<(), String> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
     let auth = auth(saved.as_ref(), server.as_str(), token)?;
-
-    log(format!("serving {}", policy.describe()));
     let node = Connect {
         server,
         config_path: path,
         name: args.name.unwrap_or_else(config::host_name),
         policy,
     };
+    Ok((node, auth))
+}
+
+async fn connect(path: PathBuf, args: ConnectArgs) -> Result<(), String> {
+    if service::options(&path)?.is_some() {
+        log(
+            "warning: the installed service uses the same identity and stops now; start it again \
+             afterwards with `oort-node service restart`",
+        );
+    }
+    let (node, auth) = prepare(path, args)?;
+    log(format!("serving {}", node.policy.describe()));
     tokio::select! {
         r = node.run(auth) => r,
         () = stop_signal() => {
@@ -99,6 +131,51 @@ async fn connect(path: PathBuf, args: ConnectArgs) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+async fn install(path: PathBuf, args: ConnectArgs) -> Result<(), String> {
+    let (read_only, no_exec, name) = (args.read_only, args.no_exec, args.name.clone());
+    let (node, auth) = prepare(path.clone(), args)?;
+    // Said here, where the user sees it, and not in a log.
+    if matches!(auth, Auth::Enroll { .. }) {
+        node.pair(auth).await?;
+    }
+    log(format!("serving {}", node.policy.describe()));
+    let options = service::Options {
+        roots: node.policy.declared().into_iter().map(Into::into).collect(),
+        read_only,
+        no_exec,
+        name,
+    };
+    service::install(&path, &options).await
+}
+
+/// What the service manager starts. Failing makes it try again, so being turned away for good
+/// ends with success.
+async fn run_service(path: PathBuf) -> Result<(), String> {
+    if !service::detach(&path)? {
+        return Ok(());
+    }
+    let o = service::options(&path)?.ok_or("no service is installed")?;
+    let (node, auth) = prepare(
+        path.clone(),
+        ConnectArgs {
+            roots: o.roots,
+            read_only: o.read_only,
+            no_exec: o.no_exec,
+            name: o.name,
+            ..ConnectArgs::default()
+        },
+    )?;
+    log(format!("serving {}", node.policy.describe()));
+    tokio::select! {
+        r = node.run(auth) => if let Err(e) = r {
+            log(format!("{e}; not trying again"));
+        },
+        () = stop_signal() => log("stopped"),
+        () = service::stop_requested(&path) => log("stopped"),
+    }
+    Ok(())
 }
 
 /// The saved identity, or an enrollment. Running the copied command again must keep working, so

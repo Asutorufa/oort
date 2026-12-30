@@ -76,12 +76,24 @@ impl Reporter {
 
 impl Drop for Reporter {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        // Another node may have taken over, with a report of its own.
+        if read(&self.path).is_some_and(|s| s.pid == self.status.pid) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
+}
+
+fn read(path: &Path) -> Option<Status> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 fn file(config: &Path) -> PathBuf {
     config.with_extension("status.json")
+}
+
+/// What a node running with this configuration last reported.
+pub fn running(config: &Path) -> Option<Status> {
+    read(&file(config)).filter(|s: &Status| now().saturating_sub(s.updated_at) <= FRESH.as_secs())
 }
 
 pub fn print(config: &Path) -> Result<(), String> {
@@ -89,15 +101,16 @@ pub fn print(config: &Path) -> Result<(), String> {
         println!("Not paired with a server yet ({}).", config.display());
         return Ok(());
     };
-    println!("server: {}", saved.identity.server_url);
-    println!("name:   {}", saved.identity.name);
-    println!("id:     {}", saved.identity.node_id);
-    let running: Option<Status> = std::fs::read(file(config))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .filter(|s: &Status| now().saturating_sub(s.updated_at) <= FRESH.as_secs());
-    let Some(s) = running else {
-        println!("status: not running");
+    println!("server:  {}", saved.identity.server_url);
+    println!("name:    {}", saved.identity.name);
+    println!("id:      {}", saved.identity.node_id);
+    let service = match crate::service::options(config)? {
+        Some(_) => "installed",
+        None => "not installed",
+    };
+    println!("service: {service}");
+    let Some(s) = running(config) else {
+        println!("status:  not running");
         return Ok(());
     };
     let state = match s.state {
@@ -106,12 +119,12 @@ pub fn print(config: &Path) -> Result<(), String> {
         State::Stopped => "stopped",
     };
     let secs = now().saturating_sub(s.since);
-    println!("status: {state} for {} (pid {})", ago(secs), s.pid);
+    println!("status:  {state} for {} (pid {})", ago(secs), s.pid);
     if let Some(e) = s.error {
-        println!("error:  {e}");
+        println!("error:   {e}");
     }
     for r in s.roots {
-        println!("root:   {r}");
+        println!("root:    {r}");
     }
     Ok(())
 }

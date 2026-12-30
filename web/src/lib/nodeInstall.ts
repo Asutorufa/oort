@@ -17,9 +17,12 @@ export function installCommand(os: NodeOs): string {
   return `mkdir -p ${UNIX_DIR} && curl -fsSL "${DOWNLOADS}/${file}.tar.gz" | tar -xz -C ${UNIX_DIR} oort-node`;
 }
 
-/** `command` (`oort-node connect …`, from the server) with the path it was installed to. */
-export function connectCommand(os: NodeOs, command: string): string {
-  const args = command.replace(/^oort-node\s+/, "");
+/**
+ * `command` (`oort-node connect …`, from the server) with the path it was installed to; as a
+ * `service`, it goes on in the background and starts again with the machine.
+ */
+export function connectCommand(os: NodeOs, command: string, service: boolean): string {
+  const args = command.replace(/^oort-node\s+/, "").replace(/^connect\b/, service ? "service install" : "connect");
   return os === "windows" ? `& "${WINDOWS_DIR}\\oort-node.exe" ${args}` : `${UNIX_DIR}/oort-node ${args}`;
 }
 

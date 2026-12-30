@@ -14,6 +14,7 @@ mod pty;
 mod roots;
 mod rpc;
 mod serve;
+mod service;
 mod status;
 #[cfg(test)]
 mod tests;

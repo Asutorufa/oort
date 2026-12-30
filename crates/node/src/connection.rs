@@ -143,6 +143,17 @@ impl Connect {
         }
     }
 
+    /// Trades a one-time token for an identity, without staying connected.
+    pub async fn pair(&self, auth: Auth) -> Result<(), String> {
+        let (mut socket, ack) = self.connect(&auth).await.map_err(|e| match e {
+            Failure::Final(e) | Failure::Retry(e) => e,
+        })?;
+        self.connected(&ack, auth)?;
+        log(format!("paired with {} as `{}`", self.server, ack.name));
+        let _ = socket.close(None).await;
+        Ok(())
+    }
+
     /// Saves a new identity; what to authenticate with next time.
     fn connected(&self, ack: &HelloAck, auth: Auth) -> Result<Auth, String> {
         let saved = config::load(&self.config_path)?;

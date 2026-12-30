@@ -32,5 +32,8 @@ tokio-util = { workspace = true }
 url = { workspace = true }
 webpki-root-certs = "1"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -3,7 +3,7 @@ import { errorText } from "../../api";
 import { nodes, type NodeEnrollment, type RemoteNode } from "../../api/nodes";
 import { AlertIcon, CheckIcon, Spinner } from "../../brand/Icons";
 import { ErrorBar, Modal } from "../../components/common";
-import { SegmentedControl } from "../../components/ui";
+import { SegmentedControl, Switch } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { addressIssue, connectCommand, guessOs, installCommand, NODE_OSES, type NodeOs } from "../../lib/nodeInstall";
 import { CopyCommand } from "./CopyCommand";
@@ -18,6 +18,7 @@ const POLL_MS = 2_000;
 export function ConnectNodeModal({ node, onConnected, onClose }: { node?: RemoteNode; onConnected: (n: RemoteNode) => void; onClose: () => void }) {
   const { t, fmt } = useI18n();
   const [os, setOs] = useState<NodeOs>(() => (NODE_OSES as string[]).includes(node?.os ?? "") ? (node!.os as NodeOs) : guessOs(navigator.platform));
+  const [service, setService] = useState(false);
   const [enrollment, setEnrollment] = useState<NodeEnrollment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState<RemoteNode | null>(null);
@@ -76,9 +77,16 @@ export function ConnectNodeModal({ node, onConnected, onClose }: { node?: Remote
             </div>
             <div className="node-step">
               <span className="field-label">{t("node.connect.run")}</span>
-              <CopyCommand command={connectCommand(os, enrollment.command)} />
+              <CopyCommand command={connectCommand(os, enrollment.command, service)} />
               <span className="ssh-muted">{t("node.connect.expires", { when: fmt.relative(Date.parse(enrollment.expires_at)) })}</span>
             </div>
+            <Switch
+              size="sm"
+              checked={service}
+              onChange={setService}
+              label={t("node.connect.service")}
+              description={t(os === "linux" ? "node.connect.serviceBoot" : "node.connect.serviceSignIn")}
+            />
             <div className="node-step">
               <p className="node-note">
                 <AlertIcon size={14} />
