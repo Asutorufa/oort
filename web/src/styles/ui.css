@@ -29,8 +29,8 @@ button.select-trigger:not(.tool, .ghost):focus-visible { outline: none; }
 .select-trigger.ghost { height: 30px; width: auto; border-color: transparent; background: transparent; padding: 0 6px 0 8px; font-size: 12.5px; }
 .select-trigger.ghost:hover:not(:disabled), .select-trigger.ghost.open { background: var(--bg-hover); box-shadow: none; }
 
-/* segmented control */
-.segmented { position: relative; display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--seg-track, var(--bg-selected)); vertical-align: middle; }
+/* segmented control: as wide as its options, also as an item of a flex or grid box, which would stretch it */
+.segmented { position: relative; display: inline-flex; width: fit-content; padding: 3px; gap: 2px; border-radius: 10px; background: var(--seg-track, var(--bg-selected)); vertical-align: middle; }
 .segmented.full { display: flex; width: 100%; }
 .segmented.full button { flex: 1 1 0; min-width: 0; }
 .segmented button { position: relative; border: 0; background: transparent; border-radius: 7px; padding: 4px 12px; font-size: 12.5px; color: var(--text-secondary); justify-content: center; line-height: 20px; }
