@@ -34,6 +34,7 @@ pub mod automation;
 pub mod backup;
 mod config;
 pub mod desktop;
+pub mod library;
 pub mod mcp_skills;
 pub mod message_codec;
 mod notices;

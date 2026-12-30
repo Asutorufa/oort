@@ -684,6 +684,8 @@ pub struct SessionDetail {
     pub raw: Vec<RawMessage>,
     pub history: HistoryWindow,
     pub plan: Option<serde_json::Value>,
+    /// Metadata of all canvases across the whole history, which a windowed `raw` may not include.
+    pub canvases: Vec<crate::canvas::CanvasDocumentSummary>,
     pub checkpoints: Vec<CheckpointView>,
     /// What is shown between the messages and never sent to the model.
     pub notices: Vec<oort_agent::SessionNotice>,
@@ -781,6 +783,7 @@ impl SessionDetail {
             raw,
             history: HistoryWindow::new(from, total),
             plan: latest_plan(state.messages()),
+            canvases: crate::canvas::derive_summaries(state.messages()),
             checkpoints: state
                 .checkpoints()
                 .iter()

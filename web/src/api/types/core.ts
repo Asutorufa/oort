@@ -135,7 +135,7 @@ export interface SessionMentionCandidate {
 export interface WorkspaceFileEntry {
   path: string;
   size_bytes: number;
-  kind?: "file" | "mcp_resource" | "session" | "project_doc" | "context";
+  kind?: "file" | "mcp_resource" | "session" | "project_doc" | "library" | "context";
   root?: string | null;
   server?: string | null;
   uri?: string | null;

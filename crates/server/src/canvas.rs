@@ -10,10 +10,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oort_agent::{LocalTool, SessionStore, Tool, ToolContext, ToolError, ToolOutput};
-use oort_llm::ToolDefinition;
+use oort_llm::{Message, ToolDefinition};
 pub use oort_share::canvas::{CANVAS_KINDS, kind_for_path};
 use oort_share::canvas::{CanvasSource, CanvasVersion, derive_versions};
+use serde::Serialize;
 use serde_json::{Value, json};
+
+use crate::library::LibraryScope;
+use crate::session_tools::RENDER_CANVAS;
 
 pub const READ_CANVAS: &str = "read_canvas";
 
@@ -236,6 +240,181 @@ pub fn validate(args: &Value) -> Result<ValidatedCanvas<'_>, String> {
         path: None,
         root: None,
     })
+}
+
+// ----- SessionDetail lightweight canvas index ------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CanvasLiveFileView {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CanvasVersionSummary {
+    pub version: usize,
+    pub call_id: String,
+    pub seq: usize,
+    pub title: String,
+    pub kind: String,
+    pub patched: bool,
+    pub patch_count: usize,
+    pub failed_patches: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<CanvasLiveFileView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CanvasDocumentSummary {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub versions: Vec<CanvasVersionSummary>,
+    pub latest_seq: usize,
+}
+
+/// Lightweight index of all canvases across the whole history (without inline source bodies),
+/// included in `SessionDetail` so windowed sessions (`?tail=`) still know every canvas and its
+/// true version numbers.
+pub fn derive_summaries(messages: &[Message]) -> Vec<CanvasDocumentSummary> {
+    let versions = derive_versions(messages);
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    let mut docs: Vec<CanvasDocumentSummary> = Vec::new();
+    for v in versions {
+        let live = match v.source {
+            CanvasSource::LiveFile(live) => Some(CanvasLiveFileView {
+                path: live.path,
+                root: live.root,
+            }),
+            CanvasSource::Inline(_) => None,
+        };
+        let summary = CanvasVersionSummary {
+            version: v.version,
+            call_id: v.call_id,
+            seq: v.seq,
+            title: v.title.clone(),
+            kind: v.kind.clone(),
+            patched: v.patched,
+            patch_count: v.patch_count,
+            failed_patches: v.failed_patches,
+            live,
+        };
+        if let Some(&idx) = index_by_id.get(&v.canvas_id) {
+            let doc = &mut docs[idx];
+            doc.title = v.title;
+            doc.kind = v.kind;
+            doc.latest_seq = v.seq;
+            doc.versions.push(summary);
+        } else {
+            index_by_id.insert(v.canvas_id.clone(), docs.len());
+            docs.push(CanvasDocumentSummary {
+                id: v.canvas_id,
+                title: v.title,
+                kind: v.kind,
+                versions: vec![summary],
+                latest_seq: v.seq,
+            });
+        }
+    }
+    docs
+}
+
+// ----- render_canvas -------------------------------------------------------------------------
+
+/// `render_canvas`; `workspace` serves its `path` mode (absent: no workspace, path refused).
+#[derive(Default)]
+pub struct RenderCanvas {
+    pub workspace: Option<Arc<oort_tools::WorkspaceSet>>,
+    /// Base preview URL (`{loopback_url}/api/sessions/{session_id}/canvas/preview`), when known.
+    pub preview_base: Option<String>,
+    /// Where Recent Canvases is indexed, so that listing them never scans `messages`.
+    pub library: Option<LibraryScope>,
+}
+
+fn preview_url_note(base: Option<&str>, canvas_id: &str) -> String {
+    let Some(base) = base else {
+        return String::new();
+    };
+    let mut encoded = String::with_capacity(canvas_id.len());
+    for b in canvas_id.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(*b as char);
+            }
+            other => {
+                use std::fmt::Write;
+                let _ = write!(&mut encoded, "%{other:02X}");
+            }
+        }
+    }
+    format!(" Preview URL: {}/{encoded}", base.trim_end_matches('/'))
+}
+
+impl RenderCanvas {
+    async fn index(&self, canvas: &ValidatedCanvas<'_>) {
+        if let Some(library) = &self.library {
+            library
+                .index_canvas(canvas.id, canvas.title, canvas.kind)
+                .await;
+        }
+    }
+}
+
+impl Tool for RenderCanvas {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::new(RENDER_CANVAS, DESCRIPTION, schema())
+    }
+
+    fn is_read_only(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl LocalTool for RenderCanvas {
+    async fn run(&self, args: Value, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+        let valid = validate(&args).map_err(ToolError::InvalidArguments)?;
+        // The call id lets an ACP session match the bridge's call to the agent's report of it.
+        let call = &ctx.call_id;
+        let preview = preview_url_note(self.preview_base.as_deref(), valid.id);
+        if let Some(path) = valid.path {
+            // Checked now so a wrong path is the model's to fix, not an empty pane.
+            let file = crate::canvas_file::read(self.workspace.as_deref(), valid.root, path, None)
+                .await
+                .map_err(ToolError::InvalidArguments)?;
+            let shown = if file.root.is_empty() {
+                file.path.clone()
+            } else {
+                format!("{}/{}", file.root, file.path)
+            };
+            self.index(&valid).await;
+            return Ok(ToolOutput::ok(format!(
+                "Displayed workspace file {shown} as canvas \"{}\" (id={}, kind={}, {} bytes, call {call}). \
+                 The pane reloads whenever the file changes: keep editing the file with write_file / \
+                 edit_file and do not call render_canvas again for it.{preview}",
+                valid.title,
+                valid.id,
+                valid.kind.unwrap_or("html"),
+                file.size_bytes
+            )));
+        }
+        self.index(&valid).await;
+        let msg = if valid.patch_count > 0 {
+            format!(
+                "Updated canvas \"{}\" (id={}, call {call}) with {} patch(es).{preview}",
+                valid.title, valid.id, valid.patch_count
+            )
+        } else {
+            format!(
+                "Displayed canvas \"{}\" (id={}, kind={}, call {call}).{preview}",
+                valid.title,
+                valid.id,
+                valid.kind.unwrap_or("html")
+            )
+        };
+        Ok(ToolOutput::ok(msg))
+    }
 }
 
 // ----- read_canvas ---------------------------------------------------------------------------

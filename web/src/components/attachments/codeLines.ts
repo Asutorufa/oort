@@ -87,6 +87,8 @@ const LANGUAGES: Record<string, string> = {
   less: "less",
   md: "markdown",
   markdown: "markdown",
+  mmd: "mermaid",
+  mermaid: "mermaid",
   diff: "diff",
   patch: "diff",
   lua: "lua",

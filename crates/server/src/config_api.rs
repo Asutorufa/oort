@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::ApiError;
+use crate::projects_api::double_option;
 use crate::{new_id, now_ms};
 
 fn required(v: Option<String>, field: &str) -> Result<String, ApiError> {
@@ -689,15 +690,6 @@ impl BotInput {
             },
         })
     }
-}
-
-/// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
-fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(d).map(Some)
 }
 
 impl PresetInput {

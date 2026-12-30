@@ -84,6 +84,19 @@ impl From<oort_project_docs::DocsError> for ApiError {
     }
 }
 
+impl From<oort_storage::library::LibraryError> for ApiError {
+    fn from(e: oort_storage::library::LibraryError) -> Self {
+        use oort_storage::library::LibraryError as E;
+        match e {
+            E::Invalid(m) => Self::BadRequest(m),
+            E::Patch(p) => Self::BadRequest(p.to_string()),
+            E::NotFound(m) => Self::NotFound(m),
+            E::Conflict(m) => Self::Conflict(m),
+            E::Storage(m) => Self::Internal(m),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match self {

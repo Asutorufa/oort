@@ -2,14 +2,16 @@
  * blocks, workspace files), auto-open while a canvas streams, and the phone Back-button flow. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, sessions } from "../api";
-import type { RawMessage, ToolResult } from "../api/types";
+import type { CanvasDocumentSummary, RawMessage, ToolResult } from "../api/types";
 import type { OpenCodeCanvasArgs } from "../components/canvas/context";
 import { deriveCanvases, inferCanvasKindFromPath, type AdhocCanvas } from "../components/canvas/model";
+import { useCanvasContent } from "../components/canvas/useCanvasContent";
 import type { LiveStep } from "../hooks/useSessionStream";
 import { parsePartialJson } from "../widgets/partialJson";
 
 interface CanvasDetail {
   raw: RawMessage[];
+  canvases?: CanvasDocumentSummary[];
   lineage: { workspace_root?: string | null; project_id?: string | null; worktree?: { path: string } | null };
 }
 
@@ -89,10 +91,29 @@ export function useChatCanvas({
     return m;
   }, [detail?.raw]);
 
+  const canvasContent = useCanvasContent(id);
+
   const canvases = useMemo(
-    () => (detail ? deriveCanvases(detail.raw, steps, toolResults, parsePartialJson) : []),
-    [detail, steps, toolResults],
+    () =>
+      detail
+        ? deriveCanvases(detail.raw, steps, toolResults, parsePartialJson, detail.canvases, canvasContent.cache)
+        : [],
+    [detail, steps, toolResults, canvasContent.cache],
   );
+
+  // If a streaming patch targets an older canvas whose previous version sits outside `detail.raw`,
+  // fetch that base version immediately so the live preview patches against real content.
+  useEffect(() => {
+    for (const doc of canvases) {
+      const latest = doc.versions[doc.versions.length - 1];
+      if (latest?.streaming && latest.patched && doc.versions.length >= 2) {
+        const prev = doc.versions[doc.versions.length - 2];
+        if (!prev.contentLoaded && !prev.live) {
+          canvasContent.ensure(doc.id, prev.version, prev.callId);
+        }
+      }
+    }
+  }, [canvases, canvasContent]);
 
   // Auto-open Canvas on desktop/tablet when streaming starts; on phones show a non-intrusive pill instead.
   const seenStreamingCallRef = useRef<string | null>(null);
@@ -208,6 +229,7 @@ export function useChatCanvas({
     activeCanvasVersion,
     adhocCanvas,
     canvases,
+    canvasContent,
     closeCanvas,
     openCanvasDoc,
     openCodeInCanvas,

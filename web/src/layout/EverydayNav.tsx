@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import { AppsIcon, NotebookIcon } from "../brand/AppIcons";
-import { BotIcon, ChatBubbleIcon, ClockIcon } from "../brand/Icons";
+import { BotIcon, ChatBubbleIcon, ClockIcon, LayersIcon } from "../brand/Icons";
 import { href, type View } from "../hooks/useHashRoute";
 import { useT, type Key } from "../i18n";
 import { glide } from "../lib/motion";
@@ -9,6 +9,7 @@ import { glide } from "../lib/motion";
 const ITEMS: { view: View; label: Key; icon: typeof AppsIcon }[] = [
   { view: "chat", label: "everyday.nav.chats", icon: ChatBubbleIcon },
   { view: "bots", label: "everyday.nav.bots", icon: BotIcon },
+  { view: "library", label: "lib.nav", icon: LayersIcon },
   { view: "memories", label: "everyday.nav.memory", icon: NotebookIcon },
   { view: "schedules", label: "everyday.nav.routines", icon: ClockIcon },
   { view: "apps", label: "everyday.nav.apps", icon: AppsIcon },

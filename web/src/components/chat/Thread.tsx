@@ -99,6 +99,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
           onSwitchBranch={env.onSwitchBranch}
           onEdit={env.onEditMessage}
           onQuote={env.onQuote}
+          onOpenLibraryItem={env.onOpenLibraryItem}
         />
       ) : (
         <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} notices={notices} tail={tail} />
@@ -128,6 +129,8 @@ interface ThreadProps {
   canvases?: CanvasDocument[];
   activeCanvasId?: string | null;
   onOpenCanvas?: (id: string, version?: number) => void;
+  activeLibraryId?: string | null;
+  onOpenLibraryItem?: (id: string) => void;
   sessionTerminals?: TerminalInfo[];
   onOpenTerminal?: (termId: string) => void;
   /** Fetches the messages before those shown; `beforeApply` runs just before they appear. */
@@ -171,7 +174,7 @@ const NO_PROVIDERS: Provider[] = [];
 const NO_MODELS: string[] = [];
 const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
 
-export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, tracing = null, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle, lead, writeBack }: ThreadProps) {
+export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, activeLibraryId, onOpenLibraryItem, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, tracing = null, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle, lead, writeBack }: ThreadProps) {
   // Stickers already in a chat when it opens stay still; only new ones bounce in.
   useLayoutEffect(() => quietStickers(), [detail.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = useT();
@@ -332,6 +335,8 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   const switchBr = useStable(async (targetSessionId: string, forkPointSeq: number) => onSwitchBranch?.(targetSessionId, forkPointSeq));
   const quote = useStable((text: string) => onQuote?.(text));
   const openCanvas = useStable((id: string, version?: number) => onOpenCanvas?.(id, version));
+  const openLibraryItem = useStable((id: string) => onOpenLibraryItem?.(id));
+  const canOpenLibrary = !!onOpenLibraryItem;
   const canvasVersionByCall = useMemo(() => {
     const m = new Map<string, { docId: string; version: CanvasVersion }>();
     for (const doc of canvases ?? []) {
@@ -364,6 +369,8 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       canvasVersionByCall,
       activeCanvasId,
       onOpenCanvas: openCanvas,
+      activeLibraryId,
+      onOpenLibraryItem: canOpenLibrary ? openLibraryItem : undefined,
       perTurn,
       pending,
       pendingInput,
@@ -394,7 +401,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       onQuote: canQuote ? quote : undefined,
       acpAgent: detail.acp?.agent_name,
     }),
-    [bot, detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, childMsByCall, halted, toolTimes, folds, widgetActions, trace, tracing, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
+    [bot, detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, activeLibraryId, canOpenLibrary, openLibraryItem, perTurn, pending, pendingInput, childByCall, childMsByCall, halted, toolTimes, folds, widgetActions, trace, tracing, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.

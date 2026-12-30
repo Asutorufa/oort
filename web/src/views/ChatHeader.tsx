@@ -28,6 +28,7 @@ import { useSimplified } from "../lib/uiMode";
 import { BotAvatar } from "../components/everyday/BotAvatar";
 import { botName } from "../lib/bots";
 import { useTurnIntoRoutine } from "./automation/TurnIntoRoutine";
+import { LibraryQuickPicker } from "./library/LibraryQuickPicker";
 
 export interface ChatHeaderProps {
   id: string;
@@ -65,6 +66,11 @@ export interface ChatHeaderProps {
   hasCanvas: boolean;
   canvasOpen: boolean;
   toggleCanvas: () => void;
+  libraryOpen: boolean;
+  libraryItemId: string | null;
+  onOpenLibraryItem: (id: string) => void;
+  onNewLibraryNote: () => void;
+  onCloseLibrary: () => void;
   terminalOpen: boolean;
   setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   inspector: boolean;
@@ -113,6 +119,11 @@ export function ChatHeader({
   hasCanvas,
   canvasOpen,
   toggleCanvas,
+  libraryOpen,
+  libraryItemId,
+  onOpenLibraryItem,
+  onNewLibraryNote,
+  onCloseLibrary,
   terminalOpen,
   setTerminalOpen,
   inspector,
@@ -130,10 +141,12 @@ export function ChatHeader({
   const hasWorkbench = hasWorkspace || !!detail.lineage.project_id;
   const toast = useToast();
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
+  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [forking, setForking] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const headerMoreRef = useRef<HTMLButtonElement>(null);
+  const libraryBtnRef = useRef<HTMLButtonElement>(null);
 
   const acpView = detail.acp;
   const canList = !!acpView && acpCan(acpView, "list") && !!acpView.agent_id;
@@ -427,6 +440,38 @@ export function ChatHeader({
                 {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
               </button>
             )}
+            {!isPhone && !detail.ephemeral && (
+              <>
+                <button
+                  ref={libraryBtnRef}
+                  type="button"
+                  className={`btn ghost nowrap ev-keep ${libraryOpen || libraryPickerOpen ? "on" : ""}`}
+                  aria-pressed={libraryOpen}
+                  aria-haspopup="dialog"
+                  aria-expanded={libraryPickerOpen}
+                  title={t("lib.nav")}
+                  onClick={() => {
+                    if (libraryOpen) {
+                      onCloseLibrary();
+                    } else {
+                      setLibraryPickerOpen((o) => !o);
+                    }
+                  }}
+                >
+                  <LayersIcon size={14} />
+                  {!isTablet && <span>{t("lib.nav")}</span>}
+                </button>
+                <LibraryQuickPicker
+                  anchor={libraryBtnRef}
+                  open={libraryPickerOpen}
+                  activeId={libraryItemId}
+                  align="end"
+                  onClose={() => setLibraryPickerOpen(false)}
+                  onSelect={onOpenLibraryItem}
+                  onNewNote={onNewLibraryNote}
+                />
+              </>
+            )}
             {canTerminal && !isPhone && (
               <button
                 type="button"
@@ -448,7 +493,33 @@ export function ChatHeader({
                   {canvases.length > 0 && <span className="mono">{canvases.length}</span>}
                 </button>
               )}
-              <button
+            {isPhone && !detail.ephemeral && (
+              <>
+                <button
+                  ref={libraryBtnRef}
+                  type="button"
+                  className={`insp-icon ${libraryOpen || libraryPickerOpen ? "on" : ""}`}
+                  aria-label={t("lib.nav")}
+                  title={t("lib.nav")}
+                  onClick={() => {
+                    if (libraryOpen) onCloseLibrary();
+                    else setLibraryPickerOpen((o) => !o);
+                  }}
+                >
+                  <LayersIcon size={15} />
+                </button>
+                <LibraryQuickPicker
+                  anchor={libraryBtnRef}
+                  open={libraryPickerOpen}
+                  activeId={libraryItemId}
+                  align="end"
+                  onClose={() => setLibraryPickerOpen(false)}
+                  onSelect={onOpenLibraryItem}
+                  onNewNote={onNewLibraryNote}
+                />
+              </>
+            )}
+            <button
                 type="button"
                 className={`insp-icon ${sheetOpen ? "on" : ""}`}
                 onClick={() => setSheetOpen(true)}

@@ -1,0 +1,55 @@
+# Oort Mascot built-in sticker pack.
+# Add new expressions by slicing a sheet with `crates/stickers/packs/slice_mascot_sheet.py`,
+# appending `[[stickers]]` entries here, and listing the file in `crates/stickers/src/builtin.rs`.
+[pack]
+id = "oort-mascot"
+name = "Oort Mascot"
+version = "1"
+
+[[stickers]]
+id = "idle"
+file = "idle.webp"
+label = "Hi"
+emoji = "🙂"
+mood = ["idle", "greeting", "hello", "calm", "微笑", "你好", "にこ"]
+when = "for a warm greeting or a calm, friendly reply"
+
+[[stickers]]
+id = "happy"
+file = "happy.webp"
+label = "Happy"
+emoji = "😄"
+mood = ["happy", "glad", "done", "yay", "开心", "太好了", "嬉しい"]
+when = "when something goes well, a task finishes, or you are delighted"
+
+[[stickers]]
+id = "surprised"
+file = "surprised.webp"
+label = "Whoa"
+emoji = "😮"
+mood = ["surprised", "shocked", "alert", "惊讶", "震惊", "びっくり"]
+when = "at unexpected news, a sudden error, or a surprising discovery"
+
+[[stickers]]
+id = "thinking"
+file = "thinking.webp"
+label = "Thinking"
+emoji = "🤔"
+mood = ["thinking", "focus", "working", "pondering", "思考", "认真", "考え中"]
+when = "while working through a tricky problem or concentrating"
+
+[[stickers]]
+id = "curious"
+file = "curious.webp"
+label = "Curious"
+emoji = "✨"
+mood = ["curious", "excited", "waiting", "sparkle", "好奇", "期待", "わくわく"]
+when = "when curious, eager to help, or waiting for the user's choice"
+
+[[stickers]]
+id = "sleepy"
+file = "sleepy.webp"
+label = "Cozy"
+emoji = "😌"
+mood = ["sleepy", "relaxed", "cozy", "goodnight", "放松", "晚安", "おやすみ"]
+when = "for a cozy wind-down, relaxed pause, or saying good night"

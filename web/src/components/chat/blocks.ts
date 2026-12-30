@@ -49,7 +49,7 @@ export interface ToolGroupBlock {
 
 /** Calls shown as their own cards. */
 export interface CardBlock {
-  type: "subagent" | "ask_user" | "widget" | "canvas" | "mcp_configured" | "file" | "plan";
+  type: "subagent" | "ask_user" | "widget" | "canvas" | "library" | "mcp_configured" | "file" | "plan";
   id: string;
   seq: number;
   call: ToolCall;
@@ -96,6 +96,7 @@ const CARDS: Record<string, CardBlock["type"]> = {
   ask_user: "ask_user",
   render_widget: "widget",
   render_canvas: "canvas",
+  save_library_item: "library",
   configure_mcp_server: "mcp_configured",
   present_file: "file",
   propose_plan: "plan",
@@ -217,9 +218,9 @@ export function buildBlocks(
         else out.push({ type: "images", id: `${m.seq}:image:${out.length}`, images: [p.source] });
       } else if (p.kind === "tool_call") {
         if (HIDDEN.has(p.name)) continue;
-        // A delivery still running or failed is shown like any other tool call.
+        // A delivery or library save still running or failed is shown like any other tool call.
         const card =
-          p.name === "present_file" && !shown(p.id)
+          (p.name === "present_file" || p.name === "save_library_item") && !shown(p.id)
             ? undefined
             : p.name.startsWith("codex_subagent:")
               ? "subagent"

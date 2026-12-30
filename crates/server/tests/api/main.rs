@@ -43,6 +43,7 @@ impl Server {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/api", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
+            let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
             axum::serve(listener, app).await.unwrap();
         });
         Self {
@@ -308,8 +309,8 @@ pub(crate) async fn create_run_tools_and_report_usage() {
             .unwrap()
             .contains("hello.txt")
     );
-    // 4 legacy builtins + read_tool_output + the 4 live discovery tools (#147) + channel_react.
-    assert_eq!(d["tools"].as_array().unwrap().len(), 10);
+    // 4 legacy builtins + read_tool_output + 4 live discovery tools (#147) + channel_react + 4 library tools (#318).
+    assert_eq!(d["tools"].as_array().unwrap().len(), 14);
     assert_eq!(d["active"], true);
     assert_eq!(d["settings"]["provider_id"], "mock");
     assert_eq!(d["approval_policy"], "auto_readonly");
@@ -622,7 +623,7 @@ pub(crate) async fn patch_policy_export_and_delete() {
     assert_eq!(x["format"], "oort.session.v1");
     assert_eq!(x["meta"]["title"], "renamed");
     assert_eq!(x["messages"].as_array().unwrap().len(), 8);
-    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 10);
+    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 14);
     assert_eq!(x["llm_calls"].as_array().unwrap().len(), 4);
     assert_eq!(x["provider"]["kind"], "mock");
     assert!(x["provider"].get("api_key").is_none());
@@ -848,7 +849,11 @@ pub(crate) async fn provider_crud_masks_secrets_and_tests_connectivity() {
         .await;
     assert_eq!(r.status(), 409, "duplicate name");
 
+    // The built-in bot took the first real provider by itself, and gives it back.
+    let oort = async || s.get("/presets/oort").await["provider_id"].clone();
+    assert_eq!(oort().await, pid);
     s.ok("DELETE", &format!("/providers/{pid}"), None).await;
+    assert_eq!(oort().await, "mock");
     assert_eq!(
         s.send("GET", &format!("/providers/{pid}"), None)
             .await

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::*;
 
 /// Every table that could hold a conversation.
-const TABLES: [&str; 13] = [
+const TABLES: [&str; 15] = [
     "sessions",
     "messages",
     "compactions",
@@ -20,6 +20,8 @@ const TABLES: [&str; 13] = [
     "attachments",
     "recent_workspaces",
     "memories",
+    "library_items",
+    "session_canvas_index",
 ];
 
 const NEVER: PrivateLimits = PrivateLimits {
@@ -312,4 +314,46 @@ async fn private_files_go_with_the_chat() {
     s.stop().await;
     assert!(!private_dir.exists(), "{private_dir:?} is still there");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn an_external_agent_in_a_private_chat_saves_nothing_to_the_library() {
+    use oort_server::external_agent::BridgeGrant;
+    use oort_storage::acp::{ExternalSessionControl, SessionControlTargetScope};
+
+    let (store, s) = start().await;
+    let id = s.create_with(private(json!({}))).await;
+    let token = s.manager.acp().mint_bridge_token(BridgeGrant::from_options(
+        id,
+        None,
+        0,
+        ExternalSessionControl::Off,
+        SessionControlTargetScope::SameProject,
+    ));
+    let call = async |name: &str, arguments: Value| -> Value {
+        reqwest::Client::new()
+            .post(format!("{}/acp/mcp", s.base))
+            .bearer_auth(&token)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    };
+    let canvas = json!({ "id": "c", "title": "Secret", "kind": "markdown", "content": "# Hi" });
+    let shown = call("render_canvas", canvas).await;
+    assert_eq!(shown["result"]["isError"], false, "{shown}");
+    let saved = call(
+        "save_library_item",
+        json!({ "title": "Secret", "content": "x" }),
+    )
+    .await;
+    assert_ne!(saved["result"]["isError"], false, "{saved}");
+    assert_disk_is_empty(&store).await;
+    s.stop().await;
 }

@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 import { isPrivateSession, openPrivateChat } from "../lib/privateChat";
 
-export type View = "chat" | "private" | "mission" | "apps" | "bots" | "general" | "desktop" | "usage" | "notifications" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "stickers" | "memories" | "models" | "presets" | "schedules" | "triggers" | "plugins";
+export type View = "chat" | "private" | "mission" | "library" | "apps" | "bots" | "general" | "desktop" | "usage" | "notifications" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "stickers" | "memories" | "models" | "presets" | "schedules" | "triggers" | "plugins";
 /**
- * Views that replace the chat in the main area: Mission Control (#199), Connect My Apps (#255)
- * and the Bot roster (#256). Every other view but the chat is a page of the settings workspace.
+ * Views that replace the chat in the main area: Mission Control (#199), Library (#318),
+ * Connect My Apps (#255) and the Bot roster (#256). Every other view but the chat is a page of the settings workspace.
  */
-export type MainView = "mission" | "apps" | "bots";
-export const MAIN_VIEWS: readonly View[] = ["mission", "apps", "bots"];
+export type MainView = "mission" | "library" | "apps" | "bots";
+export const MAIN_VIEWS: readonly View[] = ["mission", "library", "apps", "bots"];
 export const isMainView = (v: View): v is MainView => MAIN_VIEWS.includes(v);
 /** The conversation: an ordinary one, or this tab's private chat (#278), whose id is never in the address. */
 export type ChatRoute = "chat" | "private";
 export const isChatView = (v: View): v is ChatRoute => v === "chat" || v === "private";
 export type SettingsView = Exclude<View, ChatRoute | MainView>;
-export const VIEWS: View[] = ["chat", "private", "mission", "apps", "bots", "general", "desktop", "usage", "notifications", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "stickers", "memories", "models", "presets", "schedules", "triggers", "plugins"];
+export const VIEWS: View[] = ["chat", "private", "mission", "library", "apps", "bots", "general", "desktop", "usage", "notifications", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "stickers", "memories", "models", "presets", "schedules", "triggers", "plugins"];
 
 export interface Route {
   view: View;

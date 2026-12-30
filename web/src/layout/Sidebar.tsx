@@ -6,6 +6,7 @@ import {
   ChevronRightIcon,
   ChatBubbleIcon,
   DashboardIcon,
+  LayersIcon,
   MoreIcon,
   PencilIcon,
   PinIcon,
@@ -581,16 +582,28 @@ export function Sidebar({
         {everyday ? (
           <EverydayNav active={everydayActive} onNavigate={() => isPhone && onCloseMobile?.()} />
         ) : (
-          <a
-            className={`sb-mission ${missionActive ? "active" : ""}`}
-            href={href("mission")}
-            title={t("mc.navHint")}
-            aria-current={missionActive ? "page" : undefined}
-            onClick={() => isPhone && onCloseMobile?.()}
-          >
-            <DashboardIcon size={15} />
-            <span>{t("mc.nav")}</span>
-          </a>
+          <>
+            <a
+              className={`sb-mission ${missionActive ? "active" : ""}`}
+              href={href("mission")}
+              title={t("mc.navHint")}
+              aria-current={missionActive ? "page" : undefined}
+              onClick={() => isPhone && onCloseMobile?.()}
+            >
+              <DashboardIcon size={15} />
+              <span>{t("mc.nav")}</span>
+            </a>
+            <a
+              className={`sb-mission ${activeView === "library" ? "active" : ""}`}
+              href={href("library")}
+              title={t("lib.nav")}
+              aria-current={activeView === "library" ? "page" : undefined}
+              onClick={() => isPhone && onCloseMobile?.()}
+            >
+              <LayersIcon size={15} />
+              <span>{t("lib.nav")}</span>
+            </a>
+          </>
         )}
 
         <Collapse open={!inArchive && !needle && !everyday}>
@@ -899,6 +912,15 @@ export function Sidebar({
                 aria-current={missionActive ? "page" : undefined}
               >
                 <DashboardIcon size={16} />
+              </a>
+              <a
+                className={`sb-icon ${activeView === "library" ? "active" : ""}`}
+                href={href("library")}
+                title={t("lib.nav")}
+                aria-label={t("lib.nav")}
+                aria-current={activeView === "library" ? "page" : undefined}
+              >
+                <LayersIcon size={16} />
               </a>
             </>
           )}

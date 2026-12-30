@@ -11,6 +11,7 @@ pub mod workspace_backend;
 pub mod worktree;
 
 pub use builtin::bg_tasks::{BackgroundTaskManager, BgTaskRead, BgTaskSummary};
+pub use builtin::images::LocalImageReader;
 pub use builtin::propose_plan::{ProposedPlan, ProposedStep};
 pub use builtin::{
     ALWAYS_ASK, ASK_USER, BuiltinContext, Group, PROPOSE_PLAN, PlanSink, executor, preview,

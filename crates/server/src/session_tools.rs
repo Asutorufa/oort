@@ -19,11 +19,11 @@ use oort_skills::SkillRegistry;
 use oort_storage::attachments::{AttachmentStore, NewDeliverable};
 use serde_json::{Value, json};
 
-use crate::canvas;
 use crate::deliverables::{Delivered, DeliveryOptions, read_workspace_file};
+use crate::library::{LibraryScope, register_library_tools};
 use oort_widgets as widgets;
 
-pub use crate::canvas::{CanvasReadTarget, READ_CANVAS, ReadCanvas};
+pub use crate::canvas::{CanvasReadTarget, READ_CANVAS, ReadCanvas, RenderCanvas};
 
 pub const RENDER_WIDGET: &str = "render_widget";
 pub const RENDER_CANVAS: &str = "render_canvas";
@@ -108,89 +108,6 @@ impl LocalTool for RenderWidget {
             }
             _ => format!("Displayed {kind} widget {id}."),
         }))
-    }
-}
-
-// ----- render_canvas -------------------------------------------------------------------------
-
-/// `render_canvas`; `workspace` serves its `path` mode (absent: no workspace, path refused).
-#[derive(Default)]
-pub struct RenderCanvas {
-    pub workspace: Option<Arc<oort_tools::WorkspaceSet>>,
-    /// Base preview URL (`{loopback_url}/api/sessions/{session_id}/canvas/preview`), when known.
-    pub preview_base: Option<String>,
-}
-
-fn preview_url_note(base: Option<&str>, canvas_id: &str) -> String {
-    let Some(base) = base else {
-        return String::new();
-    };
-    let mut encoded = String::with_capacity(canvas_id.len());
-    for b in canvas_id.as_bytes() {
-        match *b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                encoded.push(*b as char);
-            }
-            other => {
-                use std::fmt::Write;
-                let _ = write!(&mut encoded, "%{other:02X}");
-            }
-        }
-    }
-    format!(" Preview URL: {}/{encoded}", base.trim_end_matches('/'))
-}
-
-impl Tool for RenderCanvas {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition::new(RENDER_CANVAS, canvas::DESCRIPTION, canvas::schema())
-    }
-
-    fn is_read_only(&self) -> bool {
-        true
-    }
-}
-
-#[async_trait]
-impl LocalTool for RenderCanvas {
-    async fn run(&self, args: Value, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let valid = canvas::validate(&args).map_err(ToolError::InvalidArguments)?;
-        // The call id lets an ACP session match the bridge's call to the agent's report of it.
-        let call = &ctx.call_id;
-        let preview = preview_url_note(self.preview_base.as_deref(), valid.id);
-        if let Some(path) = valid.path {
-            // Checked now so a wrong path is the model's to fix, not an empty pane.
-            let file = crate::canvas_file::read(self.workspace.as_deref(), valid.root, path, None)
-                .await
-                .map_err(ToolError::InvalidArguments)?;
-            let shown = if file.root.is_empty() {
-                file.path.clone()
-            } else {
-                format!("{}/{}", file.root, file.path)
-            };
-            return Ok(ToolOutput::ok(format!(
-                "Displayed workspace file {shown} as canvas \"{}\" (id={}, kind={}, {} bytes, call {call}). \
-                 The pane reloads whenever the file changes: keep editing the file with write_file / \
-                 edit_file and do not call render_canvas again for it.{preview}",
-                valid.title,
-                valid.id,
-                valid.kind.unwrap_or("html"),
-                file.size_bytes
-            )));
-        }
-        let msg = if valid.patch_count > 0 {
-            format!(
-                "Updated canvas \"{}\" (id={}, call {call}) with {} patch(es).{preview}",
-                valid.title, valid.id, valid.patch_count
-            )
-        } else {
-            format!(
-                "Displayed canvas \"{}\" (id={}, kind={}, call {call}).{preview}",
-                valid.title,
-                valid.id,
-                valid.kind.unwrap_or("html")
-            )
-        };
-        Ok(ToolOutput::ok(msg))
     }
 }
 
@@ -899,7 +816,9 @@ impl LocalTool for ReadSessionMessages {
     }
 }
 
-/// The session-scoped tools for a session.
+/// The session-scoped tools for a session. `skills` is set for sessions that discover things
+/// live, which also offers them the Library.
+#[allow(clippy::too_many_arguments)]
 pub fn executor(
     widgets: bool,
     skills: Option<Arc<SkillRegistry>>,
@@ -908,6 +827,7 @@ pub fn executor(
     workspace: Option<Arc<oort_tools::WorkspaceSet>>,
     canvas_preview_base: Option<String>,
     canvas_read_target: Option<CanvasReadTarget>,
+    library: LibraryScope,
 ) -> LocalToolExecutor {
     let mut ex = LocalToolExecutor::new();
     if let Some(tool) = present_file {
@@ -925,6 +845,7 @@ pub fn executor(
         ex = ex.with_tool(Arc::new(RenderCanvas {
             workspace: workspace.clone(),
             preview_base: canvas_preview_base,
+            library: Some(library.clone()),
         }));
         ex = ex.with_tool(Arc::new(ReadCanvas {
             target: canvas_read_target,
@@ -932,7 +853,7 @@ pub fn executor(
         }));
     }
     if let Some(registry) = skills {
-        ex = ex
+        ex = register_library_tools(ex, library)
             .with_tool(Arc::new(LoadSkill {
                 registry: registry.clone(),
             }))

@@ -46,10 +46,15 @@ pub struct CanvasVersion {
     pub canvas_id: String,
     /// The tool call that made it.
     pub call_id: String,
+    /// Message sequence number of the assistant message carrying this call.
+    pub seq: usize,
     /// From 1, per canvas.
     pub version: usize,
     pub title: String,
     pub kind: String,
+    pub patched: bool,
+    pub patch_count: usize,
+    pub failed_patches: usize,
     pub source: CanvasSource,
 }
 
@@ -114,14 +119,17 @@ pub fn freeze(
     }
 }
 
-fn apply_patches(base: &str, patches: &[(&str, &str)]) -> String {
+fn apply_patches(base: &str, patches: &[(&str, &str)]) -> (String, usize) {
     let mut content = base.to_string();
+    let mut failed = 0;
     for &(search, replace) in patches {
         if let Some(idx) = content.find(search) {
             content.replace_range(idx..idx + search.len(), replace);
+        } else {
+            failed += 1;
         }
     }
-    content
+    (content, failed)
 }
 
 fn opt_nonempty<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -133,6 +141,19 @@ fn opt_nonempty<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Optio
 
 /// Replays every `render_canvas` call of a history, in order. Failed calls made no version.
 pub fn derive_versions(messages: &[Message]) -> Vec<CanvasVersion> {
+    // Most conversations have no canvas: tell before indexing every tool result.
+    let named = |part: &ContentPart| match part {
+        ContentPart::ToolCall(c) => c.name == RENDER_CANVAS,
+        ContentPart::ToolResult(r) => r
+            .ui_call
+            .as_ref()
+            .is_some_and(|ui| ui.name == RENDER_CANVAS),
+        _ => false,
+    };
+    if !messages.iter().flat_map(|m| &m.content).any(named) {
+        return Vec::new();
+    }
+
     let mut results: HashMap<&str, &ToolResult> = HashMap::new();
     for part in messages
         .iter()
@@ -147,80 +168,92 @@ pub fn derive_versions(messages: &[Message]) -> Vec<CanvasVersion> {
     let mut versions: Vec<CanvasVersion> = Vec::new();
     // Canvas id → its latest version.
     let mut latest: HashMap<String, usize> = HashMap::new();
-    for part in messages
-        .iter()
-        .filter(|m| m.role == Role::Assistant)
-        .flat_map(|m| &m.content)
-    {
-        let ContentPart::ToolCall(call) = part else {
-            continue;
-        };
-        let res = results.get(call.id.as_str()).copied();
-        let (name, args) = match res.and_then(|r| r.ui_call.as_ref()) {
-            Some(ui) => (ui.name.as_str(), &ui.arguments),
-            None => (call.name.as_str(), &call.arguments),
-        };
-        if name != RENDER_CANVAS || res.is_some_and(|r| r.is_error) {
+    for (seq, msg) in messages.iter().enumerate() {
+        if msg.role != Role::Assistant {
             continue;
         }
-        let Some(obj) = args.as_object() else {
-            continue;
-        };
-        let Some(canvas_id) = opt_nonempty(obj, "id") else {
-            continue;
-        };
-
-        let prev = latest.get(canvas_id).map(|i| &versions[*i]);
-        let title = opt_nonempty(obj, "title")
-            .map(str::to_string)
-            .or_else(|| prev.map(|p| p.title.clone()))
-            .unwrap_or_else(|| canvas_id.to_string());
-        let path = opt_nonempty(obj, "path").map(str::to_string);
-        let root = opt_nonempty(obj, "root").map(str::to_string);
-        let kind = opt_nonempty(obj, "kind")
-            .filter(|k| CANVAS_KINDS.contains(k))
-            .or_else(|| path.as_deref().and_then(kind_for_path))
-            .map(str::to_string)
-            .or_else(|| prev.map(|p| p.kind.clone()))
-            .unwrap_or_else(|| "html".to_string());
-
-        let content = obj.get("content").and_then(Value::as_str);
-        let patches: Vec<(&str, &str)> = obj
-            .get("patches")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|item| {
-                let search = item.get("search")?.as_str()?;
-                let replace = item.get("replace")?.as_str()?;
-                (!search.is_empty()).then_some((search, replace))
-            })
-            .collect();
-
-        let source = if let Some(c) = content {
-            CanvasSource::Inline(c.to_string())
-        } else if !patches.is_empty() {
-            let base = match prev.map(|p| &p.source) {
-                Some(CanvasSource::Inline(s)) => s.as_str(),
-                _ => "",
+        for part in &msg.content {
+            let ContentPart::ToolCall(call) = part else {
+                continue;
             };
-            CanvasSource::Inline(apply_patches(base, &patches))
-        } else if let Some(path) = path {
-            CanvasSource::LiveFile(LiveFile { path, root })
-        } else {
-            continue;
-        };
+            let res = results.get(call.id.as_str()).copied();
+            let (name, args) = match res.and_then(|r| r.ui_call.as_ref()) {
+                Some(ui) => (ui.name.as_str(), &ui.arguments),
+                None => (call.name.as_str(), &call.arguments),
+            };
+            if name != RENDER_CANVAS || res.is_some_and(|r| r.is_error) {
+                continue;
+            }
+            let Some(obj) = args.as_object() else {
+                continue;
+            };
+            let Some(canvas_id) = opt_nonempty(obj, "id") else {
+                continue;
+            };
 
-        let version = prev.map_or(1, |p| p.version + 1);
-        latest.insert(canvas_id.to_string(), versions.len());
-        versions.push(CanvasVersion {
-            canvas_id: canvas_id.to_string(),
-            call_id: call.id.clone(),
-            version,
-            title,
-            kind,
-            source,
-        });
+            let prev = latest.get(canvas_id).map(|i| &versions[*i]);
+            let title = opt_nonempty(obj, "title")
+                .map(str::to_string)
+                .or_else(|| prev.map(|p| p.title.clone()))
+                .unwrap_or_else(|| canvas_id.to_string());
+            let path = opt_nonempty(obj, "path").map(str::to_string);
+            let root = opt_nonempty(obj, "root").map(str::to_string);
+            let kind = opt_nonempty(obj, "kind")
+                .filter(|k| CANVAS_KINDS.contains(k))
+                .or_else(|| path.as_deref().and_then(kind_for_path))
+                .map(str::to_string)
+                .or_else(|| prev.map(|p| p.kind.clone()))
+                .unwrap_or_else(|| "html".to_string());
+
+            let content = obj.get("content").and_then(Value::as_str);
+            let patches: Vec<(&str, &str)> = obj
+                .get("patches")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let search = item.get("search")?.as_str()?;
+                    let replace = item.get("replace")?.as_str()?;
+                    (!search.is_empty()).then_some((search, replace))
+                })
+                .collect();
+
+            let mut patched = false;
+            let mut patch_count = 0;
+            let mut failed_patches = 0;
+            let source = if let Some(c) = content {
+                CanvasSource::Inline(c.to_string())
+            } else if !patches.is_empty() {
+                patched = true;
+                patch_count = patches.len();
+                let base = match prev.map(|p| &p.source) {
+                    Some(CanvasSource::Inline(s)) => s.as_str(),
+                    _ => "",
+                };
+                let (applied, failed) = apply_patches(base, &patches);
+                failed_patches = failed;
+                CanvasSource::Inline(applied)
+            } else if let Some(path) = path {
+                CanvasSource::LiveFile(LiveFile { path, root })
+            } else {
+                continue;
+            };
+
+            let version = prev.map_or(1, |p| p.version + 1);
+            latest.insert(canvas_id.to_string(), versions.len());
+            versions.push(CanvasVersion {
+                canvas_id: canvas_id.to_string(),
+                call_id: call.id.clone(),
+                seq,
+                version,
+                title,
+                kind,
+                patched,
+                patch_count,
+                failed_patches,
+                source,
+            });
+        }
     }
     versions
 }
@@ -526,6 +559,10 @@ mod tests {
             [("demo", "c1", 1), ("chart", "other", 1), ("demo", "c3", 2)]
         );
         assert_eq!(versions[2].title, "Demo v2");
+        assert_eq!(versions[2].seq, 5);
+        assert!(versions[2].patched);
+        assert_eq!(versions[2].patch_count, 1);
+        assert_eq!(versions[2].failed_patches, 0);
         assert_eq!(
             versions[2].source,
             CanvasSource::Inline("<h1>v2</h1>".into())

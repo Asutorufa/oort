@@ -7,19 +7,22 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::Router;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use oort_share::canvas::{CanvasSource, derive_versions};
-use serde::Deserialize;
+use oort_share::canvas::{CanvasSource, CanvasVersion, derive_versions};
+use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
 pub(crate) fn routes() -> Router<Arc<SessionManager>> {
-    Router::new().route("/sessions/{id}/canvas/preview/{canvas_id}", get(preview))
+    Router::new()
+        .route("/sessions/{id}/canvas/preview/{canvas_id}", get(preview))
+        .route("/sessions/{id}/canvas/content/{canvas_id}", get(content))
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,6 +33,26 @@ struct PreviewQuery {
     /// Optional theme hint (`light` | `dark`, default `light`).
     #[serde(default)]
     mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ContentQuery {
+    /// Optional 1-based version number; defaults to the latest version.
+    #[serde(default)]
+    v: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CanvasContentResponse {
+    pub id: String,
+    pub call_id: String,
+    pub version: usize,
+    pub title: String,
+    pub kind: String,
+    pub content: String,
+    pub patched: bool,
+    pub patch_count: usize,
+    pub failed_patches: usize,
 }
 
 pub(crate) fn escape_html(s: &str) -> String {
@@ -121,13 +144,14 @@ fn sandboxed_response(content_type: &'static str, body: String) -> Response {
         .into_response()
 }
 
-/// `GET /api/sessions/{id}/canvas/preview/{canvas_id}`
-async fn preview(
-    State(m): State<Arc<SessionManager>>,
-    AxumPath((session_id, canvas_id)): AxumPath<(String, String)>,
-    Query(q): Query<PreviewQuery>,
-) -> Result<Response, ApiError> {
-    let stored = m.store().load_state(&session_id).await?;
+/// A canvas version (the latest without `version_arg`) and its source.
+pub(crate) async fn resolve_version_content(
+    m: &SessionManager,
+    session_id: &str,
+    canvas_id: &str,
+    version_arg: Option<usize>,
+) -> Result<(CanvasVersion, String), ApiError> {
+    let stored = m.store().load_state(session_id).await?;
     let mut versions = derive_versions(stored.state.messages());
     versions.retain(|v| v.canvas_id == canvas_id);
     if versions.is_empty() {
@@ -135,20 +159,21 @@ async fn preview(
             "canvas `{canvas_id}` not found"
         )));
     }
-    let version = match q.v {
+    let version = match version_arg {
         Some(0) => {
             return Err(ApiError::NotFound("canvas version must be >= 1".into()));
         }
         Some(v) => versions
             .get(v - 1)
+            .cloned()
             .ok_or_else(|| ApiError::NotFound(format!("canvas `{canvas_id}` v{v} not found")))?,
-        None => versions.last().expect("non-empty"),
+        None => versions.pop().expect("non-empty"),
     };
 
     let content = match &version.source {
         CanvasSource::Inline(s) => s.clone(),
         CanvasSource::LiveFile(live) => {
-            let ws = m.session_workspace_set(&session_id).await?;
+            let ws = m.session_workspace_set(session_id).await?;
             let file =
                 crate::canvas_file::read(ws.as_deref(), live.root.as_deref(), &live.path, None)
                     .await
@@ -156,6 +181,36 @@ async fn preview(
             file.content.unwrap_or_default()
         }
     };
+    Ok((version, content))
+}
+
+/// `GET /api/sessions/{id}/canvas/content/{canvas_id}?v=`
+async fn content(
+    State(m): State<Arc<SessionManager>>,
+    AxumPath((session_id, canvas_id)): AxumPath<(String, String)>,
+    Query(q): Query<ContentQuery>,
+) -> Result<Json<CanvasContentResponse>, ApiError> {
+    let (version, content) = resolve_version_content(&m, &session_id, &canvas_id, q.v).await?;
+    Ok(Json(CanvasContentResponse {
+        id: version.canvas_id,
+        call_id: version.call_id,
+        version: version.version,
+        title: version.title,
+        kind: version.kind,
+        content,
+        patched: version.patched,
+        patch_count: version.patch_count,
+        failed_patches: version.failed_patches,
+    }))
+}
+
+/// `GET /api/sessions/{id}/canvas/preview/{canvas_id}`
+async fn preview(
+    State(m): State<Arc<SessionManager>>,
+    AxumPath((session_id, canvas_id)): AxumPath<(String, String)>,
+    Query(q): Query<PreviewQuery>,
+) -> Result<Response, ApiError> {
+    let (version, content) = resolve_version_content(&m, &session_id, &canvas_id, q.v).await?;
 
     let mode = if q.mode.as_deref() == Some("dark") {
         "dark"

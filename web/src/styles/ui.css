@@ -44,6 +44,9 @@
 .fold { display: flow-root; }
 /* SlideSwap and Rolling (components/ui/SlideSwap.tsx) */
 .slide-swap { position: relative; min-width: 0; }
+/* Both icons of an `IconSwap` lie on top of each other while they change. */
+.icon-swap { display: inline-grid; place-items: center; }
+.icon-swap > span { grid-area: 1 / 1; display: inline-flex; }
 .rolling { position: relative; display: inline-block; overflow: clip; vertical-align: bottom; }
 .rolling > span { display: block; }
 .segmented-label { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

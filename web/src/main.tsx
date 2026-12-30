@@ -58,6 +58,8 @@ import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
 import "./styles/backup.css";
 import "./styles/share.css";
+import "./styles/library.css";
+import "./styles/library-refs.css";
 import "./styles/chat-scene.css";
 import "./styles/skill-history.css";
 import "./styles/pane-slide.css";

@@ -405,7 +405,8 @@ async fn a_bot_travels_without_secrets_and_asks_for_what_it_gets() {
         dry["builtin_groups"][1],
         json!({ "name": "workspace", "available": true, "sensitive": true, "granted": false })
     );
-    assert_eq!(s.get("/presets").await.as_array().unwrap().len(), 1);
+    // Only the built-in Oort bot and the one it came from: a dry run creates nothing.
+    assert_eq!(s.get("/presets").await.as_array().unwrap().len(), 2);
 
     // Nothing named: nothing given.
     let done = import(false, json!({ "strategy": "rename" })).await;

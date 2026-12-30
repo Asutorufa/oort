@@ -123,6 +123,8 @@ describe("canvas srcdoc", () => {
       tokens: TOKENS,
     });
     assert.ok(html.includes("TOUCH_DRAG_THRESHOLD = 10"));
+    assert.ok(html.includes('addEventListener("pointerdown"'));
+    assert.ok(html.includes("oort:canvas:interact"));
     assert.ok(html.includes('addEventListener("touchstart"'));
     assert.ok(html.includes('addEventListener("touchmove"'));
     assert.ok(html.includes('addEventListener("touchend"'));

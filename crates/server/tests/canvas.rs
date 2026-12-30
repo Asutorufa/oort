@@ -200,6 +200,51 @@ async fn canvas_preview_route_serves_sandboxed_html_versions() {
         .await;
     assert_eq!(missing.status(), 404);
 
+    // Saving to the Library takes the version on screen; saving again updates the same page.
+    let promote = async |version: Option<u32>, state: Option<&str>| {
+        s.ok(
+            "POST",
+            "/library/promote-canvas",
+            Some(json!({
+                "session_id": id, "canvas_id": "whale", "version": version, "state_json": state
+            })),
+        )
+        .await
+    };
+    let first = promote(Some(1), None).await;
+    assert!(first["content"].as_str().unwrap().contains("<h1>v1</h1>"));
+    let item = first["id"].as_str().unwrap();
+    let again = promote(None, Some("{\"a\":1}")).await;
+    assert_eq!(again["id"], item);
+    assert_eq!(again["current_version"], 2);
+    assert_eq!(again["state_json"], "{\"a\":1}");
+    assert!(again["content"].as_str().unwrap().contains("<h1>v2</h1>"));
+
+    // The tag of a page changes with its saved state.
+    let path = format!("/library/items/{item}");
+    let etag = async || {
+        let resp = s.send("GET", &path, None).await;
+        resp.headers()["etag"].to_str().unwrap().to_string()
+    };
+    let before = etag().await;
+    assert_eq!(etag().await, before);
+    let cached = reqwest::Client::new()
+        .get(format!("{}{path}", s.base))
+        .header("if-none-match", &before)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cached.status(), 304);
+    let state = json!({ "state_json": "{\"a\":2}" });
+    let put = s.send("PUT", &format!("{path}/state"), Some(state)).await;
+    assert_eq!(put.status(), 204);
+    assert_ne!(etag().await, before);
+
+    // A page near the size limit is more than the default request body.
+    let large = json!({ "title": "Large", "content": "x".repeat(2 * 1024 * 1024) });
+    let made = s.send("POST", "/library/items", Some(large)).await;
+    assert_eq!(made.status(), 200);
+
     s.stop().await;
 }
 
@@ -370,6 +415,195 @@ async fn read_canvas_lists_canvases_and_reads_versions_including_live_files() {
         .unwrap_err()
         .to_string();
     assert!(missing_err.contains("report, live-notes"), "{missing_err}");
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn windowed_session_detail_includes_canvas_summaries_and_content_endpoint_resolves_versions()
+{
+    use oort_agent::SessionStore;
+    use oort_llm::{ContentPart, Message, Role, ToolCall, ToolResult};
+
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("canvas-windowed");
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+
+    let id = s
+        .create(json!({ "provider_id": "mock", "builtin_tools": false }))
+        .await;
+
+    let mut seq = 0u64;
+    let mut push = |msg: Message| {
+        let cur = seq;
+        seq += 1;
+        (cur, msg)
+    };
+
+    let mut messages = vec![
+        // Older canvas #1 (completely outside the tail window).
+        push(Message::user("draw old chart")),
+        push(Message::new(
+            Role::Assistant,
+            vec![ContentPart::ToolCall(ToolCall {
+                id: "old_c1".into(),
+                name: "render_canvas".into(),
+                arguments: json!({
+                    "id": "old-chart",
+                    "title": "Old Chart",
+                    "kind": "svg",
+                    "content": "<svg><text>Old</text></svg>"
+                }),
+                signature: None,
+            })],
+        )),
+        push(Message::new(
+            Role::Tool,
+            vec![ContentPart::ToolResult(ToolResult::ok(
+                "old_c1",
+                Some("render_canvas"),
+                "Displayed canvas",
+            ))],
+        )),
+        // Canvas #2 v1 (also outside the tail window, later patched inside the tail window).
+        push(Message::user("build app")),
+        push(Message::new(
+            Role::Assistant,
+            vec![ContentPart::ToolCall(ToolCall {
+                id: "app_v1".into(),
+                name: "render_canvas".into(),
+                arguments: json!({
+                    "id": "app",
+                    "title": "Demo App",
+                    "kind": "html",
+                    "content": "<h1>v1</h1><p>body</p>"
+                }),
+                signature: None,
+            })],
+        )),
+        push(Message::new(
+            Role::Tool,
+            vec![ContentPart::ToolResult(ToolResult::ok(
+                "app_v1",
+                Some("render_canvas"),
+                "Displayed canvas",
+            ))],
+        )),
+    ];
+
+    // Push enough turns so the earlier canvases fall outside `?tail=10`.
+    for i in 0..12 {
+        messages.push(push(Message::user(format!("turn {i}"))));
+        messages.push(push(Message::assistant(format!("reply {i}"))));
+    }
+
+    // Canvas #2 v2 inside the tail window using incremental `patches`.
+    messages.push(push(Message::user("update heading")));
+    messages.push(push(Message::new(
+        Role::Assistant,
+        vec![ContentPart::ToolCall(ToolCall {
+            id: "app_v2".into(),
+            name: "render_canvas".into(),
+            arguments: json!({
+                "id": "app",
+                "title": "Demo App v2",
+                "patches": [{ "search": "<h1>v1</h1>", "replace": "<h1>v2</h1>" }]
+            }),
+            signature: None,
+        })],
+    )));
+    messages.push(push(Message::new(
+        Role::Tool,
+        vec![ContentPart::ToolResult(ToolResult::ok(
+            "app_v2",
+            Some("render_canvas"),
+            "Updated canvas",
+        ))],
+    )));
+
+    for (msg_seq, msg) in messages {
+        store
+            .append_message(&id, msg_seq, &msg, None)
+            .await
+            .unwrap();
+    }
+
+    // Windowed snapshot omits early messages, yet `canvases` lists every canvas & version without
+    // shipping inline `content`.
+    let detail = s.get(&format!("/sessions/{id}?tail=10")).await;
+    assert_eq!(detail["history"]["has_more"], true);
+    assert!(detail["history"]["oldest_seq"].as_u64().unwrap() > 6);
+
+    let canvases = detail["canvases"].as_array().unwrap();
+    assert_eq!(canvases.len(), 2);
+
+    assert_eq!(canvases[0]["id"], "old-chart");
+    assert_eq!(canvases[0]["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(canvases[0]["versions"][0]["call_id"], "old_c1");
+    assert!(canvases[0]["versions"][0].get("content").is_none());
+
+    assert_eq!(canvases[1]["id"], "app");
+    assert_eq!(canvases[1]["title"], "Demo App v2");
+    let app_versions = canvases[1]["versions"].as_array().unwrap();
+    assert_eq!(app_versions.len(), 2);
+    assert_eq!(app_versions[0]["version"], 1);
+    assert_eq!(app_versions[0]["call_id"], "app_v1");
+    assert_eq!(app_versions[1]["version"], 2);
+    assert_eq!(app_versions[1]["call_id"], "app_v2");
+    assert_eq!(app_versions[1]["patched"], true);
+    assert_eq!(app_versions[1]["patch_count"], 1);
+    assert_eq!(app_versions[1]["failed_patches"], 0);
+    assert!(app_versions[1].get("content").is_none());
+
+    // On-demand content endpoint returns resolved v2 (patched) and v1 (original).
+    let latest = s.get(&format!("/sessions/{id}/canvas/content/app")).await;
+    assert_eq!(latest["version"], 2);
+    assert_eq!(latest["call_id"], "app_v2");
+    assert_eq!(latest["content"], "<h1>v2</h1><p>body</p>");
+
+    let v1 = s
+        .get(&format!("/sessions/{id}/canvas/content/app?v=1"))
+        .await;
+    assert_eq!(v1["version"], 1);
+    assert_eq!(v1["call_id"], "app_v1");
+    assert_eq!(v1["content"], "<h1>v1</h1><p>body</p>");
+
+    let old = s
+        .get(&format!("/sessions/{id}/canvas/content/old-chart"))
+        .await;
+    assert_eq!(old["content"], "<svg><text>Old</text></svg>");
+
+    // Invalid version or unknown canvas -> 404.
+    assert_eq!(
+        s.send(
+            "GET",
+            &format!("/sessions/{id}/canvas/content/app?v=0"),
+            None
+        )
+        .await
+        .status(),
+        404
+    );
+    assert_eq!(
+        s.send(
+            "GET",
+            &format!("/sessions/{id}/canvas/content/app?v=9"),
+            None
+        )
+        .await
+        .status(),
+        404
+    );
+    assert_eq!(
+        s.send(
+            "GET",
+            &format!("/sessions/{id}/canvas/content/missing"),
+            None
+        )
+        .await
+        .status(),
+        404
+    );
 
     s.stop().await;
 }

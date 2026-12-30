@@ -142,6 +142,8 @@ pub struct Registry {
     pub backup: Arc<dyn oort_storage::backup::ConfigBackupStore>,
     /// Snapshots shared by link (#305).
     pub shares: Arc<dyn oort_storage::shares::ShareStore>,
+    /// Persistent Notes & Artifacts Library (#318).
+    pub library: Arc<dyn oort_storage::library::LibraryStore>,
     /// Local SQLite storage & FTS5 indexing settings (#231).
     pub storage_settings: Arc<dyn oort_storage::storage_maintenance::StorageSettingsStore>,
     /// Persistent tool approval rules and optional reviewer settings.
@@ -284,6 +286,7 @@ pub trait Stores:
     + oort_storage::proactive::BotStateStore
     + oort_storage::proactive::DreamStore
     + oort_storage::shares::ShareStore
+    + oort_storage::library::LibraryStore
     + 'static
 {
 }
@@ -322,6 +325,7 @@ impl<
         + oort_storage::proactive::BotStateStore
         + oort_storage::proactive::DreamStore
         + oort_storage::shares::ShareStore
+        + oort_storage::library::LibraryStore
         + 'static,
 > Stores for T
 {
@@ -473,6 +477,7 @@ impl Registry {
             analytics: store.clone(),
             backup: store.clone(),
             shares: store.clone(),
+            library: store.clone(),
             storage_settings: store.clone(),
             approval_rules: store.clone(),
             reviewer_model_dir: None,
@@ -736,6 +741,7 @@ impl Registry {
             sandbox: self.sandbox.clone(),
             session_id,
             bot_id: None,
+            local_images: Some(crate::stickers::local_image_reader(self.stickers.clone())),
             command_terminal,
             instructions: None,
         }

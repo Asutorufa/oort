@@ -49,6 +49,7 @@ import type {
   ResolvedContext,
   BgTaskSummary,
   BgTaskRead,
+  CanvasContentResponse,
   TerminalConfig,
   TerminalInfo,
   WorkspaceFileContent,
@@ -215,6 +216,14 @@ export const sessions = {
     return request<{ root: string; path: string; etag: string; size_bytes: number; content?: string }>(
       "GET",
       `/sessions/${encodeURIComponent(id)}/canvas/file?${q}`,
+    );
+  },
+  /** Resolved source of one canvas version, fetched on demand when outside the loaded message window. */
+  canvasContent: (id: string, canvasId: string, version?: number) => {
+    const q = version != null ? `?v=${version}` : "";
+    return request<CanvasContentResponse>(
+      "GET",
+      `/sessions/${encodeURIComponent(id)}/canvas/content/${encodeURIComponent(canvasId)}${q}`,
     );
   },
 };
@@ -406,3 +415,20 @@ export const presets = {
   /** The scene the bot made for itself; `version` only makes browsers load a new one. */
   sceneUrl: (id: string, version: number) => `/api/presets/${id}/scene?v=${version}`,
 };
+
+export {
+  library,
+  notifyLibraryChanged,
+  onLibraryChanged,
+  invalidateLibraryCache,
+  getCachedLibraryItem,
+} from "./library";
+export type {
+  LibraryKind,
+  LibrarySection,
+  LibraryTree,
+  LibraryItemSummary,
+  LibraryItemDetail,
+  LibraryVersionMeta,
+  RecentCanvasEntry,
+} from "./library";

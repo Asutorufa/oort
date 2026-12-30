@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { CheckIcon, CopyIcon, InfoIcon, QuoteIcon, Spinner, StopIcon, VolumeIcon } from "../../brand/Icons";
+import { errorText, library } from "../../api";
+import { CheckIcon, CopyIcon, InfoIcon, LayersIcon, QuoteIcon, Spinner, StopIcon, VolumeIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { toggleSpeakMessage, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../common/Toast";
@@ -77,6 +78,57 @@ function SpeakButton({ text, iconOnly }: { text: string; iconOnly?: boolean }) {
   );
 }
 
+function SaveNoteButton({ text, iconOnly }: { text: string; iconOnly?: boolean }) {
+  const t = useT();
+  const toast = useToast();
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const onSave = async () => {
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    try {
+      const firstLine =
+        text
+          .split("\n")
+          .map((l) => l.replace(/^#+\s*/, "").trim())
+          .find((l) => l.length > 0) ?? t("lib.titlePlaceholder");
+      const title = firstLine.length > 72 ? `${firstLine.slice(0, 72)}…` : firstLine;
+      const created = await library.createItem({
+        title,
+        kind: "markdown",
+        content: text,
+      });
+      setSaved(true);
+      toast(t("lib.savedToast", { title: created.title }));
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (iconOnly)
+    return (
+      <button
+        type="button"
+        className={`msg-icon-btn ${saved ? "on" : ""}`}
+        disabled={busy}
+        onClick={() => void onSave()}
+        aria-label={t("lib.saveAsNote")}
+        title={t("lib.saveAsNote")}
+      >
+        {busy ? <Spinner size={14} /> : saved ? <CheckIcon size={15} stroke={2.2} /> : <LayersIcon size={15} />}
+      </button>
+    );
+  return (
+    <button type="button" className="msg-action-btn" disabled={busy} onClick={() => void onSave()} title={t("lib.saveAsNote")}>
+      {busy ? <Spinner size={12} /> : saved ? <CheckIcon size={12} stroke={2.2} /> : <LayersIcon size={12} />}
+      <span>{t("lib.saveAsNote")}</span>
+    </button>
+  );
+}
+
 /** An icon-only action (28px square) for the assistant turn's action row. */
 export function IconAction({ label, hint, onClick, children }: { label: string; hint?: string; onClick: () => void; children: ReactNode }) {
   return (
@@ -96,6 +148,7 @@ export function MessageActions({ text, onQuote, onInspect, iconOnly }: { text: s
     return (
       <>
         {text && <CopyButton text={text} iconOnly />}
+        {text && <SaveNoteButton text={text} iconOnly />}
         {text && <SpeakButton text={text} iconOnly />}
         {text && onQuote && (
           <IconAction label={t("msg.quote")} hint={t("msg.quoteHint")} onClick={() => onQuote(text)}>
@@ -112,6 +165,7 @@ export function MessageActions({ text, onQuote, onInspect, iconOnly }: { text: s
   return (
     <>
       {text && <CopyButton text={text} />}
+      {text && <SaveNoteButton text={text} />}
       {text && <SpeakButton text={text} />}
       {text && onQuote && (
         <button type="button" className="msg-action-btn" onClick={() => onQuote(text)} title={t("msg.quoteHint")}>

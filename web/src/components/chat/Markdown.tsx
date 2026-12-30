@@ -1,11 +1,13 @@
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
+import { parseLibraryHref } from "../../lib/libraryLinks";
+import { LibraryMarkdownLink } from "../../views/library/LibraryMarkdownLink";
 import { prepareMath } from "./mathPrep";
 import { MermaidBlock } from "./MermaidBlock";
 import { Lightbox, useLightboxGallery } from "./Lightbox";
@@ -177,7 +179,8 @@ function MarkdownLink({ node, href, children, onClick, ...rest }: ComponentProps
   const isAttachment = isAttachmentHref(href);
   const resolvedHref = isAttachment ? inlineAttachmentHref(href) : href;
   const rawUrl = isAttachment ? attachmentBaseUrl(href) : undefined;
-  const localFile = useMemo(() => (isAttachment ? null : parseLocalFileHref(href)), [isAttachment, href]);
+  const libraryRef = useMemo(() => (isAttachment ? null : parseLibraryHref(href)), [isAttachment, href]);
+  const localFile = useMemo(() => (isAttachment || libraryRef ? null : parseLocalFileHref(href)), [isAttachment, libraryRef, href]);
   const label = useMemo(() => (isAttachment ? hastText(node).trim() || undefined : undefined), [isAttachment, node]);
 
   useEffect(() => {
@@ -253,6 +256,14 @@ function MarkdownLink({ node, href, children, onClick, ...rest }: ComponentProps
     );
   }
 
+  if (libraryRef) {
+    return (
+      <LibraryMarkdownLink {...rest} parsed={libraryRef} onClick={onClick}>
+        <InLink.Provider value={true}>{children}</InLink.Provider>
+      </LibraryMarkdownLink>
+    );
+  }
+
   if (localFile) {
     const handleLocalClick = (e: MouseEvent<HTMLAnchorElement>) => {
       onClick?.(e);
@@ -289,6 +300,8 @@ const components = {
   ),
 };
 
+/** Links to Library items have a scheme of their own, which the default takes out like any it does not know. */
+const urlTransform: UrlTransform = (url, key) => (key === "href" && parseLibraryHref(url) ? url : defaultUrlTransform(url));
 const REMARK_PLUGINS: ComponentProps<typeof ReactMarkdown>["remarkPlugins"] = [
   remarkGfm,
   [remarkMath, { singleDollarTextMath: false }],
@@ -305,7 +318,7 @@ export default memo(function Markdown({ text, streaming = false }: { text: strin
   return (
     <StreamingCtx.Provider value={ctxValue}>
       <div className="markdown">
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} urlTransform={urlTransform} components={components}>
           {prepareMath(text)}
         </ReactMarkdown>
       </div>

@@ -143,10 +143,14 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         [
             "call_mcp_tool",
             "channel_react",
+            "list_library_notebooks",
             "load_skill",
+            "read_library_item",
             "read_tool_output",
             "remote__echo",
             "remote__fail",
+            "save_library_item",
+            "search_library",
             "search_mcp_tools",
             "search_skills"
         ]
@@ -198,10 +202,14 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         [
             "call_mcp_tool",
             "channel_react",
+            "list_library_notebooks",
             "load_skill",
+            "read_library_item",
             "read_tool_output",
             "remote__echo",
             "remote__fail",
+            "save_library_item",
+            "search_library",
             "search_mcp_tools",
             "search_skills"
         ]
@@ -243,10 +251,14 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         [
             "call_mcp_tool",
             "channel_react",
+            "list_library_notebooks",
             "load_skill",
+            "read_library_item",
             "read_tool_output",
             "renamed__echo",
             "renamed__new_tool",
+            "save_library_item",
+            "search_library",
             "search_mcp_tools",
             "search_skills"
         ]
@@ -299,7 +311,8 @@ async fn presets_crud_and_start_session() {
         .await;
     let pid = p["id"].as_str().unwrap().to_string();
     assert_eq!(p["model"], "");
-    assert_eq!(s.get("/presets").await.as_array().unwrap().len(), 1);
+    // Beside the built-in Oort bot.
+    assert_eq!(s.get("/presets").await.as_array().unwrap().len(), 2);
 
     // Referenced records cannot be deleted while the preset exists.
     assert_eq!(
@@ -338,9 +351,13 @@ async fn presets_crud_and_start_session() {
         [
             "call_mcp_tool",
             "channel_react",
+            "list_library_notebooks",
             "load_skill",
+            "read_library_item",
             "read_tool_output",
             "remote__echo",
+            "save_library_item",
+            "search_library",
             "search_mcp_tools",
             "search_skills"
         ]
@@ -351,7 +368,7 @@ async fn presets_crud_and_start_session() {
         .create_with(json!({ "widgets": false, "preset_id": pid, "builtin_tools": true, "approval_policy": "auto_all", "title": "t2" }))
         .await;
     let d = s.get(&format!("/sessions/{id2}")).await;
-    assert_eq!(tool_names(&d).len(), 11);
+    assert_eq!(tool_names(&d).len(), 15);
     assert_eq!(d["approval_policy"], "auto_all");
     assert_eq!(d["title"], "t2");
 
@@ -365,7 +382,9 @@ async fn presets_crud_and_start_session() {
     assert_eq!(p["name"], "Renamed");
     assert_eq!(p["system_prompt"], "be terse");
     s.ok("DELETE", &format!("/presets/{pid}"), None).await;
-    assert!(s.get("/presets").await.as_array().unwrap().is_empty());
+    let left = s.get("/presets").await;
+    assert_eq!(left.as_array().unwrap().len(), 1);
+    assert_eq!(left[0]["id"], "oort");
     s.stop().await;
 }
 
@@ -530,6 +549,10 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
         "load_skill".into(),
         "channel_react".into(),
         "search_skills".into(),
+        "list_library_notebooks".into(),
+        "read_library_item".into(),
+        "save_library_item".into(),
+        "search_library".into(),
     ]);
     expected.extend("abcdefghij".chars().map(|c| format!("small__{c}")));
     expected.sort();

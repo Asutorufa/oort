@@ -5,6 +5,7 @@ import { channels as channelsApi, type Channel } from "../../api/notifications";
 import type { McpServer, Preset, Provider } from "../../api/types";
 import { MenuIcon, PlusIcon, SparkIcon, Spinner } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
+import { BotAvatar } from "../../components/everyday/BotAvatar";
 import { onImported } from "../../components/share/events";
 import { ImportShareButton } from "../../components/share/ShareButtons";
 import { href, navigate } from "../../hooks/useHashRoute";
@@ -71,8 +72,8 @@ export function BotRosterView({ id: picked, onOpenMenu }: { id: string | null; o
         is_bot: true,
         display_name: display,
         bio: t(`bots.tpl.${tpl.id}.bio` as Key),
-        avatar_kind: "emoji",
-        avatar_ref: tpl.emoji,
+        avatar_kind: tpl.avatar?.kind ?? "emoji",
+        avatar_ref: tpl.avatar?.ref ?? tpl.emoji,
         memory_scope: tpl.memory_scope,
         allowed_tools: tpl.groups,
         allowed_mcp_servers: [],
@@ -208,9 +209,13 @@ export function BotRosterView({ id: picked, onOpenMenu }: { id: string | null; o
               <motion.div className="bots-templates-grid" variants={stagger} initial={cardsIn} animate="shown">
                 {BOT_TEMPLATES.map((tpl) => (
                   <motion.article key={tpl.id} className="bot-template" variants={enter}>
-                    <span className="bot-template-emoji" aria-hidden="true">
-                      {tpl.emoji}
-                    </span>
+                    {tpl.avatar ? (
+                      <BotAvatar bot={{ id: tpl.id, name: tpl.id, avatar_kind: tpl.avatar.kind, avatar_ref: tpl.avatar.ref }} size={36} />
+                    ) : (
+                      <span className="bot-template-emoji" aria-hidden="true">
+                        {tpl.emoji}
+                      </span>
+                    )}
                     <b>{t(`bots.tpl.${tpl.id}.name` as Key)}</b>
                     <p>{t(`bots.tpl.${tpl.id}.bio` as Key)}</p>
                     <motion.button type="button" className="btn small" whileTap={tap} disabled={adding !== null} onClick={() => void addTemplate(tpl)}>

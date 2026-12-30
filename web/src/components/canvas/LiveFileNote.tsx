@@ -7,12 +7,13 @@ import type { LiveFileState } from "./useLiveCanvasFile";
 
 export function LiveFileNote({ state }: { state: LiveFileState }) {
   const t = useT();
+  const label = t("canvas.liveFile", { path: state.shownPath });
   const error = state.error ? t("canvas.liveFileError", { path: state.shownPath, error: state.error }) : null;
   return (
-    <span className={`canvas-meta-note live ${error ? "error-text" : ""}`} title={error ?? t("canvas.liveFileHint")}>
+    <span className={`canvas-meta-note live ${error ? "error-text" : ""}`} title={error ?? `${label} — ${t("canvas.liveFileHint")}`}>
       <AnimatePresence mode="wait" initial={false}>
         <motion.span key={state.updatedAt ?? 0} initial={{ opacity: 0.35 }} animate={{ opacity: 1 }} exit={{ opacity: 0.35 }} transition={fade}>
-          {t("canvas.liveFile", { path: state.shownPath })}
+          {label}
         </motion.span>
       </AnimatePresence>
     </span>

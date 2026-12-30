@@ -1,10 +1,8 @@
 import type { Mode, ThemeName } from "../../theme/ThemeProvider";
-import { loadMermaid } from "../mermaid";
+import { renderMermaid } from "../mermaid";
 import { diagramTheme } from "../mermaidTheme";
 import { fixSvgContrast, parseRgb } from "../mermaidSvg";
 import { standaloneSvg } from "./capture";
-
-let count = 0;
 
 const PAINT = ["fill", "stroke", "color", "stop-color"];
 const PLAIN = [...PAINT, "stroke-width", "font-family", "font-size", "font-weight"];
@@ -33,23 +31,17 @@ function resolveStyles(svg: SVGSVGElement) {
  * Draws a Mermaid diagram as an SVG that stands on its own, as the chat draws it. `null` when the source has a mistake.
  */
 export async function drawDiagram(source: string, mode: Mode, theme?: ThemeName): Promise<string | null> {
-  const mermaid = await loadMermaid();
   const themeVariables = diagramTheme(mode === "dark", mode, theme);
-  const id = `share_mmd_${++count}`;
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: "strict",
-    suppressErrorRendering: true,
-    theme: "base",
-    fontFamily: themeVariables.fontFamily,
-    themeVariables,
-  });
   const host = document.createElement("div");
   Object.assign(host.style, { position: "fixed", left: "-10000px", top: "0" });
   document.body.appendChild(host);
   try {
-    await mermaid.parse(source);
-    host.innerHTML = (await mermaid.render(id, source)).svg;
+    host.innerHTML = await renderMermaid({
+      code: source,
+      themeVariables,
+      fontFamily: themeVariables.fontFamily,
+      idPrefix: "share_mmd",
+    });
     fixSvgContrast(host);
     const svg = host.querySelector("svg");
     if (!svg) return null;
@@ -60,7 +52,6 @@ export async function drawDiagram(source: string, mode: Mode, theme?: ThemeName)
     svg.removeAttribute("height");
     return standaloneSvg(svg.outerHTML);
   } catch {
-    document.getElementById(`d${id}`)?.remove();
     return null;
   } finally {
     host.remove();

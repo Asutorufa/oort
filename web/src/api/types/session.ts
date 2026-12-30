@@ -104,6 +104,43 @@ export interface UsageTotal {
   prompt_tokens: number;
 }
 
+export interface CanvasLiveFileSummary {
+  path: string;
+  root?: string;
+}
+
+export interface CanvasVersionSummary {
+  version: number;
+  call_id: string;
+  seq: number;
+  title: string;
+  kind: string;
+  patched: boolean;
+  patch_count: number;
+  failed_patches: number;
+  live?: CanvasLiveFileSummary;
+}
+
+export interface CanvasDocumentSummary {
+  id: string;
+  title: string;
+  kind: string;
+  versions: CanvasVersionSummary[];
+  latest_seq: number;
+}
+
+export interface CanvasContentResponse {
+  id: string;
+  call_id: string;
+  version: number;
+  title: string;
+  kind: string;
+  content: string;
+  patched: boolean;
+  patch_count: number;
+  failed_patches: number;
+}
+
 export interface SessionDetail extends SessionMeta {
   /** A private chat (#278): kept in memory only. */
   ephemeral: boolean;
@@ -135,6 +172,8 @@ export interface SessionDetail extends SessionMeta {
   history: HistoryWindow;
   /** Latest `update_plan` steps, which a windowed `raw` may not include. */
   plan: PlanStep[] | null;
+  /** Metadata of all canvases across the whole history, which a windowed `raw` may not include. */
+  canvases?: CanvasDocumentSummary[];
   checkpoints: Checkpoint[];
   /** Those of the whole history, in the order they are shown. */
   notices: SessionNotice[];

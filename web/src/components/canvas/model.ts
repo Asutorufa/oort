@@ -2,7 +2,7 @@
  * Pure Canvas state derivation, incremental search/replace patching, line-by-line diffing,
  * and prompt formatters. Zero DOM or React dependencies so it runs directly under `node --test`.
  */
-import type { RawMessage, ToolCall, ToolResult } from "../../api/types";
+import type { CanvasDocumentSummary, RawMessage, ToolCall, ToolResult } from "../../api/types";
 import type { LiveStep } from "../../hooks/useSessionStream";
 
 export const RENDER_CANVAS = "render_canvas";
@@ -21,6 +21,8 @@ export interface CanvasVersion {
   title: string;
   kind: CanvasKind;
   content: string;
+  /** False when derived from server metadata whose source sits outside the loaded message window. */
+  contentLoaded: boolean;
   streaming: boolean;
   patched: boolean;
   patchCount: number;
@@ -169,20 +171,97 @@ export function deriveCanvases(
   liveSteps: LiveStep[],
   results: Map<string, ToolResult>,
   parseDraft: (args: string) => unknown = defaultParseDraft,
+  serverCanvases?: CanvasDocumentSummary[],
+  contentCache?: ReadonlyMap<string, string>,
 ): CanvasDocument[] {
   const entries: CanvasCallEntry[] = [];
   const seenCallIds = new Set<string>();
+  const byId = new Map<string, CanvasDocument>();
+  const order: string[] = [];
 
-  for (const msg of raw) {
-    if (msg.role !== "assistant") continue;
-    for (const p of msg.content) {
-      if (p.kind !== "tool_call") continue;
-      const res = results.get(p.id);
-      const ui = uiCallOf(p, res);
-      if (ui.name !== RENDER_CANVAS) continue;
-      seenCallIds.add(p.id);
-      if (res?.is_error) continue;
-      entries.push({ call: { id: p.id, ...ui }, seq: msg.seq, streaming: false });
+  if (serverCanvases !== undefined) {
+    // Index calls present in the loaded message window so versions already in `raw` resolve
+    // locally without an extra round-trip when their full base is available.
+    const rawArgsByCall = new Map<string, ParsedCallArgs>();
+    for (const msg of raw) {
+      if (msg.role !== "assistant") continue;
+      for (const p of msg.content) {
+        if (p.kind !== "tool_call") continue;
+        const res = results.get(p.id);
+        const ui = uiCallOf(p, res);
+        if (ui.name !== RENDER_CANVAS || res?.is_error) continue;
+        const parsed = parseCanvasArgs(ui.arguments);
+        if (parsed) rawArgsByCall.set(p.id, parsed);
+      }
+    }
+
+    for (const summary of serverCanvases) {
+      if (summary.versions.length === 0) continue;
+      const versions: CanvasVersion[] = [];
+      let prev: CanvasVersion | undefined;
+      for (const sv of summary.versions) {
+        seenCallIds.add(sv.call_id);
+        const kind: CanvasKind = asCanvasKind(sv.kind) ?? prev?.kind ?? "html";
+        let content = "";
+        let contentLoaded = false;
+
+        if (sv.live) {
+          contentLoaded = true;
+        } else if (contentCache?.has(sv.call_id)) {
+          content = contentCache.get(sv.call_id)!;
+          contentLoaded = true;
+        } else {
+          const local = rawArgsByCall.get(sv.call_id);
+          if (local && local.content != null) {
+            content = local.content;
+            contentLoaded = true;
+          } else if (local && local.patches.length > 0 && prev && prev.contentLoaded && !prev.live) {
+            content = applyPatches(prev.content, local.patches).content;
+            contentLoaded = true;
+          }
+        }
+
+        const version: CanvasVersion = {
+          version: sv.version,
+          callId: sv.call_id,
+          seq: sv.seq,
+          title: sv.title,
+          kind,
+          content,
+          contentLoaded,
+          streaming: false,
+          patched: sv.patched,
+          patchCount: sv.patch_count,
+          failedPatches: sv.failed_patches,
+          ...(sv.live ? { live: sv.live } : {}),
+        };
+        versions.push(version);
+        prev = version;
+      }
+
+      const latest = versions[versions.length - 1];
+      byId.set(summary.id, {
+        id: summary.id,
+        title: summary.title,
+        kind: asCanvasKind(summary.kind) ?? latest.kind,
+        versions,
+        latestSeq: summary.latest_seq,
+        streaming: false,
+      });
+      order.push(summary.id);
+    }
+  } else {
+    for (const msg of raw) {
+      if (msg.role !== "assistant") continue;
+      for (const p of msg.content) {
+        if (p.kind !== "tool_call") continue;
+        const res = results.get(p.id);
+        const ui = uiCallOf(p, res);
+        if (ui.name !== RENDER_CANVAS) continue;
+        seenCallIds.add(p.id);
+        if (res?.is_error) continue;
+        entries.push({ call: { id: p.id, ...ui }, seq: msg.seq, streaming: false });
+      }
     }
   }
 
@@ -209,9 +288,6 @@ export function deriveCanvases(
     }
   }
 
-  const byId = new Map<string, CanvasDocument>();
-  const order: string[] = [];
-
   for (const entry of entries) {
     const parsed = parseCanvasArgs(entry.call.arguments);
     if (!parsed) continue;
@@ -221,6 +297,7 @@ export function deriveCanvases(
     const kind: CanvasKind = parsed.kind ?? prev?.kind ?? "html";
 
     let nextContent = "";
+    let contentLoaded = true;
     let patched = false;
     let patchCount = 0;
     let failedPatches = 0;
@@ -231,14 +308,20 @@ export function deriveCanvases(
     } else if (parsed.patches.length > 0 && parsed.content == null) {
       patched = true;
       patchCount = parsed.patches.length;
-      const applied = applyPatches(prev?.content ?? "", parsed.patches);
-      nextContent = applied.content;
-      failedPatches = applied.failedCount;
+      if (prev && !prev.contentLoaded && !prev.live) {
+        nextContent = "";
+        contentLoaded = false;
+      } else {
+        const applied = applyPatches(prev?.content ?? "", parsed.patches);
+        nextContent = applied.content;
+        failedPatches = applied.failedCount;
+      }
     } else if (parsed.content != null) {
       nextContent = parsed.content;
     } else if (entry.streaming) {
       // Streaming header arrived before `content` / `patches` characters started.
       nextContent = prev?.content ?? "";
+      contentLoaded = prev ? prev.contentLoaded : true;
     } else {
       continue;
     }
@@ -250,6 +333,7 @@ export function deriveCanvases(
       title: parsed.title,
       kind,
       content: nextContent,
+      contentLoaded,
       streaming: entry.streaming,
       patched,
       patchCount,

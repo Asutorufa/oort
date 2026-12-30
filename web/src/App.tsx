@@ -20,6 +20,7 @@ import { MISSION_FOCUS_SEARCH } from "./lib/missionBoard";
 import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
 import { MissionControlView } from "./views/mission/MissionControlView";
+import { LibraryView } from "./views/library/LibraryView";
 import { ConnectAppsView } from "./views/apps/ConnectAppsView";
 import { BotRosterView } from "./views/bots/BotRosterView";
 import { FirstRunChoice } from "./components/onboarding/FirstRunChoice";
@@ -28,6 +29,7 @@ import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 
 // Every change of the shell renders it: the sidebar's list, a slide that ends. Not these pages with it.
 const MissionControl = memo(MissionControlView);
+const Library = memo(LibraryView);
 const ConnectApps = memo(ConnectAppsView);
 const BotRoster = memo(BotRosterView);
 
@@ -316,6 +318,7 @@ export function App() {
             {shownMain && (
               <PagerPane key={shownMain} at={pageAt} slide={slide} className="view-pane">
                 {shownMain === "mission" && <MissionControl visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+                {shownMain === "library" && <Library selectedId={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
                 {shownMain === "apps" && <ConnectApps id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
                 {shownMain === "bots" && <BotRoster id={behind.current.id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
               </PagerPane>

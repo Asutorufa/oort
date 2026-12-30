@@ -112,7 +112,7 @@ export function useMentionSearch({
     const of = (kind: WorkspaceFileEntry["kind"]) => (onlySessions || onlyContext ? [] : mentionFiles.filter((f) => f.kind === kind));
     const files = onlySessions || onlyContext ? [] : mentionFiles.filter((f) => !f.kind || f.kind === "file");
     const workspace = effectiveMentionTab === "all" ? files.slice(0, 6) : files;
-    const docs = of("project_doc");
+    const docs = [...of("project_doc"), ...of("library")];
     const mcp = of("mcp_resource");
     const sessions = effectiveMentionTab === "files" || onlyContext ? [] : mentionFiles.filter((f) => f.kind === "session");
     const context = mentionFiles.filter((f) => f.kind === "context");

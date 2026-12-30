@@ -1,5 +1,5 @@
 use axum::extract::{Json, Path, State};
-use oort_agent::{McpAuth, McpServerRecord, PresetRecord, ProviderRecord};
+use oort_agent::{ConfigStore, McpAuth, McpServerRecord, PresetRecord, ProviderRecord, StoreError};
 use oort_mcp::{CallToolResult, McpError};
 
 use super::*;
@@ -30,7 +30,16 @@ pub(super) async fn create_provider(
     Json(input): Json<ProviderInput>,
 ) -> ApiResult<ProviderView> {
     let rec = input.create()?;
-    m.registry().config.create_provider(&rec).await?;
+    let cfg = &m.registry().config;
+    cfg.create_provider(&rec).await?;
+    // Chatting with the built-in bot works as soon as there is a real provider.
+    if is_real(&rec)
+        && let Ok(oort) = cfg.get_preset(OORT_BOT).await
+        && oort.provider_id == "mock"
+        && oort.model.is_empty()
+    {
+        let _ = move_preset(cfg.as_ref(), oort, &rec.id).await;
+    }
     Ok(Json((&rec).into()))
 }
 
@@ -45,12 +54,55 @@ pub(super) async fn update_provider(
     Ok(Json((&rec).into()))
 }
 
+/// Id of the built-in bot (migration 0081).
+const OORT_BOT: &str = "oort";
+
+fn is_real(p: &ProviderRecord) -> bool {
+    p.is_enabled && p.kind != oort_agent::ProviderKind::Mock
+}
+
+async fn move_preset(
+    cfg: &dyn ConfigStore,
+    mut preset: PresetRecord,
+    provider_id: &str,
+) -> Result<(), StoreError> {
+    preset.provider_id = provider_id.to_string();
+    preset.updated_at = crate::now_ms();
+    cfg.update_preset(&preset).await
+}
+
+/// The built-in bot takes the first provider by itself, so alone it does not keep that provider
+/// from being deleted: it moves to another one, or back to the mock. One with a model of its own
+/// was set up by the user and counts like any preset.
+async fn release_oort_bot(cfg: &dyn ConfigStore, id: &str) -> Result<(), StoreError> {
+    let mut users: Vec<_> = cfg.list_presets().await?;
+    users.retain(|p| p.provider_id == id);
+    let Some(oort) = users.pop() else {
+        return Ok(());
+    };
+    if !users.is_empty() || oort.id != OORT_BOT || !oort.model.is_empty() {
+        return Ok(());
+    }
+    let mut others = cfg.list_providers().await?;
+    others.retain(|p| p.id != id);
+    let next = others
+        .iter()
+        .find(|p| is_real(p))
+        .or_else(|| others.iter().find(|p| p.id == "mock"));
+    match next {
+        Some(p) => move_preset(cfg, oort, &p.id).await,
+        None => Ok(()),
+    }
+}
+
 /// Sessions created with a deleted provider stay readable but cannot run again.
 pub(super) async fn delete_provider(
     State(m): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    m.registry().config.delete_provider(&id).await?;
+    let cfg = &m.registry().config;
+    release_oort_bot(cfg.as_ref(), &id).await?;
+    cfg.delete_provider(&id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

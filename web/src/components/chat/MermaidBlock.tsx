@@ -17,7 +17,7 @@ import { modalBackdrop, modalCard, spring, tap } from "../../lib/motion";
 import { fromPress } from "../../lib/press";
 import { diagramTheme } from "../../lib/mermaidTheme";
 import { useScopeLook, useTheme } from "../../theme/ThemeProvider";
-import { loadMermaid } from "../../lib/mermaid";
+import { getCachedMermaidSvg, mermaidCacheKey, renderMermaid } from "../../lib/mermaid";
 import { fixSvgContrast, normalizeMermaidSvg, type RenderedSvg } from "../../lib/mermaidSvg";
 import { copyText } from "../common";
 import { Collapse, SegmentedControl } from "../ui";
@@ -101,36 +101,34 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
   useEffect(() => {
     // Never invoke mermaid.render() while the fenced block is still streaming/unclosed.
     if (streaming) return;
+    const cacheKey = mermaidCacheKey(mode, theme, code, "chat");
+    const cached = getCachedMermaidSvg(cacheKey);
+    if (cached !== null) {
+      setSvg(normalizeMermaidSvg(cached));
+      setError(null);
+      return;
+    }
     let cancelled = false;
-    const renderId = `mmd_${reactId}_${Date.now()}`;
 
-    (async () => {
-      try {
-        const mermaid = await loadMermaid();
-        if (cancelled) return;
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          suppressErrorRendering: true,
-          theme: "base",
-          themeVariables: diagramTheme(mode === "dark", mode, theme),
-        });
-        await mermaid.parse(code);
-        const { svg: rendered } = await mermaid.render(renderId, code);
-        if (!cancelled) {
+    void renderMermaid({
+      code,
+      cacheKey,
+      idPrefix: `mmd_${reactId}`,
+      isCancelled: () => cancelled,
+      themeVariables: diagramTheme(mode === "dark", mode, theme),
+    })
+      .then((rendered) => {
+        if (!cancelled && rendered) {
           setSvg(normalizeMermaidSvg(rendered));
           setError(null);
         }
-      } catch (e) {
-        // Clean up any stray error container mermaid may have injected.
-        document.getElementById(`d${renderId}`)?.remove();
-        document.getElementById(renderId)?.remove();
+      })
+      .catch((e) => {
         if (!cancelled) {
           setSvg(null);
           setError(e instanceof Error ? e.message : String(e));
         }
-      }
-    })();
+      });
 
     return () => {
       cancelled = true;

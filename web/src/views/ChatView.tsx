@@ -74,6 +74,8 @@ import { automationPlaceholder } from "../components/chat/automation/useAutomati
 import { useSessionAttention } from "../components/notifications/attention";
 import { ChatSidePanes } from "./ChatSidePanes";
 import { useChatCanvas } from "./useChatCanvas";
+import { useChatLibrary } from "./useChatLibrary";
+import { LibraryLinkContext } from "./library/LibraryLinkContext";
 import { useSimplified } from "../lib/uiMode";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useGitChangesCount } from "../components/workspace/workbench/useGitChangesCount";
@@ -226,10 +228,17 @@ function Session({
   const [planOpen, setPlanOpen] = useState(false);
   const {
     canvasOpen, setCanvasOpen, canvasMaximized, setCanvasMaximized, canvasHintDocId, setCanvasHintDocId,
-    activeCanvasId, activeCanvasVersion, adhocCanvas, canvases,
+    activeCanvasId, activeCanvasVersion, adhocCanvas, canvases, canvasContent,
     closeCanvas, openCanvasDoc, openCodeInCanvas, openWorkspaceFileInCanvas, openLocation, workbenchFileRequest,
   } = useChatCanvas({ id, detail, steps: live.steps, isPhone, isTablet, toast, setInspector, setWorkbenchMode });
-  // Width of the side pane (Workspace / Canvas share the slot), remembered across reloads.
+  const {
+    libraryOpen, setLibraryOpen, libraryMaximized, setLibraryMaximized, libraryItemId, libraryItem, libraryTree, libraryScrollTarget,
+    openLibraryItem, openLibraryLink, closeLibrary, createAndOpenLibraryNote,
+    handleLibraryUpdated, handleLibraryDeleted, handleMoveLibraryItem,
+  } = useChatLibrary({
+    id, detail, steps: live.steps, finishedTools: live.finishedTools, isPhone, isTablet, toast, setCanvasOpen, setInspector, setWorkbenchMode,
+  });
+  // Width of the side pane (Workspace / Canvas / Library share the slot), remembered across reloads.
   const [canvasWidthPct, setCanvasWidthPct] = useState(() => loadSize(SIZE_KEYS.sidePanePct, 50, 30, 72));
   const [resizingCanvas, setResizingCanvas] = useState(false);
   const chatRootRef = useRef<HTMLDivElement>(null);
@@ -239,22 +248,26 @@ function Session({
 
   // Inform App shell whenever a right-hand pane opens so tablet sidebar can auto-collapse.
   useEffect(() => {
-    onRightPaneChange?.(canvasOpen || inspector || workbenchMode !== null || officeFile !== null);
-  }, [canvasOpen, inspector, workbenchMode, officeFile, onRightPaneChange]);
+    onRightPaneChange?.(canvasOpen || libraryOpen || inspector || workbenchMode !== null || officeFile !== null);
+  }, [canvasOpen, libraryOpen, inspector, workbenchMode, officeFile, onRightPaneChange]);
 
   // Any other pane takes the right-hand slot from the Office preview.
   useEffect(() => {
-    if (canvasOpen || inspector || workbenchMode !== null) setOfficeFile(null);
-  }, [canvasOpen, inspector, workbenchMode]);
+    if (canvasOpen || libraryOpen || inspector || workbenchMode !== null) setOfficeFile(null);
+  }, [canvasOpen, libraryOpen, inspector, workbenchMode]);
+  useEffect(() => {
+    if (canvasOpen) setLibraryOpen(false);
+  }, [canvasOpen, setLibraryOpen]);
   const openWorkbench = useCallback((mode: WorkbenchMode | null) => {
     setWorkbenchMode(mode);
     if (mode !== null) {
       setInspector(false);
       setCanvasOpen(false);
+      setLibraryOpen(false);
     } else {
       setWorkbenchMaximized(false);
     }
-  }, [setCanvasOpen]);
+  }, [setCanvasOpen, setLibraryOpen]);
 
   useEffect(() => {
     return () => {
@@ -338,7 +351,7 @@ function Session({
   );
 
   const hasWorkbench = Boolean(detail?.lineage.workspace_root || detail?.lineage.project_id);
-  const isWorkbenchMaximized = !isPhone && workbenchMaximized && workbenchMode !== null && hasWorkbench && !canvasOpen;
+  const isWorkbenchMaximized = !isPhone && workbenchMaximized && workbenchMode !== null && hasWorkbench && !canvasOpen && !libraryOpen;
   useEffect(() => {
     onWorkbenchMaximizeChange?.(isWorkbenchMaximized);
   }, [isWorkbenchMaximized, onWorkbenchMaximizeChange]);
@@ -370,9 +383,10 @@ function Session({
       setInspector(next);
       if (next) {
         setCanvasOpen(false);
+        setLibraryOpen(false);
       }
     },
-    [hasWorkbench, openWorkbench, setCanvasOpen],
+    [hasWorkbench, openWorkbench, setCanvasOpen, setLibraryOpen],
   );
   const inspectorOpen = hasWorkbench ? workbenchMode === "inspect" : inspector;
   // Everyday Mode (#255) hides the developer panes: close the ones left open.
@@ -391,10 +405,11 @@ function Session({
         return;
       }
       closeCanvas();
+      setLibraryOpen(false);
       setInspector(false);
       setOfficeFile(file);
     },
-    [officeFile, closeCanvas],
+    [officeFile, closeCanvas, setLibraryOpen],
   );
   const officePreview = useMemo<OfficePreview>(
     () => ({ toggle: toggleOfficePreview, activeId: officeFile?.attachment_id ?? null }),
@@ -403,12 +418,13 @@ function Session({
   const closeOfficePreview = useCallback(() => setOfficeFile(null), []);
   const clearRightSlot = useCallback(() => {
     closeCanvas();
+    setLibraryOpen(false);
     setInspector(false);
     setWorkbenchMode(null);
     setOfficeFile(null);
-  }, [closeCanvas]);
+  }, [closeCanvas, setLibraryOpen]);
   const pluginUi = usePluginUiState(id, detail?.history.total_count, clearRightSlot);
-  const pluginTarget = canvasOpen || inspector || workbenchMode !== null || officeFile !== null ? null : pluginUi.target;
+  const pluginTarget = canvasOpen || libraryOpen || inspector || workbenchMode !== null || officeFile !== null ? null : pluginUi.target;
   // Opening the chat (or coming back to it) reads its notifications and unattended run.
   useSessionAttention(
     visible && detail ? detail.id : null,
@@ -614,6 +630,7 @@ function Session({
   return (
     // Keep the outer floating canvas card rock-steady so switching chats never flashes the shell behind it;
     // animate only the inner conversation body gliding in.
+    <LibraryLinkContext.Provider value={openLibraryLink}>
     <AccentScope accent={detail.bot?.accent} ref={chatRootRef} className={isWorkbenchMaximized ? "chat workbench-maximized" : "chat"}>
       <div className="chat-col">
       <motion.div
@@ -644,6 +661,8 @@ function Session({
           changesCount={gitChangesCount}
           workbenchMode={workbenchMode} openWorkbench={openWorkbench}
           canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
+          libraryOpen={libraryOpen} libraryItemId={libraryItemId}
+          onOpenLibraryItem={openLibraryItem} onNewLibraryNote={() => void createAndOpenLibraryNote()} onCloseLibrary={closeLibrary}
           terminalOpen={term.active} setTerminalOpen={term.setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
@@ -711,6 +730,8 @@ function Session({
           canvases={canvases}
           activeCanvasId={canvasOpen && !adhocCanvas ? (activeCanvasId ?? canvases[canvases.length - 1]?.id ?? null) : null}
           onOpenCanvas={openCanvasDoc}
+          activeLibraryId={libraryOpen ? libraryItemId : null}
+          onOpenLibraryItem={openLibraryItem}
           sessionTerminals={sessionTerminals}
           onOpenTerminal={term.openTerminalTab}
           onAway={setAway}
@@ -862,6 +883,7 @@ function Session({
           onInterrupt={(text, skills, attachment_ids, mentioned_files) => send({ type: "interrupt", text, attachment_ids, invoked_skills: skills, mentioned_files })}
           quotes={quotes}
           onRemoveQuotes={(ids) => updateDraft(id, (d) => ({ quotes: d.quotes.filter((q) => !ids.includes(q.id)) }))}
+          onOpenLibraryItem={openLibraryItem}
           focusSignal={focusSignal}
           above={
             <>
@@ -945,8 +967,13 @@ function Session({
         openTerminal={term.dockToSide}
         canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}
         canvasWidthPct={canvasWidthPct} resizingCanvas={resizingCanvas} startCanvasResize={startCanvasResize}
-        canvases={canvases} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}
+        canvases={canvases} canvasContent={canvasContent} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}
         openCanvasDoc={openCanvasDoc} openWorkspaceFileInCanvas={openWorkspaceFileInCanvas} closeCanvas={closeCanvas}
+        libraryOpen={libraryOpen} libraryMaximized={libraryMaximized} setLibraryMaximized={setLibraryMaximized}
+        libraryItem={libraryItem} libraryTree={libraryTree} libraryScrollTarget={libraryScrollTarget}
+        onOpenLibraryItem={openLibraryItem} onNewLibraryNote={() => void createAndOpenLibraryNote()}
+        onLibraryUpdated={handleLibraryUpdated} onLibraryDeleted={handleLibraryDeleted}
+        onMoveLibraryItem={handleMoveLibraryItem} closeLibrary={closeLibrary}
         onWorktreeChanged={() => {
           void refresh();
           onListChanged();
@@ -959,5 +986,6 @@ function Session({
         continueSideAsk={(selection, answer) => continueSideAsk(selection, answer).finally(closeSide)} send={send} setError={setError} onRefreshPrefix={refreshPrefix.ask}
       />
     </AccentScope>
+    </LibraryLinkContext.Provider>
   );
 }
