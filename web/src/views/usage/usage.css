@@ -3,8 +3,6 @@
 
 /* The page scrolls as a whole (list + detail pages scroll per pane instead). */
 .settings-container.usage-page { height: auto; max-width: 980px; padding-bottom: 48px; }
-.settings-container.usage-page .settings-head { flex-wrap: wrap; }
-.settings-container.usage-page .settings-actions { flex-wrap: wrap; }
 
 .usage { display: flex; flex-direction: column; gap: 20px; font-variant-numeric: tabular-nums; }
 /* The modal sits outside .usage's flow but shows numbers too. */

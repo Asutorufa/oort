@@ -594,10 +594,12 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .settings-container { height: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; padding: 32px 32px 0; }
 .settings-container.wide { max-width: 1040px; }
 .settings-container.widest { max-width: 1120px; }
-.settings-head { flex: none; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid var(--border-subtle); }
+/* The actions go below the title rather than squeeze it into a narrow column. */
+.settings-head { flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid var(--border-subtle); }
+.settings-head > div:first-child { flex: 1 1 320px; min-width: 0; }
 .settings-head h1 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -0.02em; color: var(--text-primary); }
 .settings-head p { margin: 4px 0 0; font-size: 13px; color: var(--text-secondary); }
-.settings-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+.settings-actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .head-action { height: 32px; flex: none; padding: 0 12px; border-radius: 8px; border: 1px solid transparent; background: var(--bg-muted); color: var(--text-primary); font-size: 13px; font-weight: 500; }
 .head-action:hover:not(:disabled) { background: var(--border-subtle); }
 [data-mode="dark"] .head-action:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
