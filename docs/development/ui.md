@@ -58,7 +58,8 @@ Providers, projects, channels and other lists the user makes have no upper size,
 - `compact` is the form for a filter in a toolbar, such as the projects in Mission Control or the packs in the sticker picker.
 - A picker may open inside another popover (the providers in the model menu on a phone). Esc closes only the topmost one.
 - Rows of a few fixed, short labels stay `SegmentedControl` or tabs.
-- A page whose items come in kinds or from presets has one add button that opens a menu of them (`AddMenu`): external agents and channels. No second row of buttons beside it.
+- The accent theme, the shell tone and the chat scene are a `Select` with a swatch as the icon (`AccentSelect`, `SceneSelect`), in the settings and for a bot.
+- A page whose items come in kinds or from presets has one add button that opens a menu of them (`AddMenu`): external agents, remote hosts, presets, skills and channels. Importing is one of its entries, and there is no second button for adding beside it.
 
 ## Fields and menu buttons
 

@@ -7,9 +7,10 @@ import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { Badge, ConfirmModal, ErrorBar } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
-import { onImported } from "../components/share/events";
-import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
+import { AddMenu } from "../components/settings/AddMenu";
+import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
+import { onImported, openShare } from "../components/share/events";
+import { ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
@@ -123,14 +124,21 @@ export function PresetsView({ selected }: { selected: string | null }) {
     }
   };
 
+  const addGroups = [
+    [
+      { id: "new", label: t("presets.new"), onPick: () => navigate("presets", "new") },
+      { id: "import", label: t("share.import.title"), onPick: () => openShare({ type: "import" }) },
+    ],
+  ];
+
   if (list.data?.length === 0 && !isNew)
     return (
       <>
-        <HeaderActions more={<ImportShareButton />}>
-          <AddButton label={t("common.add")} onClick={() => navigate("presets", "new")} />
+        <HeaderActions>
+          <AddMenu label={t("common.add")} groups={addGroups} />
         </HeaderActions>
         <ErrorBar error={list.error} />
-        <EmptyState icon={<LayersIcon size={20} />} title={t("presets.emptyTitle")} action={{ label: t("common.add"), onClick: () => navigate("presets", "new") }}>
+        <EmptyState icon={<LayersIcon size={20} />} title={t("presets.emptyTitle")} menu={<AddMenu plain label={t("common.add")} groups={addGroups} />}>
           {t("presets.emptyHint")}
         </EmptyState>
       </>
@@ -138,8 +146,8 @@ export function PresetsView({ selected }: { selected: string | null }) {
 
   return (
     <>
-      <HeaderActions more={<ImportShareButton />}>
-        <AddButton label={t("common.add")} onClick={() => navigate("presets", "new")} />
+      <HeaderActions>
+        <AddMenu label={t("common.add")} groups={addGroups} />
       </HeaderActions>
       <SplitView
         list={

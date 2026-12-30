@@ -394,16 +394,11 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const addGroups = [
     allPresets.filter((p) => !(p.id in CUSTOM_PRESETS)).map(choice),
     custom.length > 0 ? custom : [{ id: "custom", label: t("acp.presetCustom"), onPick: () => startNew(null) }],
+    [{ id: "import", label: t("acp.import"), onPick: () => setImporting(true) }],
   ];
 
   const headerActions = (
-    <HeaderActions
-      more={
-        <button type="button" className="head-action" onClick={() => setImporting(true)}>
-          {t("acp.import")}
-        </button>
-      }
-    >
+    <HeaderActions>
       <AddMenu label={t("acp.add")} groups={addGroups} />
     </HeaderActions>
   );

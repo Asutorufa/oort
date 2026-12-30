@@ -10,6 +10,7 @@ export const remoteNodesEn = {
   "node.groupEmpty": "None yet",
 
   "node.add": "Connect new machine",
+  "node.addNode": "Connect with oort-node",
   "node.emptyTitle": "No remote hosts",
   "node.emptyHint": "Connect a machine that runs oort-node (it dials in, so NAT and firewalls are fine), or add one you reach over SSH.",
 
@@ -86,6 +87,7 @@ export const remoteNodesJa: Dict = {
   "node.groupEmpty": "まだありません",
 
   "node.add": "新しいマシンを接続",
+  "node.addNode": "oort-node で接続",
   "node.emptyTitle": "リモートホストがありません",
   "node.emptyHint": "oort-node を動かすマシンを接続するか（マシン側から接続するので NAT やファイアウォールの内側でも使えます）、SSH で届くホストを追加します。",
 
@@ -159,6 +161,7 @@ export const remoteNodesKo: Dict = {
   "node.groupEmpty": "아직 없음",
 
   "node.add": "새 머신 연결",
+  "node.addNode": "oort-node로 연결",
   "node.emptyTitle": "원격 호스트가 없습니다",
   "node.emptyHint": "oort-node를 실행하는 머신을 연결하거나(머신이 먼저 접속하므로 NAT나 방화벽 안에서도 됩니다) SSH로 접속하는 호스트를 추가하세요.",
 

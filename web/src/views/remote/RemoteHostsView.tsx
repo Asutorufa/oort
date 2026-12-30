@@ -5,7 +5,8 @@ import type { RemoteNode } from "../../api/nodes";
 import { ssh, sshAddress, type SshConfigHost, type SshHost, type SshProbeReport } from "../../api/ssh";
 import { ServerIcon } from "../../brand/Icons";
 import { ErrorBar, Modal } from "../../components/common";
-import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList, type MasterItem } from "../../components/settings/MasterDetail";
+import { AddMenu } from "../../components/settings/AddMenu";
+import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList, type MasterItem } from "../../components/settings/MasterDetail";
 import { navigate } from "../../hooks/useHashRoute";
 import { nodeSystem, useMachines } from "../../hooks/useMachines";
 import { useResource } from "../../hooks/useResource";
@@ -101,20 +102,17 @@ export function RemoteHostsView({ selected }: { selected: string | null }) {
     navigate("ssh");
   };
 
+  const addGroups = [
+    [{ id: "node", label: t("node.addNode"), onPick: () => setConnecting("new") }],
+    [
+      { id: "ssh", label: t("ssh.add"), onPick: () => startNew(null) },
+      { id: "import", label: t("ssh.import"), onPick: () => setImporting(true) },
+    ],
+  ];
+
   const headerActions = (
-    <HeaderActions
-      more={
-        <>
-          <button type="button" className="head-action" onClick={() => setImporting(true)}>
-            {t("ssh.import")}
-          </button>
-          <button type="button" className="head-action" onClick={() => startNew(null)}>
-            {t("ssh.add")}
-          </button>
-        </>
-      }
-    >
-      <AddButton label={t("node.add")} onClick={() => setConnecting("new")} />
+    <HeaderActions>
+      <AddMenu label={t("node.add")} groups={addGroups} />
     </HeaderActions>
   );
 
@@ -153,7 +151,7 @@ export function RemoteHostsView({ selected }: { selected: string | null }) {
       <>
         {headerActions}
         <ErrorBar error={error} />
-        <EmptyState icon={<ServerIcon size={20} />} title={t("node.emptyTitle")} action={{ label: t("node.add"), onClick: () => setConnecting("new") }}>
+        <EmptyState icon={<ServerIcon size={20} />} title={t("node.emptyTitle")} menu={<AddMenu plain label={t("node.add")} groups={addGroups} />}>
           {t("node.emptyHint")}
         </EmptyState>
         {modals}

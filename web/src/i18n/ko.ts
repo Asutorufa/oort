@@ -417,7 +417,6 @@ export const ko: Dict = {
   "skills.title": "스킬",
   "skills.rescanHint": "SKILL.md 폴더 다시 검색",
   "skills.reload": "새로 고침",
-  "skills.create": "만들기",
   "skills.search": "검색…",
   "skills.loaded": "SKILL.md {{count}}개를 불러왔습니다",
   "skills.app": "앱",

@@ -417,7 +417,6 @@ export const ja: Dict = {
   "skills.title": "Skills",
   "skills.rescanHint": "SKILL.md ディレクトリを再スキャン",
   "skills.reload": "再読み込み",
-  "skills.create": "作成",
   "skills.search": "検索…",
   "skills.loaded": "{{count}} 件の SKILL.md を読み込みました",
   "skills.app": "アプリ",

@@ -419,7 +419,6 @@ export const en = {
   "skills.title": "Skills",
   "skills.rescanHint": "Rescan SKILL.md folders",
   "skills.reload": "Reload",
-  "skills.create": "New",
   "skills.search": "Search…",
   "skills.loaded": { one: "Loaded {{count}} SKILL.md", other: "Loaded {{count}} SKILL.md files" },
   "skills.app": "App",

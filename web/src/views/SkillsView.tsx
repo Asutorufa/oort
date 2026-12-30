@@ -6,9 +6,10 @@ import { Markdown } from "../components/chat/LazyMarkdown";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
-import { onImported } from "../components/share/events";
-import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
+import { AddMenu } from "../components/settings/AddMenu";
+import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
+import { onImported, openShare } from "../components/share/events";
+import { ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
@@ -127,26 +128,30 @@ export function SkillsView({ selected }: { selected: string | null }) {
 
   const editable = isNew || !!current?.editable;
 
+  const addGroups = [
+    [
+      { id: "new", label: t("skills.newTitle"), onPick: () => navigate("skills", "new") },
+      { id: "import", label: t("share.import.title"), onPick: () => openShare({ type: "import" }) },
+    ],
+  ];
+
   if (all.data?.length === 0 && !isNew)
     return (
       <>
         <HeaderActions
           more={
-            <>
-              <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-                <RefreshIcon size={14} />
-                {t("skills.reload")}
-              </button>
-              <ImportShareButton />
-            </>
+            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+              <RefreshIcon size={14} />
+              {t("skills.reload")}
+            </button>
           }
         >
-          <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
+          <AddMenu label={t("common.add")} groups={addGroups} />
         </HeaderActions>
         <ErrorBar error={all.error} />
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {reload && <div className="reload-note">{t("skills.loaded", { count: reload.file_skills })}{reload.warnings.map((w) => <div key={w} className="warn-text">{w}</div>)}</div>}
-        <EmptyState icon={<SparkIcon size={20} />} title={t("skills.none")} action={{ label: t("skills.create"), onClick: () => navigate("skills", "new") }}>
+        <EmptyState icon={<SparkIcon size={20} />} title={t("skills.none")} menu={<AddMenu plain label={t("common.add")} groups={addGroups} />}>
           {t("skills.intro")} <code>~/.oort/skills/&lt;name&gt;/SKILL.md</code> {t("skills.introAfter")}
         </EmptyState>
         <SkillSuggestToggle />
@@ -158,16 +163,13 @@ export function SkillsView({ selected }: { selected: string | null }) {
     <>
       <HeaderActions
         more={
-          <>
-            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-              <RefreshIcon size={14} />
-              {t("skills.reload")}
-            </button>
-            <ImportShareButton />
-          </>
+          <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+            <RefreshIcon size={14} />
+            {t("skills.reload")}
+          </button>
         }
       >
-        <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
+        <AddMenu label={t("common.add")} groups={addGroups} />
       </HeaderActions>
       <SplitView
         list={
