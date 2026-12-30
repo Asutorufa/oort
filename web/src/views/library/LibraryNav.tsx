@@ -41,6 +41,7 @@ type NavCtxState =
 
 interface Props {
   navRef?: Ref<HTMLElement>;
+  collapsed?: boolean;
   tree: LibraryTree | null;
   scope: LibraryScope;
   onSelectScope: (scope: LibraryScope, trigger?: HTMLElement | null) => void;
@@ -49,7 +50,7 @@ interface Props {
   onCloseMobile?: () => void;
 }
 
-export function LibraryNav({ navRef, tree, scope, onSelectScope, onReloadTree, onDropItems, onCloseMobile }: Props) {
+export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectScope, onReloadTree, onDropItems, onCloseMobile }: Props) {
   const t = useT();
   const toast = useToast();
   const reduced = useReducedMotion();
@@ -226,8 +227,9 @@ export function LibraryNav({ navRef, tree, scope, onSelectScope, onReloadTree, o
   const isPresetColor = LIBRARY_COLORS.some((c) => c.toLowerCase() === activeColor.toLowerCase());
 
   return (
-    <aside ref={navRef} className="lib-nav" aria-label={t("lib.title")}>
-      <div className="lib-nav-head">
+    <aside ref={navRef} className="lib-nav" aria-label={t("lib.title")} inert={collapsed || undefined}>
+      <div className="lib-nav-inner">
+        <div className="lib-nav-head">
         <span className="lib-nav-title">{t("lib.title")}</span>
         {onCloseMobile && (
           <button
@@ -472,6 +474,7 @@ export function LibraryNav({ navRef, tree, scope, onSelectScope, onReloadTree, o
           </div>
         </div>
       </LayoutGroup>
+      </div>
 
       {createPortal(
         <AnimatePresence>

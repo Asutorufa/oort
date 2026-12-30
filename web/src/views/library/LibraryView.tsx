@@ -428,6 +428,7 @@ export function LibraryView({
     <div ref={shellRef} className={shellClass}>
       <LibraryNav
         navRef={navRef}
+        collapsed={!mobileNavOpen && (maximized || (!isSingleStage && navCollapsed))}
         tree={tree}
         scope={scope}
         onSelectScope={(next, trigger) => {
@@ -476,6 +477,7 @@ export function LibraryView({
 
       <LibraryList
         listScrollRef={listScrollRef}
+        collapsed={maximized}
         scopeMode={scope.mode}
         isRecentMode={scope.mode === "recent"}
         scopeLabel={scopeLabel}

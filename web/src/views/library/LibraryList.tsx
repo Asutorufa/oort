@@ -61,6 +61,7 @@ function kindMetaLabel(kind: LibraryKind): string | null {
 
 interface Props {
   listScrollRef?: RefObject<HTMLDivElement | null>;
+  collapsed?: boolean;
   scopeMode: LibraryScope["mode"];
   isRecentMode: boolean;
   scopeLabel: string;
@@ -118,6 +119,7 @@ function formatDate(ts: number): string {
 
 export function LibraryList({
   listScrollRef,
+  collapsed = false,
   scopeMode,
   isRecentMode,
   scopeLabel,
@@ -223,8 +225,9 @@ export function LibraryList({
   const ctxSlideAt = ctxMenu?.page === "sections" ? 2 : ctxMenu?.page === "notebooks" ? 1 : 0;
 
   return (
-    <section className="lib-list-pane" aria-label={t("lib.title")}>
-      <div className="lib-list-top lib-desktop-only">
+    <section className="lib-list-pane" aria-label={t("lib.title")} inert={collapsed || undefined}>
+      <div className="lib-list-inner">
+        <div className="lib-list-top lib-desktop-only">
         <div className="lib-list-top-title">
           <span className="lib-list-scope-name" title={scopeLabel}>
             {scopeLabel}
@@ -565,6 +568,7 @@ export function LibraryList({
             )}
           </div>
         )}
+      </div>
       </div>
 
       {createPortal(
