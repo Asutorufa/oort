@@ -68,7 +68,7 @@
     .btn:not(.primary, .ghost, .danger, .send, .tool-btn, .link), .danger-outline:not(.ghost), .settings button.danger,
     .head-action:not(.primary-action), .pf-btn.secondary, .mc-btn.outline,
     .wb-btn-outline, .wb-btn-soft, .wb-btn-danger, .wb-chip-btn, .wb-wt-banner-btn:not(.is-primary),
-    .canvas-tool-btn, .cv-btn, .term-btn:not(.primary), .insp-action, .history-seq-btn,
+    .canvas-tool-btn, .cv-btn, .insp-action, .history-seq-btn,
     .kb-btn-sm, .ch-test, .au-action:not(.primary), .nc-deny, .fork-lineage-action, .goal-danger-btn,
     .acp-preset, .mini-chip, .toggle-chip, .chip-btn
   ) {
@@ -96,7 +96,7 @@
   [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):hover:not(:disabled) { background: var(--face-hover); }
   /* In a bar a button is a tint of the bar: a face with a line of its own would be a box in a box. */
   [data-theme="native"] :is(#native,
-    .fork-lineage-action, .goal-danger-btn, .wb-wt-banner-btn:not(.is-primary), .canvas-tool-btn, .cv-btn, .insp-action, .term-btn:not(.primary),
+    .fork-lineage-action, .goal-danger-btn, .wb-wt-banner-btn:not(.is-primary), .canvas-tool-btn, .cv-btn, .insp-action,
     :is(.goal-bar, .ho-bar, .private-bar) .btn, :is(.wb-branch-sync-bar, .wb-find-bar, .wb-diff-bar, .wb-hunk-head) :is(.wb-btn-outline, .wb-btn-soft, .wb-btn-danger)
   ) { --face: var(--bg-hover); --face-hover: var(--bg-active); --face-press: var(--bg-selected); --face-line: transparent; --face-shadow: none; }
   [data-theme="native"] :is(#native, .fork-lineage-pill.active) { border-color: transparent; background: var(--bg-active); }

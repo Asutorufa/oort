@@ -102,7 +102,7 @@
   [data-theme="native"] :is(.canvas-head, .wb-header:not(:has(.wb-branch-sync-bar))) { height: var(--bar, 44px); box-sizing: border-box; }
   [data-theme="native"] :is(.inspector-head, .canvas-head) { height: var(--bar, 44px); }
   :root[data-theme="native"] :is(.lib-nav-head, .lib-list-top, .lib-stage-bar) { height: var(--bar); }
-  :root[data-theme="native"] :is(.term-bar, .wb-tab-bar, .wb-diff-bar) { height: 36px; }
+  :root[data-theme="native"] :is(.wb-tab-bar, .wb-diff-bar) { height: 36px; }
 
   /* What a bar holds has no face until the pointer is on it or it is on. */
   [data-theme="native"] .chat-panes { height: 28px; padding: 0; gap: 1px; background: transparent; }
