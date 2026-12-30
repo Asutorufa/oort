@@ -171,7 +171,6 @@
 .ch-unbind:hover { text-decoration: underline; }
 .ch-req { color: var(--danger); }
 .ch-schema { align-items: start; }
-.ch-kind-item { flex-direction: column; align-items: flex-start; gap: 0; }
 .ch-runtime { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); }
 .ch-runtime-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ch-runtime-name { font-size: 13px; font-weight: 500; color: var(--text-primary); }

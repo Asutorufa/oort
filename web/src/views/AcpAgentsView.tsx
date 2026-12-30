@@ -24,9 +24,9 @@ import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field, LinesEditor, Toggle } from "../components/forms";
 import { AcpAuthCard, AcpClientCapsCard, AcpSessionsButton } from "../components/settings/AcpPhase3Cards";
-import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
-import { Checkbox, EntityPicker, SegmentedControl, Select } from "../components/ui";
-import { useMediaQuery } from "../hooks/useQuoteSelection";
+import { AddMenu } from "../components/settings/AddMenu";
+import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
+import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { machineHint, machineLabel, useMachines } from "../hooks/useMachines";
 import { useResource } from "../hooks/useResource";
@@ -281,6 +281,13 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   );
 }
 
+/** Presets of the server that only choose the transport, with their names here. */
+const CUSTOM_PRESETS = {
+  "custom-stdio": "acp.customStdio",
+  "custom-ssh": "acp.customSsh",
+  "custom-http": "acp.customHttp",
+} as const;
+
 export function AcpAgentsView({ selected }: { selected: string | null }) {
   const t = useT();
   const toast = useToast();
@@ -291,7 +298,6 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const isNew = selected === "new";
   const current = isNew ? null : (list.data?.find((a) => a.id === selected) ?? null);
   const [form, setForm] = useState<Form>(blank);
-  const narrow = useMediaQuery("(max-width: 640px)");
   const [prefill, setPrefill] = useState<Form | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -369,18 +375,6 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   };
   const fromPreset = (p: AcpPreset) => startNew(toForm(p.agent.name, true, p.agent.transport, p.agent.options));
 
-  const headerActions = (
-    <HeaderActions
-      more={
-        <button type="button" className="head-action" onClick={() => setImporting(true)}>
-          {t("acp.import")}
-        </button>
-      }
-    >
-      <AddButton label={t("acp.add")} onClick={() => startNew(null)} />
-    </HeaderActions>
-  );
-
   const allPresets = (() => {
     const serverPresets = presets.data ?? [];
     const hasCodexAppServer = serverPresets.some(
@@ -389,38 +383,29 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
     return hasCodexAppServer ? serverPresets : [...serverPresets, CODEX_APP_SERVER_PRESET];
   })();
 
-  const presetRow = narrow ? (
-    <EntityPicker
-      label={t("acp.presets")}
-      placeholder={t("acp.presets")}
-      value={null}
-      onPick={(id) => {
-        const p = allPresets.find((x) => x.id === id);
-        if (p) fromPreset(p);
-      }}
-      items={allPresets.map((p) => ({ value: p.id, label: p.name, description: p.description }))}
-      action={{ label: t("acp.presetCustom"), icon: <PlusIcon size={14} />, onClick: () => startNew(null) }}
-    />
-  ) : (
-    <div className="acp-presets">
-      <span className="acp-presets-label">{t("acp.presets")}</span>
-      {allPresets.map((p) => (
-        <button
-          key={p.id}
-          type="button"
-          className={`acp-preset ${p.id === "codex-app-server" || p.agent.options?.protocol === "codex_app_server" ? "featured" : ""}`}
-          title={p.description}
-          onClick={() => fromPreset(p)}
-        >
-          <PlusIcon size={12} />
-          {p.name}
+  // The known agents, then the bare transports for any other one.
+  const choice = (p: AcpPreset) => ({
+    id: p.id,
+    label: p.id in CUSTOM_PRESETS ? t(CUSTOM_PRESETS[p.id as keyof typeof CUSTOM_PRESETS]) : p.name,
+    hint: p.description,
+    onPick: () => fromPreset(p),
+  });
+  const custom = allPresets.filter((p) => p.id in CUSTOM_PRESETS).map(choice);
+  const addGroups = [
+    allPresets.filter((p) => !(p.id in CUSTOM_PRESETS)).map(choice),
+    custom.length > 0 ? custom : [{ id: "custom", label: t("acp.presetCustom"), onPick: () => startNew(null) }],
+  ];
+
+  const headerActions = (
+    <HeaderActions
+      more={
+        <button type="button" className="head-action" onClick={() => setImporting(true)}>
+          {t("acp.import")}
         </button>
-      ))}
-      <button type="button" className="acp-preset subtle" onClick={() => startNew(null)}>
-        <PlusIcon size={12} />
-        {t("acp.presetCustom")}
-      </button>
-    </div>
+      }
+    >
+      <AddMenu label={t("acp.add")} groups={addGroups} />
+    </HeaderActions>
   );
 
   const modals = (
@@ -461,12 +446,9 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
       <>
         {headerActions}
         <ErrorBar error={list.error} />
-        <div className="acp-empty-wrap">
-          {presetRow}
-          <EmptyState icon={<BotIcon size={20} />} title={t("acp.emptyTitle")} action={{ label: t("acp.add"), onClick: () => startNew(null) }}>
-            {t("acp.emptyHint")}
-          </EmptyState>
-        </div>
+        <EmptyState icon={<BotIcon size={20} />} title={t("acp.emptyTitle")} menu={<AddMenu plain label={t("acp.add")} groups={addGroups} />}>
+          {t("acp.emptyHint")}
+        </EmptyState>
         {modals}
       </>
     );
@@ -527,7 +509,6 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">
-            {presetRow}
             <div className="acp-detail-card">
               <section className="acp-section acp-identity">
                 <span className="ssh-title-icon">

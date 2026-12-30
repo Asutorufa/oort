@@ -3,56 +3,19 @@
  * bridge, and the channels of plugins (`[[channels]]`), all edited from their kind's schema.
  */
 import { AnimatePresence } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { channels as api, WEB_CHANNEL, type Channel, type ChannelKind } from "../../api/notifications";
-import { PlusIcon } from "../../brand/Icons";
+import { AddMenu } from "../../components/settings/AddMenu";
 import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { HeaderActions, ItemHighlight, SettingsLoading, SplitView, useCollapsedList } from "../../components/settings/MasterDetail";
-import { EntityPicker, Popover } from "../../components/ui";
+import { EntityPicker } from "../../components/ui";
 import { href, navigate, replace } from "../../hooks/useHashRoute";
-import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { ChannelEditor, isPluginKind } from "./ChannelEditor";
 
 /** How often a plugin channel's process status is read again. */
 const RUNTIME_POLL_MS = 2500;
-
-/** `Add channel`: the kinds that can be added (loopback and active plugins' kinds). */
-function AddChannel({ kinds, onPick }: { kinds: ChannelKind[]; onPick: (k: ChannelKind) => void }) {
-  const t = useT();
-  const { isPhone } = useViewport();
-  const anchor = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const choices = kinds.filter((k) => k.available && k.kind !== WEB_CHANNEL);
-  return (
-    <>
-      <button ref={anchor} type="button" className="head-action primary-action" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <PlusIcon size={14} />
-        {isPhone ? t("ch.addShort") : t("ch.add")}
-      </button>
-      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end" className="menu-pop" role="menu">
-        <div className="menu-list">
-          {choices.map((k) => (
-            <button
-              key={k.kind}
-              type="button"
-              role="menuitem"
-              className="menu-item ch-kind-item"
-              onClick={() => {
-                setOpen(false);
-                onPick(k);
-              }}
-            >
-              <span className="menu-item-label">{k.name}</span>
-              <span className="ch-meta mono">{k.source === "builtin" ? k.kind : `${k.kind} · ${k.source}`}</span>
-            </button>
-          ))}
-        </div>
-      </Popover>
-    </>
-  );
-}
 
 export function NotificationsView({ selected }: { selected: string | null }) {
   const t = useT();
@@ -151,7 +114,15 @@ export function NotificationsView({ selected }: { selected: string | null }) {
   return (
     <>
       <HeaderActions>
-        <AddChannel kinds={kinds} onPick={(k) => void add(k)} />
+        <AddMenu
+          label={t("ch.add")}
+          groups={[
+            // Loopback and the kinds of active plugins.
+            kinds
+              .filter((k) => k.available && k.kind !== WEB_CHANNEL)
+              .map((k) => ({ id: k.kind, label: k.name, tag: k.source === "builtin" ? k.kind : k.source, onPick: () => void add(k) })),
+          ]}
+        />
       </HeaderActions>
       <SplitView
         list={collapsed ? (

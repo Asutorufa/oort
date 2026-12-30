@@ -60,7 +60,7 @@
 :root[data-theme="native"] .conv .nav-highlight::before { display: none; }
 :root[data-theme="native"] :is(.conv, .settings-nav, .settings-nav .icon-svg):is(.active, .active *) { color: var(--text-primary); }
 /* Headings of a list are words, not capitals. */
-:root[data-theme="native"] :is(.conv-group-label, .settings-group, .lib-nav-heading span, .lib-appear-label, .ch-list-head, .acp-presets-label, .shortcuts-cat, .dsk-sig) { letter-spacing: 0; text-transform: none; }
+:root[data-theme="native"] :is(.conv-group-label, .settings-group, .lib-nav-heading span, .lib-appear-label, .ch-list-head, .shortcuts-cat, .dsk-sig) { letter-spacing: 0; text-transform: none; }
 
 :root[data-theme="native"] :is(.new-chat, .sb-private, .sb-icon, .sb-search, .sb-mission, .ev-nav-item, .conv, .conv-reorder-item, .conv-group-btn, .sb-foot-status, .settings-nav, .settings-back) { border-radius: 6px; }
 

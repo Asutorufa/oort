@@ -203,16 +203,19 @@ export function MasterList({ label, items, icons, selected, onSelect, empty }: {
 }
 
 /** Shown only when there is nothing at all. */
-export function EmptyState({ icon, title, children, action }: { icon: ReactNode; title: string; children: ReactNode; action: { label: string; onClick: () => void } }) {
+export function EmptyState({ icon, title, children, action, menu }: { icon: ReactNode; title: string; children: ReactNode; action?: { label: string; onClick: () => void }; menu?: ReactNode }) {
   return (
     <div className="md-empty">
       <span className="md-empty-icon">{icon}</span>
       <h2>{title}</h2>
       <p>{children}</p>
-      <button type="button" className="head-action" onClick={action.onClick}>
-        <PlusIcon size={14} />
-        {action.label}
-      </button>
+      {action && (
+        <button type="button" className="head-action" onClick={action.onClick}>
+          <PlusIcon size={14} />
+          {action.label}
+        </button>
+      )}
+      {menu}
     </div>
   );
 }

@@ -69,7 +69,7 @@
     .wb-btn-outline, .wb-btn-soft, .wb-btn-danger, .wb-chip-btn, .wb-wt-banner-btn:not(.is-primary),
     .canvas-tool-btn, .cv-btn, .insp-action, .history-seq-btn,
     .kb-btn-sm, .ch-test, .au-action:not(.primary), .nc-deny, .fork-lineage-action, .goal-danger-btn,
-    .acp-preset, .mini-chip, .toggle-chip, .chip-btn
+    .mini-chip, .toggle-chip, .chip-btn
   ) {
     border: 1px solid var(--face-line);
     border-radius: 6px;
@@ -89,7 +89,7 @@
   }
   [data-theme="native"] :is(#native, button, .btn, .button):hover:not(:disabled) { --face: var(--face-hover); --primary: var(--primary-hover); }
   [data-theme="native"] :is(#native, button, .btn, .button):active:not(:disabled) { --face: var(--face-press); }
-  [data-theme="native"] :is(#native, .acp-preset, .wb-chip-btn, .canvas-tool-btn, .cv-btn, .insp-action):is(.on, .active, .chosen, [aria-pressed="true"]) { background: var(--bg-active); box-shadow: none; }
+  [data-theme="native"] :is(#native, .wb-chip-btn, .canvas-tool-btn, .cv-btn, .insp-action):is(.on, .active, .chosen, [aria-pressed="true"]) { background: var(--bg-active); box-shadow: none; }
   /* One action on every card of a grid is an offer, and no page has nine main actions. */
   [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):not(:disabled) { border-color: var(--face-line); background: var(--face); box-shadow: var(--face-shadow); color: var(--text-primary); }
   [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):hover:not(:disabled) { background: var(--face-hover); }

@@ -40,14 +40,14 @@
   .ssh-card:where(:not(.is-danger, .is-warn)), .playground, .oauth-panel, .skill-preview, .acp-detail-card
 ) { margin: 0; padding: 20px 0 4px; border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
 .split-page > section:first-child { padding-top: 0; border-top: 0; }
-.split-page .acp-detail-card { padding: 0; overflow: visible; }
+.split-page .acp-detail-card { padding: 0; border-top: 0; overflow: visible; }
 .split-page .acp-section:not(.is-warn) { padding-inline: 0; background: transparent; }
 .split-page .pf-section :is(.pf-section-head, .pf-section-body) { padding: 0; }
 .split-page .pf-section .pf-section-body { padding-top: 14px; }
 .split-page .pf-disclosure { padding: 0; }
 .split-page :is(.proj-card-head, .pf-section-head, .pf-disclosure, .mem-card-head, .mem-danger-card, .ch-card-head, .au-section-head, .ssh-card-head, .acp-section-head, .sticker-card-head, .mcp-playground-head) :is(h2, h3) { font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; }
 /* Panels inside a section are part of it. */
-.split-page :is(.acp-recessed-box, .acp-recessed-panel, .acp-toggle-tile, .acp-inline-pill, .acp-presets, .au-card) { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.split-page :is(.acp-recessed-box, .acp-recessed-panel, .acp-toggle-tile, .acp-inline-pill, .au-card) { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .split-page .ssh-tile { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .split-page .acp-seg-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
 .split-page .acp-seg-head { flex-direction: column; align-items: flex-start; }
