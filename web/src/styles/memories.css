@@ -63,8 +63,9 @@
 .mem-source:hover { text-decoration: underline; }
 .mem-switch-card { padding: 12px 20px; }
 .mem-bot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.mem-bot-list li { display: flex; align-items: center; gap: 10px; }
-.mem-bot-name { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; font-size: 13px; color: var(--text-primary); cursor: pointer; }
+.mem-bot-list .checkbox { align-items: center; gap: 10px; color: var(--text-primary); }
+.mem-bot-list .checkbox-box { margin-top: 0; }
+.mem-bot-list .checkbox-label { display: inline-flex; align-items: center; gap: 8px; }
 .mem-warn { margin: 0; font-size: 12.5px; color: var(--warn); }
 .mem-remembered { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 2px 0; padding: 3px 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--bg-surface); font-size: 12px; color: var(--text-secondary); }
 .mem-remembered-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

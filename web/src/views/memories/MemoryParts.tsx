@@ -99,11 +99,17 @@ export function VisibilityCard({
                 const toggle = (v: boolean) => onPicked(v ? [...picked, b.id] : picked.filter((id) => id !== b.id));
                 return (
                   <li key={b.id}>
-                    <Checkbox checked={on} onChange={toggle} ariaLabel={botName(b)} />
-                    <button type="button" className="mem-bot-name" onClick={() => toggle(!on)}>
-                      <BotAvatar bot={b} size={22} />
-                      <span>{botName(b)}</span>
-                    </button>
+                    <Checkbox
+                      checked={on}
+                      onChange={toggle}
+                      ariaLabel={botName(b)}
+                      label={
+                        <>
+                          <BotAvatar bot={b} size={22} />
+                          {botName(b)}
+                        </>
+                      }
+                    />
                   </li>
                 );
               })}
