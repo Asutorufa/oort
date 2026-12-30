@@ -162,3 +162,5 @@ a:hover { text-decoration-color: currentColor; }
   [data-theme="native"] :is(.tl-row, .tl-group-head) { padding-top: 3px; padding-bottom: 3px; font-size: 12.5px; line-height: 18px; }
   [data-theme="native"] .tl-panel { padding: 3px 0 3px 10px; }
 }
+/* The accent is black or white, and a light that tells a state is green. */
+[data-theme="native"] :is(.tl-dot, .tl-group-dot) { --accent: var(--ok); }

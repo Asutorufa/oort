@@ -310,8 +310,8 @@
   --accent-border: rgba(234, 228, 214, 0.30);
   --accent-text: #EAE4D6;
 }
-/* Native: neutral planes with a trace of blue, one green for what is on or acts, and gray for what is
-   selected. Three planes stand behind the text (shell, the second columns, canvas) and one fill groups
+/* Native: neutral planes with a trace of blue, black (white in the dark) for what is on or acts, and
+   gray for what is selected. Color only tells a state: running, done, a warning. Three planes stand behind the text (shell, the second columns, canvas) and one fill groups
    settings. After the surface tones, and more specific, so that none of them tints it. The chat of a bot
    with another accent keeps these planes, and only the accent is its own. */
 [data-theme="native"][data-mode="light"],
@@ -344,13 +344,13 @@
   --shadow-modal: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 24px 64px -8px rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.08);
 }
 [data-theme="native"][data-mode="light"] {
-  --accent: #2F6B52;
-  --accent-hover: #285D47;
+  --accent: #1D1D20;
+  --accent-hover: #38383D;
   --on-accent: #FFFFFF;
-  --chart-1: #2F6B52;
+  --chart-1: #2E2E33;
   --accent-subtle: rgba(0, 0, 0, 0.06);
   --accent-soft: rgba(0, 0, 0, 0.06);
-  --accent-border: rgba(47, 107, 82, 0.45);
+  --accent-border: rgba(0, 0, 0, 0.32);
   --accent-text: #1A1A1D;
 }
 [data-theme="native"][data-mode="dark"],
@@ -383,17 +383,13 @@
   --shadow-modal: 0 0 0 0.5px rgba(0, 0, 0, 0.7), 0 28px 72px -8px rgba(0, 0, 0, 0.6), 0 6px 18px rgba(0, 0, 0, 0.3);
 }
 [data-theme="native"][data-mode="dark"] {
-  --accent: #6BB292;
-  --accent-hover: #7DBFA1;
-  --on-accent: #0F1F18;
-  --chart-1: #5BA483;
-  /* White on the full accent would not be legible: what is filled takes a deeper step of it. */
-  --primary: #37795D;
-  --primary-hover: #408668;
-  --on-primary: #FFFFFF;
+  --accent: #EDEDEF;
+  --accent-hover: #D9D9DD;
+  --on-accent: #1A1A1D;
+  --chart-1: #D6D6DA;
   --accent-subtle: rgba(255, 255, 255, 0.09);
   --accent-soft: rgba(255, 255, 255, 0.09);
-  --accent-border: rgba(107, 178, 146, 0.5);
+  --accent-border: rgba(255, 255, 255, 0.34);
   --accent-text: #E8E8EB;
 }
 

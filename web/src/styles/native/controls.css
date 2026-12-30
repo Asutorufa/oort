@@ -119,6 +119,7 @@
   [data-theme="native"] .switch { background: var(--switch-off); }
   [data-theme="native"] :is(#native, .switch.on, .switch.on:hover:not(:disabled)) { background: var(--primary); }
   [data-theme="native"] :is(#native, .switch .switch-knob) { background: #FFFFFF; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24); }
+  [data-theme="native"] :is(#native, .switch.on .switch-knob) { background: var(--on-primary); }
   [data-theme="native"] :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--primary); }
   [data-theme="native"] .checkbox-box { border-color: var(--border-strong); border-radius: 4px; background: var(--field); }
   [data-theme="native"] .checkbox.on .checkbox-box { border-color: transparent; background: var(--primary); color: var(--on-primary); }
@@ -160,8 +161,8 @@
     .widget .wfield > input, .wb-commit-box textarea
   ):focus,
   [data-theme="native"] :is(#native, .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .au-box, .ch-box):focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--ring);
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 9%, transparent);
   }
   /* Search is part of a list, not of a form. */
   :root[data-theme="native"] :is(#native, .mc-search, .lib-search-box, .mem-search, .wb-search-box, .sb-search):not(:focus-within) { border: 1px solid transparent; background: var(--seg-track); box-shadow: none; }

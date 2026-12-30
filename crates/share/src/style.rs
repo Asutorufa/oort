@@ -253,10 +253,10 @@ mod tests {
             (look(Light, Observatory, Mist), "#EBF1F8", "#1C1B18"),
             (look(Dark, Forest, Crisp), "#232327", "#5FA987"),
             (look(Dark, Observatory, Tinted), "#262420", "#EAE4D6"),
-            (look(Light, Native, Tinted), "#F1F1F3", "#2F6B52"),
-            (look(Light, Native, Crisp), "#F1F1F3", "#2F6B52"),
-            (look(Light, Native, Mist), "#F1F1F3", "#2F6B52"),
-            (look(Dark, Native, Tinted), "#2D2D2F", "#6BB292"),
+            (look(Light, Native, Tinted), "#F1F1F3", "#1D1D20"),
+            (look(Light, Native, Crisp), "#F1F1F3", "#1D1D20"),
+            (look(Light, Native, Mist), "#F1F1F3", "#1D1D20"),
+            (look(Dark, Native, Tinted), "#2D2D2F", "#EDEDEF"),
         ] {
             assert_eq!(value(l, "--bg-user-bubble"), bubble, "{l:?}");
             assert_eq!(value(l, "--accent"), accent, "{l:?}");

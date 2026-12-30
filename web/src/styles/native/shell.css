@@ -138,6 +138,12 @@
   .settings :is(input.mono:not(.ch-input, .ch-box *, .au-box *), textarea.mono, pre, code), .hint-chip, .ssh-cmd, .sbx-copy, .au-endpoint, .au-payload, .wb-diff-lines, .wb-diff-body, .wb-def-preview, .insp-panel pre, .insp-panel code, .mc-tool pre, .mc-tool code
 ) { --mono: var(--font-code); }
 
+/* What runs or waits for an answer has a green light. The accent itself is black or white. */
+[data-theme="native"] :is(
+  .pulse, .status-dot, .state-dot, .insp-pulse, .plan-live, .sa-tl-dot, .ch-state-dot, .mc-dot, .thread-waiting-dot, .goal-dot,
+  .has-active .sb-proj-dot, .cmdk-session-dot
+) { --accent: var(--ok); }
+
 /* ===== 4. Cursor and selection ===== */
 /* Controls, but not what is zoomed, dragged or turned off: those cursors say something. */
 :root[data-theme="native"] :is(
