@@ -3,10 +3,10 @@ import type { Message } from "./en";
 
 export const acpEn = {
   "nav.acp": "External agents",
-  "settings.acp.desc": "External coding agents over the Agent Client Protocol or Codex app-server: local, over SSH, or remote.",
+  "settings.acp.desc": "External coding agents over the Agent Client Protocol or Codex app-server: local, on a remote machine, or over HTTP/WS.",
 
   "acp.heading": "External Agents",
-  "acp.intro": "Connect external coding agents (ACP v1 or Codex app-server) over local stdio, remote SSH or HTTP/WS. Sign-in stays in each agent's own CLI: Oort never stores third-party OAuth tokens.",
+  "acp.intro": "Connect external coding agents (ACP v1 or Codex app-server) over local stdio, a remote machine (SSH or oort-node) or HTTP/WS. Sign-in stays in each agent's own CLI: Oort never stores third-party OAuth tokens.",
   "acp.add": "Add agent",
   "acp.new": "New external agent",
   "acp.import": "Import JSON",
@@ -38,7 +38,6 @@ export const acpEn = {
 
   "acp.transport.title": "Transport type & configuration",
   "acp.transport.stdio": "Local stdio",
-  "acp.transport.ssh": "Remote SSH",
   "acp.transport.http": "HTTP / WS",
   "acp.field.name": "Name",
   "acp.field.command": "Command",
@@ -48,8 +47,6 @@ export const acpEn = {
   "acp.field.cwdHint": "Used when the chat has no workspace.",
   "acp.field.sandbox": "sandbox_driver",
   "acp.field.sandboxNone": "None (agent's own)",
-  "acp.field.sshHost": "SSH host",
-  "acp.field.sshHostNone": "Pick a saved host",
   "acp.field.remoteCommand": "Remote command",
   "acp.field.url": "Endpoint URL",
   "acp.field.protocol": "Protocol",
@@ -140,10 +137,10 @@ type Dict = Record<AcpKey, Message>;
 
 export const acpJa: Dict = {
   "nav.acp": "外部エージェント",
-  "settings.acp.desc": "Agent Client Protocol または Codex app-server で接続する外部コーディングエージェント（ローカル・SSH・リモート）。",
+  "settings.acp.desc": "Agent Client Protocol または Codex app-server で接続する外部コーディングエージェント（ローカル・リモートマシン・HTTP/WS）。",
 
   "acp.heading": "外部エージェント",
-  "acp.intro": "外部コーディングエージェント（ACP v1 / Codex app-server）をローカル stdio、SSH、HTTP/WS で接続します。サインインは各エージェントの CLI に残り、Oort はサードパーティの OAuth トークンを保存しません。",
+  "acp.intro": "外部コーディングエージェント（ACP v1 / Codex app-server）をローカル stdio、リモートマシン（SSH / oort-node）、HTTP/WS で接続します。サインインは各エージェントの CLI に残り、Oort はサードパーティの OAuth トークンを保存しません。",
   "acp.add": "エージェントを追加",
   "acp.new": "新しい外部エージェント",
   "acp.import": "JSON をインポート",
@@ -175,7 +172,6 @@ export const acpJa: Dict = {
 
   "acp.transport.title": "トランスポートと設定",
   "acp.transport.stdio": "ローカル stdio",
-  "acp.transport.ssh": "リモート SSH",
   "acp.transport.http": "HTTP / WS",
   "acp.field.name": "名前",
   "acp.field.command": "コマンド",
@@ -185,8 +181,6 @@ export const acpJa: Dict = {
   "acp.field.cwdHint": "チャットにワークスペースがないときに使います。",
   "acp.field.sandbox": "sandbox_driver",
   "acp.field.sandboxNone": "なし（エージェント側に任せる）",
-  "acp.field.sshHost": "SSH ホスト",
-  "acp.field.sshHostNone": "保存済みホストを選択",
   "acp.field.remoteCommand": "リモートコマンド",
   "acp.field.url": "エンドポイント URL",
   "acp.field.protocol": "プロトコル",
@@ -274,10 +268,10 @@ export const acpJa: Dict = {
 
 export const acpKo: Dict = {
   "nav.acp": "외부 에이전트",
-  "settings.acp.desc": "Agent Client Protocol 또는 Codex app-server로 연결하는 외부 코딩 에이전트(로컬, SSH, 원격).",
+  "settings.acp.desc": "Agent Client Protocol 또는 Codex app-server로 연결하는 외부 코딩 에이전트(로컬, 원격 머신, HTTP/WS).",
 
   "acp.heading": "외부 에이전트",
-  "acp.intro": "외부 코딩 에이전트(ACP v1 / Codex app-server)를 로컬 stdio, 원격 SSH 또는 HTTP/WS로 연결합니다. 로그인은 각 에이전트의 CLI에 남으며 Oort는 서드파티 OAuth 토큰을 저장하지 않습니다.",
+  "acp.intro": "외부 코딩 에이전트(ACP v1 / Codex app-server)를 로컬 stdio, 원격 머신(SSH 또는 oort-node), HTTP/WS로 연결합니다. 로그인은 각 에이전트의 CLI에 남으며 Oort는 서드파티 OAuth 토큰을 저장하지 않습니다.",
   "acp.add": "에이전트 추가",
   "acp.new": "새 외부 에이전트",
   "acp.import": "JSON 가져오기",
@@ -309,7 +303,6 @@ export const acpKo: Dict = {
 
   "acp.transport.title": "전송 방식과 설정",
   "acp.transport.stdio": "로컬 stdio",
-  "acp.transport.ssh": "원격 SSH",
   "acp.transport.http": "HTTP / WS",
   "acp.field.name": "이름",
   "acp.field.command": "명령",
@@ -319,8 +312,6 @@ export const acpKo: Dict = {
   "acp.field.cwdHint": "채팅에 작업 공간이 없을 때 사용합니다.",
   "acp.field.sandbox": "sandbox_driver",
   "acp.field.sandboxNone": "없음 (에이전트 자체)",
-  "acp.field.sshHost": "SSH 호스트",
-  "acp.field.sshHostNone": "저장된 호스트 선택",
   "acp.field.remoteCommand": "원격 명령",
   "acp.field.url": "엔드포인트 URL",
   "acp.field.protocol": "프로토콜",

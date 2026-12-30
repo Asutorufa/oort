@@ -250,11 +250,11 @@ fn workspace_state(ws: Option<&WorkspaceRootChanges>) -> String {
             ws.path
         );
     }
-    let host = ws
-        .ssh_host
-        .as_ref()
-        .map(|h| format!(" on SSH host `{h}`"))
-        .unwrap_or_default();
+    let host = match (&ws.ssh_host, &ws.remote_node) {
+        (Some(h), _) => format!(" on SSH host `{h}`"),
+        (None, Some(n)) => format!(" on remote node `{n}`"),
+        (None, None) => String::new(),
+    };
     let changes = if ws.files.is_empty() {
         "The working tree is clean.".to_string()
     } else {

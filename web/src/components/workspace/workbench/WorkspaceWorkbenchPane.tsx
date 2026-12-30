@@ -6,6 +6,7 @@ import {
   type GitStatusResponse,
   type GitWorktreeEntry,
   type WorkbenchRootInfo,
+  remoteRoot,
 } from "../../../api/workspaceWorkbench";
 import { workspaceLsp } from "../../../api/workspaceLsp";
 import { errorText } from "../../../api";
@@ -482,7 +483,7 @@ export function WorkspaceWorkbenchPane({
 
   const primaryRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
   const branchText = gitStatus?.branch ?? primaryRoot?.branch ?? null;
-  const badgeText = [primaryRoot?.ssh_host ? `ssh://${primaryRoot.ssh_host}` : null, branchText]
+  const badgeText = [primaryRoot && remoteRoot(primaryRoot), branchText]
     .filter(Boolean)
     .join(" · ");
 

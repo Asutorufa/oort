@@ -28,11 +28,7 @@ pub(crate) async fn ask_json(
     schema: Value,
     timeout: Duration,
 ) -> Result<String, String> {
-    let cwd = crate::acp::config::working_dir(rec, None).unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "/".into())
-    });
+    let cwd = crate::acp::config::start_dir(registry, rec, None).await;
     let spec = process_spec(registry, rec, Some(&cwd), vec![])
         .await
         .map_err(|e| e.to_string())?;

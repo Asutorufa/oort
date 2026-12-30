@@ -161,8 +161,16 @@ function shortPath(t: T, p: string | null | undefined): string {
   return parts.length <= 2 ? p : `…/${parts.slice(-2).join("/")}`;
 }
 
+/** The machine a call runs on when it is not this one (#100, #322). */
+function remoteOf(t: T, p: ApprovalPreview): { host: string; node: boolean; label: string } | null {
+  if ("ssh_host" in p && p.ssh_host) return { host: p.ssh_host, node: false, label: t("ssh.root.badge", { host: p.ssh_host }) };
+  if ("remote_node" in p && p.remote_node) return { host: p.remote_node, node: true, label: t("node.badge", { host: p.remote_node }) };
+  return null;
+}
+
 function Preview({ p }: { p: ApprovalPreview }) {
   const t = useT();
+  const remote = remoteOf(t, p);
   switch (p.kind) {
     case "diff":
       return (
@@ -170,10 +178,10 @@ function Preview({ p }: { p: ApprovalPreview }) {
           <div className="diff-meta">
             <code className="chip" title={p.root_display ?? undefined}>{p.path}</code>
             {p.created && <span className="pill">{t("approval.newFile")}</span>}
-            {p.ssh_host && (
+            {remote && (
               <span className="ssh-badge" title={p.root_display ?? undefined}>
                 <ServerIcon size={11} />
-                {t("ssh.root.badge", { host: p.ssh_host })}
+                {remote.label}
               </span>
             )}
           </div>
@@ -185,20 +193,20 @@ function Preview({ p }: { p: ApprovalPreview }) {
         <div className="cmd-block">
           <div className="cmd-meta">
             <span className="cmd-cwd" title={p.cwd ?? ""}>
-              {p.ssh_host ? `${p.root ? `root: ${p.root} ` : ""}(${p.cwd ?? ""})` : shortPath(t, p.cwd)}
+              {remote ? `${p.root ? `root: ${p.root} ` : ""}(${p.cwd ?? ""})` : shortPath(t, p.cwd)}
             </span>
             <span>·</span>
             <span>{t("approval.maxTime", { secs: p.timeout_secs })}</span>
-            {p.ssh_host && (
+            {remote && (
               <>
                 <span className="spacer" />
                 <span className="ssh-badge">
                   <ServerIcon size={11} />
-                  {t("ssh.root.badge", { host: p.ssh_host })}
+                  {remote.label}
                 </span>
               </>
             )}
-            {!p.ssh_host && p.sandbox?.enabled && (
+            {!remote && p.sandbox?.enabled && (
               <>
                 <span className="spacer" />
                 <SandboxBadge network={p.sandbox.network} driver={p.sandbox.driver} />
@@ -303,8 +311,8 @@ export function ApprovalCard({
   const [savingRule, setSavingRule] = useState(false);
   const [ruleError, setRuleError] = useState<string | null>(null);
   const canSaveRule = !INVARIANT_TOOLS.has(call.name) && preview?.kind !== "error";
-  /** The call targets a root on this SSH host (#100): local allow rules never apply there. */
-  const sshHost = preview && "ssh_host" in preview ? (preview.ssh_host ?? null) : null;
+  /** The call targets a root on another machine (#100, #322): local allow rules never apply there. */
+  const remote = preview ? remoteOf(t, preview) : null;
 
   const saveAndAct = async (action: "allow" | "deny") => {
     setSavingRule(true);
@@ -336,17 +344,17 @@ export function ApprovalCard({
     <section className="widget widget-approval" data-pending={decided ? undefined : ""}>
       <header className="widget-head">
         <div className="widget-titles">
-          {sshHost ? (
+          {remote ? (
             <h4 className="ssh-approval-head">
               <span className="ssh-approval-icon">
                 <ServerIcon size={15} />
               </span>
-              {call.name === "run_command" ? t("ssh.approval.title") : TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}
+              {call.name === "run_command" ? t(remote.node ? "node.approval.title" : "ssh.approval.title") : TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}
             </h4>
           ) : (
             <h4>{TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}</h4>
           )}
-          <p className="widget-sub">{sshHost ? t("ssh.approval.note") : approvalSubtitle(t, call.name, pending.reason)}</p>
+          <p className="widget-sub">{remote ? t(remote.node ? "node.approval.note" : "ssh.approval.note") : approvalSubtitle(t, call.name, pending.reason)}</p>
         </div>
         <span className="spacer" />
         <span className={`pill ${decided === "approved" ? "ok" : decided ? "danger" : "warn"}`} aria-live="polite">
@@ -404,7 +412,7 @@ export function ApprovalCard({
           <DecisionFooter
             disabled={!!decided}
             canApprove={preview?.kind !== "error"}
-            approveLabel={sshHost ? t("ssh.approval.approveOn", { host: sshHost }) : undefined}
+            approveLabel={remote ? t("ssh.approval.approveOn", { host: remote.host }) : undefined}
             onApprove={async () => {
               await onApprove();
               setDecided("approved");
@@ -427,7 +435,7 @@ export function ApprovalCard({
                 {t("approval.alwaysDeny")}
               </button>
               <span className="spacer" />
-              {!sshHost && (
+              {!remote && (
               <button
                 type="button"
                 className="text-btn approval-rule-allow-btn"

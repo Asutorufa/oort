@@ -1,6 +1,6 @@
 import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
-import { errorText, mcpServers, ssh } from "../api";
+import { errorText, mcpServers } from "../api";
 import {
   acp,
   capabilityBadges,
@@ -27,11 +27,14 @@ import { AcpAuthCard, AcpClientCapsCard, AcpSessionsButton } from "../components
 import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
+import { machineHint, machineLabel, useMachines } from "../hooks/useMachines";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useI18n, useT } from "../i18n";
+import { nodeIdOf, placeOfRoot, sshIdOf, type Place } from "../lib/place";
 
-type Kind = "stdio" | "ssh" | "remote";
+/** `machine`: a command on an SSH host or a remote node. */
+type Kind = "stdio" | "machine" | "remote";
 
 /** Everything the form edits; the transport fields of the other kinds are kept while switching. */
 interface Form {
@@ -43,7 +46,7 @@ interface Form {
   env: Record<string, string>;
   inherit_env: boolean;
   cwd_override: string;
-  ssh_host_id: string;
+  place: Place;
   remote_proto: "http" | "ws";
   url: string;
   headers: Record<string, string>;
@@ -60,7 +63,7 @@ const blank: Form = {
   env: {},
   inherit_env: true,
   cwd_override: "",
-  ssh_host_id: "",
+  place: "",
   remote_proto: "http",
   url: "",
   headers: {},
@@ -74,19 +77,25 @@ function toForm(name: string, enabled: boolean, t: AcpTransport, options: Partia
     case "stdio":
       return { ...f, kind: "stdio", command: t.command, args: t.args ?? [], env: t.env ?? {}, inherit_env: t.inherit_env ?? true, cwd_override: t.cwd_override ?? "" };
     case "ssh":
-      return { ...f, kind: "ssh", ssh_host_id: t.ssh_host_id, command: t.command, args: t.args ?? [], env: t.env ?? {}, cwd_override: t.cwd_override ?? "" };
+    case "node":
+      return { ...f, kind: "machine", place: placeOfRoot(t), command: t.command, args: t.args ?? [], env: t.env ?? {}, cwd_override: t.cwd_override ?? "" };
     default:
       return { ...f, kind: "remote", remote_proto: t.type, url: t.url, headers: t.headers ?? {}, tls_insecure_skip_verify: !!t.tls_insecure_skip_verify };
   }
 }
+
+const machine = (p: Place) => {
+  const node = nodeIdOf(p);
+  return node ? { type: "node" as const, remote_node_id: node } : { type: "ssh" as const, ssh_host_id: p };
+};
 
 function toInput(f: Form): AcpAgentInput {
   const cwd = f.cwd_override.trim() || null;
   const transport: AcpTransport =
     f.kind === "stdio"
       ? { type: "stdio", command: f.command.trim(), args: f.args, env: f.env, inherit_env: f.inherit_env, cwd_override: cwd }
-      : f.kind === "ssh"
-        ? { type: "ssh", ssh_host_id: f.ssh_host_id, command: f.command.trim(), args: f.args, env: f.env, cwd_override: cwd }
+      : f.kind === "machine"
+        ? { ...machine(f.place), command: f.command.trim(), args: f.args, env: f.env, cwd_override: cwd }
         : { type: f.remote_proto, url: f.url.trim(), headers: f.headers, tls_insecure_skip_verify: f.tls_insecure_skip_verify };
   const sandbox = f.kind === "stdio" ? (f.options.sandbox_driver ?? null) : null;
   return { name: f.name.trim(), enabled: f.enabled, transport, options: { ...f.options, sandbox_driver: sandbox } };
@@ -276,7 +285,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const toast = useToast();
   const list = useResource(acp.list);
   const presets = useResource(acp.presets);
-  const hosts = useResource(ssh.list);
+  const { machines, name: machineName } = useMachines();
   const servers = useResource(mcpServers.list);
   const isNew = selected === "new";
   const current = isNew ? null : (list.data?.find((a) => a.id === selected) ?? null);
@@ -450,7 +459,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
 
   const probeId = current?.id ?? "new";
   const probe = probes[probeId] ?? stored(current);
-  const valid = form.name.trim() !== "" && (form.kind === "remote" ? form.url.trim() !== "" : form.command.trim() !== "") && (form.kind !== "ssh" || form.ssh_host_id !== "");
+  const valid = form.name.trim() !== "" && (form.kind === "remote" ? form.url.trim() !== "" : form.command.trim() !== "") && (form.kind !== "machine" || form.place !== "");
   const modes = probe?.state === "done" ? probe.report.modes : [];
   const modelOption = probe?.state === "done" ? probe.report.config_options?.find((o) => o.category === "model" && o.type === "select") : undefined;
   const models = modelOption?.type === "select" ? modelOption.options : [];
@@ -487,8 +496,8 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                       {protocolBadgeLabel(a.options.protocol)}
                     </span>
                     <span className="ellipsis">
-                      {a.transport.type === "ssh"
-                        ? `ssh · ${hosts.data?.find((h) => h.id === (a.transport as { ssh_host_id: string }).ssh_host_id)?.name ?? "?"}`
+                      {a.transport.type === "ssh" || a.transport.type === "node"
+                        ? `${a.transport.type} · ${machineName(placeOfRoot(a.transport))}`
                         : transportLabel(a.transport)}
                     </span>
                   </span>
@@ -606,7 +615,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                         onChange={(v) => set("kind", v)}
                         options={[
                           { value: "stdio", label: t("acp.transport.stdio") },
-                          { value: "ssh", label: t("acp.transport.ssh") },
+                          { value: "machine", label: t("node.root.remote") },
                           { value: "remote", label: t("acp.transport.http") },
                         ]}
                       />
@@ -646,15 +655,15 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                       </div>
                     </>
                   )}
-                  {form.kind === "ssh" && (
+                  {form.kind === "machine" && (
                     <>
                       <div className="grid2">
-                        <Field label={t("acp.field.sshHost")}>
+                        <Field label={t("node.root.remote")}>
                           <Select<string>
-                            value={form.ssh_host_id || null}
-                            placeholder={t("acp.field.sshHostNone")}
-                            onChange={(v) => set("ssh_host_id", v)}
-                            options={(hosts.data ?? []).map((h) => ({ value: h.id, label: `${h.name} (${h.host})` }))}
+                            value={form.place || null}
+                            placeholder={t("node.root.pick")}
+                            onChange={(v) => set("place", v)}
+                            options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
                           />
                         </Field>
                         <Field label={t("acp.field.remoteCommand")}>
@@ -736,7 +745,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                 />
               )}
 
-            <AcpClientCapsCard className="acp-section" options={form.options} setOpt={setOpt} ssh={form.kind === "ssh"} probe={probe?.state === "done" ? probe.report : null} />
+            <AcpClientCapsCard className="acp-section" options={form.options} setOpt={setOpt} ssh={form.kind === "machine" && !!sshIdOf(form.place)} probe={probe?.state === "done" ? probe.report : null} />
 
             <section className="acp-section">
               <div className="acp-section-head">

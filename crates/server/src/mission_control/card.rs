@@ -38,7 +38,7 @@ pub struct BoardQuery {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CardWorkspace {
-    /// `local`, `worktree` or `ssh`.
+    /// `local`, `worktree`, `ssh` or `node`.
     pub kind: &'static str,
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -392,6 +392,7 @@ fn last_segment(path: &str) -> String {
 struct Lookups {
     projects: BTreeMap<String, String>,
     ssh_hosts: BTreeMap<String, String>,
+    nodes: BTreeMap<String, String>,
     agents: BTreeMap<String, AcpAgentRecord>,
     costs: BTreeMap<String, f64>,
 }
@@ -416,6 +417,15 @@ impl Lookups {
                 .into_iter()
                 .map(|h| (h.id, h.name))
                 .collect(),
+            nodes: r
+                .nodes
+                .store()
+                .list_remote_nodes()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|n| (n.id, n.name))
+                .collect(),
             agents: r
                 .acp_agents
                 .list_acp_agents()
@@ -438,14 +448,15 @@ impl Lookups {
                 base_branch: Some(w.base_ref.clone()).filter(|b| !b.is_empty()),
             });
         }
-        if let Some(host) = &l.workspace_ssh_host_id {
+        let remote = match (&l.remote_node_id, &l.workspace_ssh_host_id) {
+            (Some(id), _) => Some(("node", id, &self.nodes)),
+            (None, Some(id)) => Some(("ssh", id, &self.ssh_hosts)),
+            (None, None) => None,
+        };
+        if let Some((kind, id, names)) = remote {
             return Some(CardWorkspace {
-                kind: "ssh",
-                label: self
-                    .ssh_hosts
-                    .get(host)
-                    .cloned()
-                    .unwrap_or_else(|| host.clone()),
+                kind,
+                label: names.get(id).unwrap_or(id).clone(),
                 branch: None,
                 base_branch: None,
             });

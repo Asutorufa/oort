@@ -6,6 +6,7 @@ pub mod html;
 pub mod images;
 pub mod memory;
 pub mod propose_plan;
+mod run_command;
 pub mod save_skill;
 pub mod search;
 pub mod self_config;
@@ -22,7 +23,7 @@ use serde_json::Value;
 
 /// Most output a tool holds in memory: what the engine's output cache keeps by default.
 /// Shortening results for the model is the engine's job ([`oort_agent::output`]).
-pub const MAX_RAW_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_RAW_OUTPUT_BYTES: usize = oort_workspace_fs::MAX_OUTPUT_BYTES;
 
 /// Tool groups a session can enable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -173,7 +174,7 @@ pub async fn preview(tool: &str, args: &Value, ctx: &BuiltinContext) -> Option<V
     match tool {
         "write_file" => workspace::write_preview(args, ctx).await,
         "edit_file" => workspace::edit_preview(args, ctx).await,
-        "run_command" => workspace::command_preview(args, ctx),
+        "run_command" => run_command::command_preview(args, ctx),
         save_skill::SAVE_SKILL => save_skill::skill_preview(args, ctx).await,
         "configure_mcp_server" => Some(self_config::mcp_preview(args)),
         _ => None,

@@ -1,16 +1,17 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
-import { sshUri } from "../../api/ssh";
+import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills } from "../../api";
 import type { CreateSessionRequest, Project, ReasoningEffort, SessionMode, Visuals } from "../../api/types";
 import { EyeOffIcon, FolderOpenIcon, MenuIcon, ServerIcon, SettingsIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
 import { useOnReturn } from "../../hooks/useOnReturn";
+import { machineHint, machineLabel, useMachines } from "../../hooks/useMachines";
 import { useResource } from "../../hooks/useResource";
 import { useT } from "../../i18n";
 import { currentWorkspace, loadChatDefaults, reconcileChatDefaults, saveChatDefaults, type ChatDefaults, type WorkspaceMode } from "../../lib/chatDefaults";
 import { NEW_DRAFT } from "../../lib/drafts";
+import { nodePlace, placeOfRoot, sessionPlace, type Place } from "../../lib/place";
 import { NEW_PRIVATE_DRAFT } from "../../lib/privateChat";
 import { forgetModelInfo } from "../../hooks/useModelInfo";
 import { clearModelLists } from "../../lib/modelList";
@@ -67,15 +68,13 @@ export function Welcome({
   const [serverIds, setServerIds] = useState<string[]>(saved.serverIds);
   const [groups, setGroups] = useState<string[]>(saved.groups);
   const [workspace, setWorkspace] = useState(() => currentWorkspace(saved));
-  /** The single folder is on this SSH host (#100); "" for this machine. */
+  /** The machine the single folder is on (#100, #322); "" for this one. */
   const [wsHost, setWsHost] = useState(saved.workspaceHost);
   /** The last folder used on each host, so switching hosts restores it. */
   const workspacesRef = useRef(saved.workspaces);
-  const hostList = useResource(ssh.list);
-  const hosts = hostList.data ?? [];
-  const hostName = (id?: string | null) => hosts.find((h) => h.id === id)?.name ?? "?";
+  const { machines, find: machineAt, uri: machineUri } = useMachines();
   // A host that was removed falls back to this machine.
-  const remoteHost = wsHost && hosts.some((h) => h.id === wsHost) ? wsHost : "";
+  const remoteHost = machineAt(wsHost)?.place ?? "";
   const [visuals, setVisuals] = useState<Visuals>(saved.visuals);
   /** Git worktree isolation (#106), remembered across new chats. */
   const [isolate, setIsolate] = useState(saved.isolateWorktree);
@@ -238,7 +237,7 @@ export function Welcome({
   const isolationTarget: IsolationTarget | null = (() => {
     if (isPrivate) return null;
     if (selectedProject) {
-      const local = selectedProject.roots.filter((r) => !r.ssh_host_id && !r.read_only);
+      const local = selectedProject.roots.filter((r) => !placeOfRoot(r) && !r.read_only);
       const root = local.find((r) => r.is_primary) ?? local[0];
       return root ? { path: root.path, alias: root.alias, remote: false } : null;
     }
@@ -263,6 +262,17 @@ export function Welcome({
   // An agent picked earlier in Workbench stays out of Everyday unless its picker is in view:
   // a bot starts the chat, and without Advanced the model picker is hidden.
   const acpAgent = isPrivate || (simplified && (presetId || !advanced)) ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
+  /** An agent on a remote node (#322) only works in folders there. */
+  const agentPlace = acpAgent?.transport.type === "node" ? nodePlace(acpAgent.transport.remote_node_id) : "";
+  const pickPlace = (v: Place) => {
+    setWsHost(v);
+    // Each machine keeps its own last folder.
+    setWorkspace(workspacesRef.current[v] ?? machineAt(v)?.default_path ?? "");
+  };
+  const placeToPick = agentPlace && agentPlace !== wsHost && machineAt(agentPlace) ? agentPlace : null;
+  useEffect(() => {
+    if (placeToPick) pickPlace(placeToPick);
+  }, [placeToPick]); // eslint-disable-line react-hooks/exhaustive-deps
   // A picked preset's model and thinking can be overridden for this chat (in Everyday, with Advanced).
   const botOverride = useBotOverride(!acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);
   const override = botOverride.active ? botOverride.request : {};
@@ -307,7 +317,7 @@ export function Welcome({
           acp_config: Object.keys(initialAcpConfig).length > 0 ? initialAcpConfig : undefined,
           project_id: selectedProject?.id,
           workspace_root: selectedProject ? undefined : folder,
-          workspace_ssh_host_id: !selectedProject && folder && remoteHost ? remoteHost : undefined,
+          ...sessionPlace(!selectedProject && folder ? remoteHost : ""),
           ...isolation,
           message,
           attachment_ids,
@@ -357,7 +367,7 @@ export function Welcome({
             mcp_server_ids: serverIds,
             builtin_groups: activeGroups,
             workspace_root: activeGroups.includes("workspace") ? workspace.trim() : undefined,
-            workspace_ssh_host_id: activeGroups.includes("workspace") && remoteHost ? remoteHost : undefined,
+            ...sessionPlace(activeGroups.includes("workspace") ? remoteHost : ""),
             visuals,
             ...isolation,
             message,
@@ -555,8 +565,8 @@ export function Welcome({
                   <div key={r.id} className="welcome-root-tile">
                     <div className="welcome-root-info">
                       <div className="welcome-root-alias">@{r.alias}</div>
-                      <div className="welcome-root-path" title={r.ssh_host_id ? sshUri(hostName(r.ssh_host_id), r.path) : r.path}>
-                        {r.ssh_host_id ? sshUri(hostName(r.ssh_host_id), r.path) : r.path}
+                      <div className="welcome-root-path" title={machineUri(placeOfRoot(r), r.path)}>
+                        {machineUri(placeOfRoot(r), r.path)}
                       </div>
                     </div>
                     {r.is_primary ? (
@@ -574,28 +584,27 @@ export function Welcome({
 
           {wsMode === "single" && (
             <div className="welcome-roots-card welcome-single">
-              {hosts.length > 0 && (
+              {machines.length > 0 && (
                 <Select
                   className="welcome-host-select"
                   ariaLabel={t("ssh.root.location")}
                   icon={<ServerIcon size={13} />}
                   value={remoteHost}
-                  onChange={(v) => {
-                    setWsHost(v);
-                    const def = hosts.find((h) => h.id === v)?.default_path;
-                    // Each machine keeps its own last folder.
-                    setWorkspace(workspacesRef.current[v] ?? (v ? (def ?? "") : ""));
-                  }}
+                  onChange={pickPlace}
                   options={[
-                    { value: "", label: t("ssh.workspace.local") },
-                    ...hosts.map((h) => ({ value: h.id, label: t("ssh.root.badge", { host: h.name }), description: h.host })),
+                    { value: "", label: t("ssh.workspace.local"), disabled: !!agentPlace },
+                    ...machines.map((m) => ({
+                      value: m.place,
+                      label: machineLabel(t, m),
+                      description: machineHint(t, m),
+                      disabled: !!agentPlace && m.place !== agentPlace,
+                    })),
                   ]}
                 />
               )}
               <WorkspacePathPicker
                 key={remoteHost || "local"}
-                sshHostId={remoteHost || null}
-                sshHostName={remoteHost ? hostName(remoteHost) : undefined}
+                machine={machineAt(remoteHost)}
                 value={workspace}
                 onChange={setWorkspace}
                 placeholder={t("projects.rootPathPlaceholder")}
@@ -603,6 +612,7 @@ export function Welcome({
               />
             </div>
           )}
+          {agentPlace && wsMode === "single" && <p className="ssh-muted">{t("node.agentElsewhere", { name: machineAt(agentPlace)?.name ?? "?" })}</p>}
           {isolationTarget && (
             <WorktreeIsolationCard
               target={isolationTarget}

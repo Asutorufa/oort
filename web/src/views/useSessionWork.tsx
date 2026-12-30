@@ -11,6 +11,7 @@ import type { PlanReviewEnv } from "../components/chat/plan/context";
 import { useToast } from "../components/common/Toast";
 import { useT } from "../i18n";
 import { isPrivateSession } from "../lib/privateChat";
+import { placeOfSession } from "../lib/place";
 import { canPlan, lastApproved, modeOf, parsePlan, PROPOSE_PLAN, type PlanPreview } from "../lib/plan";
 
 /** Plan and Act mode (#201) and handoffs (#200) of the open chat. */
@@ -110,7 +111,7 @@ export function useSessionWork({
   const approvedCall = useMemo(() => (raw ? (lastApproved(raw)?.callId ?? null) : null), [raw]);
   const policy = detail?.approval_policy ?? "auto_readonly";
   const lineage = detail?.lineage;
-  const canIsolate = !!lineage && !isPrivateSession(id) && !lineage.worktree && !lineage.workspace_ssh_host_id && !!(lineage.workspace_root || lineage.project_id);
+  const canIsolate = !!lineage && !isPrivateSession(id) && !lineage.worktree && !placeOfSession(lineage) && !!(lineage.workspace_root || lineage.project_id);
   const planEnv = useMemo<PlanReviewEnv>(() => {
     const plans = (approvals ?? []).filter((a) => a.call.name === PROPOSE_PLAN);
     const pending = new Map(plans.map((a) => [a.call.id, a.preview as PlanPreview | undefined]));

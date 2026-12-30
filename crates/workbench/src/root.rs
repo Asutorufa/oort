@@ -3,15 +3,17 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// One workspace root with its alias and access metadata (#62). `path` is local unless `ssh`
-/// is set, in which case it is the remote path on that host (#100).
+use oort_tools::{RemoteHost, RemoteRoot};
+
+/// One workspace root with its alias and access metadata (#62). `path` is local unless
+/// `remote` is set, in which case it is a path on that machine (#100, #322).
 #[derive(Debug, Clone)]
 pub struct NamedLocalRoot {
     pub alias: String,
     pub path: PathBuf,
     pub is_primary: bool,
     pub read_only: bool,
-    pub ssh: Option<Arc<oort_tools::SshWorkspaceBackend>>,
+    pub remote: Option<RemoteRoot>,
 }
 
 impl NamedLocalRoot {
@@ -21,19 +23,32 @@ impl NamedLocalRoot {
             path,
             is_primary,
             read_only,
-            ssh: None,
+            remote: None,
         }
     }
 
     /// The SSH host's display name for remote roots.
     pub fn ssh_host(&self) -> Option<String> {
-        self.ssh.as_ref().map(|b| b.target().name.clone())
+        Some(self.host()?.ssh_host()?.to_string())
+    }
+
+    /// The remote node's name for roots on one.
+    pub fn remote_node(&self) -> Option<String> {
+        Some(self.host()?.remote_node()?.to_string())
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    fn host(&self) -> Option<RemoteHost> {
+        self.remote.as_ref().map(RemoteRoot::host)
     }
 
     /// The tool backend serving this root.
     pub fn backend(&self) -> Arc<dyn oort_tools::WorkspaceBackend> {
-        match &self.ssh {
-            Some(b) => b.clone(),
+        match &self.remote {
+            Some(r) => r.backend(),
             None => Arc::new(oort_tools::LocalWorkspaceBackend::new(
                 self.path.clone(),
                 self.read_only,

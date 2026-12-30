@@ -5,6 +5,7 @@ import {
   type GitDiffResponse,
   type GitStatusResponse,
   type WorkbenchRootInfo,
+  remoteRoot,
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
@@ -201,7 +202,7 @@ export function MobileFilesView({
             aria-label={t("wb.filterFiles")}
           />
           <span className="wb-mfiles-host mono">
-            {root?.ssh_host ? `ssh://${root.ssh_host}` : (root?.label ?? "")}
+            {(root && remoteRoot(root)) ?? root?.label ?? ""}
           </span>
         </div>
         <div className="wb-mfiles-actions">

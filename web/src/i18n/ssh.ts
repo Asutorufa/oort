@@ -1,19 +1,17 @@
-/** i18n strings for remote SSH workspaces (#100): Settings → SSH hosts, SSH roots, chat badges. */
+/** i18n strings for remote SSH workspaces (#100): Settings → Remote hosts, SSH roots, chat badges. */
 import type { Message } from "./en";
 
 export const sshEn = {
-  "nav.ssh": "SSH hosts",
-  "settings.ssh.desc": "Remote machines for SSH workspace roots. Keys stay in ssh-agent or ~/.ssh.",
+  "nav.ssh": "Remote hosts",
+  "settings.ssh.desc": "Other machines to work on: reached over SSH, or connected with oort-node.",
 
-  "ssh.add": "Add host",
+  "ssh.add": "Add SSH host",
   "ssh.new": "New SSH host",
   "ssh.import": "Import ~/.ssh/config",
   "ssh.import.title": "Import from ~/.ssh/config",
   "ssh.import.desc": "Pick a Host entry. Its alias is used, so every option in your config still applies.",
   "ssh.import.none": "No non-wildcard Host entries found in ~/.ssh/config.",
   "ssh.import.added": "Added",
-  "ssh.emptyTitle": "No SSH hosts",
-  "ssh.emptyHint": "Add a host to use remote folders as workspace roots in projects and chats.",
   "ssh.saved": "SSH host saved",
   "ssh.created": "SSH host added",
   "ssh.remove": "Remove host",
@@ -79,14 +77,10 @@ export const sshEn = {
   "ssh.root.local": "Local",
   "ssh.root.badge": "SSH · {{host}}",
   "ssh.root.location": "Location",
-  "ssh.root.sshHost": "SSH host",
-  "ssh.root.pickHost": "Choose a host",
-  "ssh.root.noHosts": "No SSH hosts yet — add one in Settings → SSH hosts.",
   "ssh.root.remotePath": "Remote path",
   "ssh.root.browsingRemote": "Browsing remote",
-  "ssh.root.attach": "Attach SSH root",
-  "ssh.root.count": "{{local}} local · {{ssh}} SSH",
-  "ssh.root.unknownHost": "unknown host",
+  "ssh.root.attach": "Attach remote root",
+  "ssh.root.count": "{{local}} local · {{remote}} remote",
   "ssh.workspace.local": "This machine",
 
   // Chat
@@ -104,18 +98,16 @@ export type SshKey = keyof typeof sshEn;
 type Dict = Record<SshKey, Message>;
 
 export const sshJa: Dict = {
-  "nav.ssh": "SSH ホスト",
-  "settings.ssh.desc": "SSH ワークスペースルートに使うリモートマシン。鍵は ssh-agent や ~/.ssh に置いたままです。",
+  "nav.ssh": "リモートホスト",
+  "settings.ssh.desc": "作業に使うほかのマシン。SSH で届くホストと、oort-node で接続したマシンです。",
 
-  "ssh.add": "ホストを追加",
+  "ssh.add": "SSH ホストを追加",
   "ssh.new": "新しい SSH ホスト",
   "ssh.import": "~/.ssh/config から読み込む",
   "ssh.import.title": "~/.ssh/config から読み込む",
   "ssh.import.desc": "Host エントリを選びます。エイリアスで接続するので、config の設定はすべてそのまま使われます。",
   "ssh.import.none": "~/.ssh/config にワイルドカード以外の Host エントリがありません。",
   "ssh.import.added": "追加済み",
-  "ssh.emptyTitle": "SSH ホストがありません",
-  "ssh.emptyHint": "ホストを追加すると、リモートのフォルダをプロジェクトやチャットのワークスペースルートとして使えます。",
   "ssh.saved": "SSH ホストを保存しました",
   "ssh.created": "SSH ホストを追加しました",
   "ssh.remove": "ホストを削除",
@@ -180,14 +172,10 @@ export const sshJa: Dict = {
   "ssh.root.local": "ローカル",
   "ssh.root.badge": "SSH · {{host}}",
   "ssh.root.location": "場所",
-  "ssh.root.sshHost": "SSH ホスト",
-  "ssh.root.pickHost": "ホストを選択",
-  "ssh.root.noHosts": "SSH ホストがありません。設定 → SSH ホストで追加してください。",
   "ssh.root.remotePath": "リモートパス",
   "ssh.root.browsingRemote": "リモートを参照中",
-  "ssh.root.attach": "SSH ルートを追加",
-  "ssh.root.count": "ローカル {{local}} · SSH {{ssh}}",
-  "ssh.root.unknownHost": "不明なホスト",
+  "ssh.root.attach": "リモートルートを追加",
+  "ssh.root.count": "ローカル {{local}} · リモート {{remote}}",
   "ssh.workspace.local": "このマシン",
 
   "ssh.chat.connected": "接続中",
@@ -201,18 +189,16 @@ export const sshJa: Dict = {
 };
 
 export const sshKo: Dict = {
-  "nav.ssh": "SSH 호스트",
-  "settings.ssh.desc": "SSH 작업 공간 루트로 쓰는 원격 머신. 키는 ssh-agent 나 ~/.ssh 에 그대로 둡니다.",
+  "nav.ssh": "원격 호스트",
+  "settings.ssh.desc": "작업에 쓰는 다른 머신: SSH로 접속하는 호스트와 oort-node로 연결된 머신.",
 
-  "ssh.add": "호스트 추가",
+  "ssh.add": "SSH 호스트 추가",
   "ssh.new": "새 SSH 호스트",
   "ssh.import": "~/.ssh/config 가져오기",
   "ssh.import.title": "~/.ssh/config 에서 가져오기",
   "ssh.import.desc": "Host 항목을 고르세요. 별칭으로 접속하므로 config 의 설정이 모두 그대로 적용됩니다.",
   "ssh.import.none": "~/.ssh/config 에 와일드카드가 아닌 Host 항목이 없습니다.",
   "ssh.import.added": "추가됨",
-  "ssh.emptyTitle": "SSH 호스트가 없습니다",
-  "ssh.emptyHint": "호스트를 추가하면 원격 폴더를 프로젝트와 채팅의 작업 공간 루트로 쓸 수 있습니다.",
   "ssh.saved": "SSH 호스트를 저장했습니다",
   "ssh.created": "SSH 호스트를 추가했습니다",
   "ssh.remove": "호스트 삭제",
@@ -277,14 +263,10 @@ export const sshKo: Dict = {
   "ssh.root.local": "로컬",
   "ssh.root.badge": "SSH · {{host}}",
   "ssh.root.location": "위치",
-  "ssh.root.sshHost": "SSH 호스트",
-  "ssh.root.pickHost": "호스트 선택",
-  "ssh.root.noHosts": "SSH 호스트가 없습니다. 설정 → SSH 호스트에서 추가하세요.",
   "ssh.root.remotePath": "원격 경로",
   "ssh.root.browsingRemote": "원격 탐색 중",
-  "ssh.root.attach": "SSH 루트 추가",
-  "ssh.root.count": "로컬 {{local}} · SSH {{ssh}}",
-  "ssh.root.unknownHost": "알 수 없는 호스트",
+  "ssh.root.attach": "원격 루트 추가",
+  "ssh.root.count": "로컬 {{local}} · 원격 {{remote}}",
   "ssh.workspace.local": "이 머신",
 
   "ssh.chat.connected": "연결됨",

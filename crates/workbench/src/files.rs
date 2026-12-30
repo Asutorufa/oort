@@ -131,7 +131,7 @@ pub async fn list_tree(ws: &Workbench, q: TreeQuery) -> Result<TreeResponse, Wor
         BTreeMap::new()
     };
 
-    let raw_entries: Vec<(String, bool, u64)> = match &target.ssh {
+    let raw_entries: Vec<(String, bool, u64)> = match &target.remote {
         Some(remote) => {
             let dir_arg = if rel_str.is_empty() { "." } else { &rel_str };
             remote
@@ -269,7 +269,7 @@ async fn read_raw_file(
     rel: &Path,
 ) -> Result<(Vec<u8>, u64, Option<u64>), WorkbenchError> {
     let rel_str = rel_to_unix(rel);
-    match &target.ssh {
+    match &target.remote {
         Some(remote) => {
             let (size, bytes) = remote
                 .read_bytes(&rel_str)
@@ -393,7 +393,7 @@ pub async fn read_file(
 
     // Background pre-warm any plugin LSP matching this local file so initial indexing runs
     // before the user triggers their first go-to-definition.
-    if target.ssh.is_none()
+    if !target.is_remote()
         && !truncated
         && let Ok((_, full_path)) = resolve_local_existing(&target.path, &rel)
     {
@@ -485,7 +485,7 @@ pub async fn write_file(
 
     let bytes = req.content.as_bytes();
     let new_etag = etag_hex(bytes);
-    let mtime_ms = match &target.ssh {
+    let mtime_ms = match &target.remote {
         Some(remote) => {
             remote
                 .write_bytes(&rel_str, bytes)
@@ -549,7 +549,7 @@ pub async fn create_file(
 
     let bytes = req.content.as_bytes();
     let etag = etag_hex(bytes);
-    match &target.ssh {
+    match &target.remote {
         Some(remote) => {
             if remote.read_bytes(&rel_str).await.is_ok() {
                 return Err(WorkbenchError::Conflict(format!(
@@ -611,7 +611,7 @@ pub async fn mkdir(ws: &Workbench, req: MkdirRequest) -> Result<OkPathResponse, 
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
 
-    match &target.ssh {
+    match &target.remote {
         Some(remote) => {
             remote
                 .mkdir(&rel_str)
@@ -655,7 +655,7 @@ pub async fn rename_entry(
     let from_str = rel_to_unix(&from_rel);
     let to_str = rel_to_unix(&to_rel);
 
-    match &target.ssh {
+    match &target.remote {
         Some(remote) => {
             remote
                 .rename_entry(&from_str, &to_str)
@@ -699,10 +699,15 @@ pub async fn copy_entry(
     let to_rel = validate_rel_path(&req.to, false)?;
     let to_str = rel_to_unix(&to_rel);
 
-    if target.ssh.is_some() {
-        return Err(WorkbenchError::BadRequest(
-            "copying entries is not supported on remote SSH workspaces yet".into(),
-        ));
+    if let Some(remote) = &target.remote {
+        remote
+            .copy_entry(&rel_to_unix(&from_rel), &to_str)
+            .await
+            .map_err(|e| WorkbenchError::BadRequest(e.to_string()))?;
+        return Ok(OkPathResponse {
+            ok: true,
+            path: to_str,
+        });
     }
 
     let (canon_root, src) = resolve_local_existing(&target.path, &from_rel)?;
@@ -723,7 +728,7 @@ pub async fn copy_entry(
         ));
     }
 
-    tokio::task::spawn_blocking(move || copy_path_recursive(&src, &dst))
+    tokio::task::spawn_blocking(move || oort_workspace_fs::copy_recursive(&src, &dst))
         .await
         .map_err(|e| WorkbenchError::Internal(e.to_string()))?
         .map_err(|e| WorkbenchError::Internal(e.to_string()))?;
@@ -733,30 +738,6 @@ pub async fn copy_entry(
         ok: true,
         path: to_str,
     })
-}
-
-fn copy_path_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(src)?;
-    if meta.file_type().is_symlink() {
-        return Ok(());
-    }
-    if meta.is_file() {
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(src, dst)?;
-        return Ok(());
-    }
-    if meta.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        for entry in std::fs::read_dir(src)? {
-            let entry = entry?;
-            let child_src = entry.path();
-            let child_dst = dst.join(entry.file_name());
-            copy_path_recursive(&child_src, &child_dst)?;
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -779,7 +760,7 @@ pub async fn delete_entry(
     let rel = validate_rel_path(&q.path, false)?;
     let rel_str = rel_to_unix(&rel);
 
-    match &target.ssh {
+    match &target.remote {
         Some(remote) => {
             remote
                 .delete_entry(&rel_str, q.recursive)

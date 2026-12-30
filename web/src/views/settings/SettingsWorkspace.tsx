@@ -25,7 +25,7 @@ import { ProjectsView } from "../ProjectsView";
 import { ProvidersView } from "../ProvidersView";
 import { SandboxView } from "../SandboxView";
 import { SkillsView } from "../SkillsView";
-import { SshHostsView } from "../SshHostsView";
+import { RemoteHostsView } from "../remote/RemoteHostsView";
 import { StickersView } from "../StickersView";
 import { WorktreesView } from "../WorktreesView";
 import { UsageView } from "../usage/UsageView";
@@ -143,7 +143,7 @@ function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView;
             {view === "usage" && <UsageView />}
             {view === "notifications" && <NotificationsView selected={id} />}
             {view === "projects" && <ProjectsView selected={id} />}
-            {view === "ssh" && <SshHostsView selected={id} />}
+            {view === "ssh" && <RemoteHostsView selected={id} />}
             {view === "stickers" && <StickersView selected={id} />}
             {view === "worktrees" && <WorktreesView />}
             {view === "models" && <ProvidersView selected={id} />}

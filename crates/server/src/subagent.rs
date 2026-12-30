@@ -292,6 +292,7 @@ pub async fn run_subagent(
             fork_point_seq: None,
             project_id: parent.lineage.project_id.clone(),
             workspace_ssh_host_id: parent.lineage.workspace_ssh_host_id.clone(),
+            remote_node_id: parent.lineage.remote_node_id.clone(),
             kind: parent.lineage.kind.clone(),
             trigger_mode: parent.lineage.trigger_mode.clone(),
             worktree: parent.lineage.worktree.clone(),

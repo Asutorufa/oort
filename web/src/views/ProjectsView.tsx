@@ -1,7 +1,6 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { errorText, presets, projects, PROJECTS_CHANGED, providers, ssh } from "../api";
-import { sshUri, type SshHost } from "../api/ssh";
+import { errorText, presets, projects, PROJECTS_CHANGED, providers } from "../api";
 import type { CreateProjectRootInput, Project, ProjectRoot } from "../api/types";
 import { FolderIcon, PlusIcon, ServerIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
@@ -13,7 +12,9 @@ import { ProjectKnowledgeCard, useProjectDocCount } from "../components/settings
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
+import { machineHint, machineLabel, useMachines } from "../hooks/useMachines";
 import { useResource } from "../hooks/useResource";
+import { placeOfRoot, rootPlace, type Place } from "../lib/place";
 import { useResetOn } from "../hooks/useResetOn";
 import { useViewport } from "../hooks/useViewport";
 import { useT } from "../i18n";
@@ -68,7 +69,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const list = useResource(projects.list);
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
-  const hostList = useResource(ssh.list);
+  const { machines, find: machineAt, uri: machineUri } = useMachines();
   const reloadList = list.reload;
 
   // Keep the list (and its order, #197) in sync with changes made elsewhere, e.g. sidebar reordering.
@@ -87,8 +88,8 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const [newAlias, setNewAlias] = useState("");
   const [newPath, setNewPath] = useState("");
   const [newReadOnly, setNewReadOnly] = useState(false);
-  /** The new root's SSH host (#100); `null` for a folder on this machine. */
-  const [newHost, setNewHost] = useState<string | null>(null);
+  /** The other machine the new root is on (#100, #322), when `newRemote`. */
+  const [newHost, setNewHost] = useState<Place>("");
   const [newRemote, setNewRemote] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +116,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     setNewPath("");
     setNewReadOnly(false);
     setNewRemote(false);
-    setNewHost(null);
+    setNewHost("");
     setError(null);
   });
 
@@ -189,36 +190,35 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     }
   };
 
-  const hosts = hostList.data ?? [];
-  const hostById = (id?: string | null): SshHost | undefined => (id ? hosts.find((h) => h.id === id) : undefined);
-  const hostName = (id?: string | null) => hostById(id)?.name ?? t("ssh.root.unknownHost");
-  const rootHost = newRemote ? newHost : null;
+  const rootHost = newRemote ? newHost : "";
   const resetNewRoot = () => {
     setAddingRoot(false);
     setNewAlias("");
     setNewPath("");
     setNewReadOnly(false);
     setNewRemote(false);
-    setNewHost(null);
+    setNewHost("");
   };
-  const pickHost = (id: string) => {
+  const pickHost = (id: Place) => {
     setNewHost(id);
-    // Start at the host's default folder.
-    const def = hostById(id)?.default_path;
+    // Start at the machine's default folder.
+    const def = machineAt(id)?.default_path;
     if (def && !newPath.trim()) setNewPath(def);
   };
 
-  type AnyRoot = Pick<CreateProjectRootInput, "path" | "read_only" | "ssh_host_id">;
-  const rootPath = (r: AnyRoot) => (r.ssh_host_id ? sshUri(hostName(r.ssh_host_id), r.path) : r.path);
-  const locationBadge = (r: AnyRoot) =>
-    r.ssh_host_id ? (
-      <span className={`ssh-badge ${r.read_only ? "warn" : ""}`} title={hostById(r.ssh_host_id)?.host}>
+  type AnyRoot = Pick<CreateProjectRootInput, "path" | "read_only" | "ssh_host_id" | "remote_node_id">;
+  const rootPath = (r: AnyRoot) => machineUri(placeOfRoot(r), r.path);
+  const locationBadge = (r: AnyRoot) => {
+    const place = placeOfRoot(r);
+    if (!place) return <span className="ssh-badge local">{t("ssh.root.local")}</span>;
+    const m = machineAt(place);
+    return (
+      <span className={`ssh-badge ${r.read_only ? "warn" : ""}`} title={m && machineHint(t, m)}>
         <ServerIcon size={11} />
-        {t("ssh.root.badge", { host: hostName(r.ssh_host_id) })}
+        {m ? machineLabel(t, m) : "?"}
       </span>
-    ) : (
-      <span className="ssh-badge local">{t("ssh.root.local")}</span>
     );
+  };
   const shownRoots: AnyRoot[] = current ? current.roots : draftRoots;
 
   const handleAddRoot = async () => {
@@ -233,7 +233,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           path,
           is_primary: current.roots.length === 0,
           read_only: newReadOnly,
-          ssh_host_id: rootHost,
+          ...rootPlace(rootHost),
         });
         await list.reload();
         resetNewRoot();
@@ -249,7 +249,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           path,
           is_primary: prev.length === 0,
           read_only: newReadOnly,
-          ssh_host_id: rootHost,
+          ...rootPlace(rootHost),
         },
       ]);
       resetNewRoot();
@@ -448,12 +448,12 @@ export function ProjectsView({ selected }: { selected: string | null }) {
             <div>
               <h2>
                 {t("projects.rootsTitle")}
-                {shownRoots.some((r) => r.ssh_host_id) && (
+                {shownRoots.some(placeOfRoot) && (
                   <span className="ssh-root-count">
                     {" · "}
                     {t("ssh.root.count", {
-                      local: shownRoots.filter((r) => !r.ssh_host_id).length,
-                      ssh: shownRoots.filter((r) => r.ssh_host_id).length,
+                      local: shownRoots.filter((r) => !placeOfRoot(r)).length,
+                      remote: shownRoots.filter(placeOfRoot).length,
                     })}
                   </span>
                 )}
@@ -474,37 +474,37 @@ export function ProjectsView({ selected }: { selected: string | null }) {
             <div className="proj-add-root-form">
               <div className="ssh-root-kind">
                 <Field label={t("ssh.root.location")}>
-                  <SegmentedControl<"local" | "ssh">
+                  <SegmentedControl<"local" | "remote">
                     size="sm"
                     ariaLabel={t("ssh.root.location")}
-                    value={newRemote ? "ssh" : "local"}
+                    value={newRemote ? "remote" : "local"}
                     onChange={(v) => {
-                      const remote = v === "ssh";
+                      const remote = v === "remote";
                       setNewRemote(remote);
                       setNewPath("");
-                      if (remote && !newHost && hosts.length > 0) pickHost(hosts[0].id);
+                      if (remote && !newHost && machines.length > 0) pickHost(machines[0].place);
                     }}
                     options={[
                       { value: "local", label: t("ssh.root.local") },
-                      { value: "ssh", label: t("ssh.root.sshHost") },
+                      { value: "remote", label: t("node.root.remote") },
                     ]}
                   />
                 </Field>
                 {newRemote && (
-                  <Field label={t("ssh.root.sshHost")}>
-                    {hosts.length === 0 ? (
-                      <span className="muted">{t("ssh.root.noHosts")}</span>
+                  <Field label={t("node.root.remote")}>
+                    {machines.length === 0 ? (
+                      <span className="muted">{t("node.root.none")}</span>
                     ) : (
                       <Select
-                        value={newHost}
-                        placeholder={t("ssh.root.pickHost")}
-                        ariaLabel={t("ssh.root.sshHost")}
+                        value={newHost || null}
+                        placeholder={t("node.root.pick")}
+                        ariaLabel={t("node.root.remote")}
                         icon={<ServerIcon size={13} />}
                         onChange={(v) => {
                           setNewPath("");
                           pickHost(v);
                         }}
-                        options={hosts.map((h) => ({ value: h.id, label: h.name, description: h.host }))}
+                        options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
                       />
                     )}
                   </Field>
@@ -525,15 +525,14 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                     newRemote && newHost ? (
                       <span className="ssh-browse-note">
                         <ServerIcon size={11} />
-                        {t("ssh.root.browsingRemote")} · {sshUri(hostName(newHost), newPath.trim() || "~")}
+                        {t("ssh.root.browsingRemote")} · {machineUri(newHost, newPath.trim() || "~")}
                       </span>
                     ) : undefined
                   }
                 >
                   <WorkspacePathPicker
-                    key={rootHost ?? "local"}
-                    sshHostId={rootHost}
-                    sshHostName={rootHost ? hostName(rootHost) : undefined}
+                    key={rootHost || "local"}
+                    machine={machineAt(rootHost)}
                     value={newPath}
                     onChange={(v) => {
                       setNewPath(v);
@@ -636,7 +635,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                             ? t("projects.rootRwShort").toUpperCase()
                             : t("projects.rootReadWrite")}
                       </button>
-                      {!root.ssh_host_id && (() => {
+                      {!placeOfRoot(root) && (() => {
                         const instOn =
                           root.instructions_enabled ??
                           (!root.read_only || Boolean(current.load_from_read_only_roots));

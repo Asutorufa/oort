@@ -7,9 +7,14 @@ export interface WorkbenchRootInfo {
   is_primary: boolean;
   read_only: boolean;
   ssh_host?: string;
+  remote_node?: string;
   is_git_repo: boolean;
   branch?: string;
 }
+
+/** `ssh://gpu`, `node://laptop`: the machine a root is on; `null` for this one. */
+export const remoteRoot = (r: Pick<WorkbenchRootInfo, "ssh_host" | "remote_node">): string | null =>
+  r.ssh_host ? `ssh://${r.ssh_host}` : r.remote_node ? `node://${r.remote_node}` : null;
 
 export interface TreeEntry {
   name: string;

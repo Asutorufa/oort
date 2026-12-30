@@ -1,19 +1,16 @@
 use std::collections::VecDeque;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use globset::{GlobBuilder, GlobMatcher};
-use ignore::WalkBuilder;
 use oort_agent::{ToolContext, ToolError, ToolOutput};
+use oort_workspace_fs::{self as fs, display_rel, kill_group};
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::builtin::MAX_RAW_OUTPUT_BYTES;
 use crate::builtin::workspace::{
     MAX_FILE_INDEX_BYTES, replace_exact, resolve_existing, resolve_for_write, summary,
 };
@@ -46,56 +43,13 @@ impl LocalWorkspaceBackend {
     }
 }
 
-pub(crate) fn glob_matcher(pattern: &str) -> Result<GlobMatcher, ToolError> {
-    let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
-    if pattern.starts_with('/') || pattern.split('/').any(|s| s == "..") {
-        return Err(ToolError::InvalidArguments(format!(
-            "glob `{pattern}` must be relative and may not contain `..`"
-        )));
-    }
-    GlobBuilder::new(pattern)
-        .literal_separator(true)
-        .build()
-        .map(|g| g.compile_matcher())
-        .map_err(|e| ToolError::InvalidArguments(format!("invalid glob: {e}")))
-}
-
-fn start_dir(root: &Path, rel: Option<&str>) -> Result<PathBuf, ToolError> {
-    let rel = rel.filter(|s| !s.trim().is_empty()).unwrap_or(".");
-    let start = resolve_existing(root, rel)?;
-    let inside = start.strip_prefix(root).unwrap_or(&start);
-    if inside.components().any(|c| c.as_os_str() == ".git") {
-        return Err(ToolError::InvalidArguments(format!(
-            "{rel}: .git is not searched"
-        )));
-    }
-    Ok(start)
-}
-
-fn walk(start: &Path) -> impl Iterator<Item = PathBuf> {
-    let in_repo = start.ancestors().any(|d| d.join(".git").exists());
-    WalkBuilder::new(start)
-        .hidden(false)
-        .follow_links(false)
-        .require_git(in_repo)
-        .filter_entry(|e| e.file_name() != ".git")
-        .sort_by_file_name(|a, b| a.cmp(b))
-        .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(ignore::DirEntry::into_path)
-}
-
-fn display_rel(root: &Path, path: &Path, prefix: Option<&str>) -> String {
-    let rel = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/");
-    match prefix.filter(|p| !p.is_empty()) {
-        Some(p) => format!("{p}/{rel}"),
-        None => rel,
-    }
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, fs::FsError> + Send + 'static,
+) -> Result<T, ToolError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ToolError::Failed(e.to_string()))?
+        .map_err(fs_error)
 }
 
 pub(crate) struct Capture {
@@ -136,86 +90,6 @@ impl Capture {
         }
         self.head.extend(self.tail);
         String::from_utf8_lossy(&self.head).into_owned()
-    }
-}
-
-fn kill_group(pid: Option<u32>) {
-    #[cfg(unix)]
-    if let Some(pid) = pid {
-        // SAFETY: plain syscall; the group was created for this child (`process_group(0)`).
-        unsafe {
-            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
-}
-
-struct SearchAcc {
-    re: regex::Regex,
-    context: usize,
-    max: usize,
-    out: String,
-    matches: usize,
-    more: bool,
-    partial: usize,
-}
-
-impl SearchAcc {
-    fn file(&mut self, path: &Path, name: &str) -> std::io::Result<bool> {
-        let mut open = std::fs::File::options();
-        open.read(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NOFOLLOW);
-        let file = open.open(path)?;
-        let mut buf = Vec::new();
-        file.take(MAX_FILE_INDEX_BYTES + 1).read_to_end(&mut buf)?;
-        if buf.iter().take(8192).any(|b| *b == 0) {
-            return Ok(false);
-        }
-        if buf.len() as u64 > MAX_FILE_INDEX_BYTES {
-            buf.truncate(MAX_FILE_INDEX_BYTES as usize);
-            self.partial += 1;
-        }
-        let text = String::from_utf8_lossy(&buf);
-        let lines: Vec<&str> = text.lines().collect();
-
-        let mut hits = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
-            if !self.re.is_match(line) {
-                continue;
-            }
-            if self.matches >= self.max {
-                self.more = true;
-                break;
-            }
-            self.matches += 1;
-            hits.push(i);
-        }
-
-        let mut next = 0;
-        for (n, &hit) in hits.iter().enumerate() {
-            let from = hit.saturating_sub(self.context).max(next);
-            let to = (hit + self.context + 1).min(lines.len());
-            if self.context > 0 && !self.out.is_empty() && (n == 0 || from > next) {
-                self.out.push_str("--\n");
-            }
-            for (i, line) in lines.iter().enumerate().take(to).skip(from) {
-                if self.out.len() >= MAX_RAW_OUTPUT_BYTES {
-                    self.more = true;
-                    return Ok(true);
-                }
-                let sep = if hits.binary_search(&i).is_ok() {
-                    ':'
-                } else {
-                    '-'
-                };
-                self.out
-                    .push_str(&format!("{name}{sep}{}{sep} {line}\n", i + 1));
-            }
-            next = next.max(to);
-        }
-        Ok(true)
     }
 }
 
@@ -415,29 +289,10 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         cancel: CancellationToken,
     ) -> Result<Vec<String>, ToolError> {
         let root = self.root.clone();
-        let matcher = glob_matcher(pattern)?;
-        let start = start_dir(&root, path)?;
-        if !start.is_dir() {
-            return Err(ToolError::InvalidArguments(
-                "`path` must be a directory".into(),
-            ));
-        }
-        let prefix = prefix.map(str::to_string);
-        tokio::task::spawn_blocking(move || {
-            let mut found = Vec::new();
-            for p in walk(&start) {
-                if cancel.is_cancelled() {
-                    return Err(ToolError::Cancelled);
-                }
-                if p.strip_prefix(&start).is_ok_and(|r| matcher.is_match(r)) {
-                    found.push(display_rel(&root, &p, prefix.as_deref()));
-                }
-            }
-            found.sort();
-            Ok(found)
-        })
-        .await
-        .map_err(|e| ToolError::Failed(e.to_string()))?
+        let pattern = pattern.to_string();
+        let (path, prefix) = (path.map(str::to_string), prefix.map(str::to_string));
+        blocking(move || fs::glob(&root, &pattern, path.as_deref(), prefix.as_deref(), &cancel))
+            .await
     }
 
     async fn grep(
@@ -447,73 +302,8 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         cancel: CancellationToken,
     ) -> Result<GrepResult, ToolError> {
         let root = self.root.clone();
-        let source = if req.literal {
-            regex::escape(&req.pattern)
-        } else {
-            req.pattern.clone()
-        };
-        let re = regex::RegexBuilder::new(&source)
-            .case_insensitive(!req.case_sensitive)
-            .build()
-            .map_err(|e| {
-                ToolError::InvalidArguments(format!("invalid regex `{}`: {e}", req.pattern))
-            })?;
-        let by_name = req.include.as_deref().is_some_and(|g| !g.contains('/'));
-        let include = req.include.as_deref().map(glob_matcher).transpose()?;
-        let start = start_dir(&root, req.path.as_deref())?;
         let prefix = prefix.map(str::to_string);
-        let mut search = SearchAcc {
-            re,
-            context: req.context_lines,
-            max: req.max_matches,
-            out: String::new(),
-            matches: 0,
-            more: false,
-            partial: 0,
-        };
-        tokio::task::spawn_blocking(move || {
-            let single = start.is_file();
-            let base = match start.parent() {
-                Some(parent) if single => parent,
-                _ => start.as_path(),
-            };
-            for path in walk(&start) {
-                if cancel.is_cancelled() {
-                    return Err(ToolError::Cancelled);
-                }
-                if let Some(m) = &include {
-                    let target = if by_name {
-                        path.file_name().map(Path::new)
-                    } else {
-                        path.strip_prefix(base).ok()
-                    };
-                    if !target.is_some_and(|t| m.is_match(t)) {
-                        continue;
-                    }
-                }
-                let name = display_rel(&root, &path, prefix.as_deref());
-                match search.file(&path, &name) {
-                    Ok(false) if single => {
-                        return Err(ToolError::Failed(format!(
-                            "{name} looks like a binary file"
-                        )));
-                    }
-                    Err(e) if single => return Err(ToolError::Failed(format!("{name}: {e}"))),
-                    _ => {}
-                }
-                if search.more {
-                    break;
-                }
-            }
-            Ok(GrepResult {
-                output: search.out,
-                matches: search.matches,
-                more: search.more,
-                partial: search.partial,
-            })
-        })
-        .await
-        .map_err(|e| ToolError::Failed(e.to_string()))?
+        blocking(move || fs::grep(&root, &req, prefix.as_deref(), &cancel)).await
     }
 
     async fn run_command(

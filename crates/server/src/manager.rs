@@ -46,6 +46,7 @@ mod run;
 #[cfg(test)]
 mod tests;
 mod view;
+mod workspace;
 pub use acp::{ACP_PROVIDER, DisconnectAcpRequest, ImportAcpSession};
 pub use handoff::HandoffSeed;
 pub use private::Limits as PrivateLimits;
@@ -225,44 +226,11 @@ impl SessionManager {
                 .set_organization(id, req.pinned, req.archived)
                 .await?;
         }
-        if req.workspace_root.is_some() || req.workspace_ssh_host_id.is_some() {
-            let lineage = self.store.load_state(id).await?.meta.lineage;
-            let host = match &req.workspace_ssh_host_id {
-                Some(h) => Some(h.trim().to_string()).filter(|h| !h.is_empty()),
-                None => lineage.workspace_ssh_host_id.clone(),
-            };
-            let root = req
-                .workspace_root
-                .clone()
-                .or_else(|| lineage.workspace_root.clone())
-                .unwrap_or_default();
-            let trimmed = root.trim();
-            if host != lineage.workspace_ssh_host_id {
-                private::reject_private(id, "moving to another host")?;
-            }
-            let normalized = match (&host, trimmed.is_empty()) {
-                (_, true) => None,
-                (Some(h), false) => {
-                    self.registry.ssh_target(h).await?;
-                    Some(remote_workspace_path(trimmed)?)
-                }
-                (None, false) => Some(canonical_workspace(trimmed)?),
-            };
-            self.store
-                .set_workspace_root(id, normalized.as_deref())
-                .await?;
-            let new_host = normalized.as_ref().and(host.as_deref());
-            if !oort_agent::is_private_session(id) {
-                self.registry
-                    .ssh_hosts
-                    .set_session_ssh_host(id, new_host)
-                    .await?;
-            }
-            // MCP `roots/list` only ever carries local directories.
-            self.registry
-                .pool
-                .set_workspace_root(normalized.as_deref().filter(|_| host.is_none()))
-                .await;
+        if req.workspace_root.is_some()
+            || req.workspace_ssh_host_id.is_some()
+            || req.remote_node_id.is_some()
+        {
+            self.change_workspace(id, &req).await?;
         }
         let meta = self.store.load_state(id).await?.meta;
         self.hub(id).await.publish(|seq| Envelope::SessionUpdated {

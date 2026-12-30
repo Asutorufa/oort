@@ -54,7 +54,7 @@ const CASUAL_TITLE = new RegExp(`^(?:(?:${CASUAL_WORDS.join("|")})(?:[\\s\\d\\p{
  * list offers to select and delete these together.
  */
 export function isCasual(c: MissionSessionCard): boolean {
-  if (c.pinned || c.goal || c.workspace?.kind === "worktree" || c.workspace?.kind === "ssh") return false;
+  if (c.pinned || c.goal || c.workspace?.kind === "worktree" || c.workspace?.kind === "ssh" || c.workspace?.kind === "node") return false;
   if ((c.diff_summary?.files ?? 0) > 0) return false;
   const title = c.title.trim();
   return title.length > 0 && title.length <= 40 && CASUAL_TITLE.test(title);
@@ -64,11 +64,11 @@ export function inScope(c: MissionSessionCard, scope: Scope): boolean {
   return scope === "all" || isCasual(c) === (scope === "casual");
 }
 
-/** Where a session works: its project and `local` / branch / SSH host; `null` when it has neither. */
+/** Where a session works: its project and `local` / branch / remote machine; `null` when it has neither. */
 export function placeOf(c: MissionSessionCard, projectName?: string): { project?: string; place?: string } | null {
   const w = c.workspace;
   const project = projectName || (w?.kind === "local" ? w.label : undefined) || undefined;
-  const place = !w ? undefined : w.kind === "worktree" ? w.branch || w.label : w.kind === "ssh" ? `ssh: ${w.label}` : "local";
+  const place = !w ? undefined : w.kind === "worktree" ? w.branch || w.label : w.kind === "ssh" || w.kind === "node" ? `${w.kind}: ${w.label}` : "local";
   return project || place ? { project, place: place || undefined } : null;
 }
 

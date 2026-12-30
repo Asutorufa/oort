@@ -63,7 +63,7 @@ impl Workbench {
     /// Files below a local `root` changed through oort: running language servers hear about it
     /// before they answer again.
     pub(crate) async fn files_changed(&self, root: &NamedLocalRoot) {
-        if root.ssh.is_none()
+        if !root.is_remote()
             && let Ok(canon) = root.path.canonicalize()
         {
             self.lsp.files_changed(&canon).await;
@@ -82,6 +82,8 @@ pub struct WorkbenchRootInfo {
     pub read_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_node: Option<String>,
     pub is_git_repo: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -127,6 +129,7 @@ pub async fn list_roots(ws: &Workbench) -> WorkbenchRootsResponse {
             is_primary: r.is_primary,
             read_only: r.read_only,
             ssh_host: r.ssh_host(),
+            remote_node: r.remote_node(),
             is_git_repo: is_git,
             branch,
         }
@@ -312,8 +315,8 @@ pub(crate) async fn git_for(
     stdin: Option<&[u8]>,
     timeout: Duration,
 ) -> Option<std::process::Output> {
-    match &root.ssh {
-        Some(remote) => remote.git_with_stdin(args, stdin).await,
+    match &root.remote {
+        Some(remote) => remote.git(args, stdin, timeout).await,
         None => run_local_git(&root.path, args, stdin, timeout).await,
     }
 }

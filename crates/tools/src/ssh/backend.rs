@@ -10,9 +10,9 @@ use crate::builtin::MAX_RAW_OUTPUT_BYTES;
 use crate::builtin::workspace::{MAX_FILE_INDEX_BYTES, summary};
 use crate::sandboxing::PreparedSandbox;
 use crate::workspace_backend::{
-    GrepRequest, GrepResult, PlannedFileChange, TextEdit, WorkspaceBackend, command_output,
-    compute_edit, compute_write, format_read, format_search_in_file, glob_matcher, grab,
-    spawn_readers,
+    GrepRequest, GrepResult, PlannedFileChange, RemoteHost, TextEdit, WorkspaceBackend,
+    command_output, compute_edit, compute_write, format_read, format_search_in_file, fs_error,
+    grab, spawn_readers,
 };
 
 // ----- the workspace backend -----------------------------------------------------------------
@@ -304,12 +304,8 @@ impl WorkspaceBackend for SshWorkspaceBackend {
         None
     }
 
-    fn is_remote(&self) -> bool {
-        true
-    }
-
-    fn remote_host(&self) -> Option<String> {
-        Some(self.target.name.clone())
+    fn remote_host(&self) -> Option<RemoteHost> {
+        Some(RemoteHost::Ssh(self.target.name.clone()))
     }
 
     fn read_only(&self) -> bool {
@@ -437,7 +433,7 @@ impl WorkspaceBackend for SshWorkspaceBackend {
         prefix: Option<&str>,
         cancel: CancellationToken,
     ) -> Result<Vec<String>, ToolError> {
-        let matcher = glob_matcher(pattern)?;
+        let matcher = oort_workspace_fs::glob_matcher(pattern).map_err(fs_error)?;
         let start = Self::check_rel(path.unwrap_or("."))?;
         let files = tokio::select! {
             f = self.list_files(&start, MAX_LISTED_FILES) => f?,

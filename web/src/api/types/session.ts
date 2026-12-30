@@ -383,6 +383,8 @@ export interface CreateSessionRequest {
   workspace_root?: string;
   /** `workspace_root` is a path on this SSH host (#100). */
   workspace_ssh_host_id?: string | null;
+  /** `workspace_root` is a path on this remote node (#322). */
+  remote_node_id?: string | null;
   project_id?: string | null;
   /** `"worktree"` isolates the session in its own Git worktree and branch (#106). */
   isolation?: "worktree" | "none";
@@ -449,7 +451,7 @@ export type ApprovalPreview =
       commands: { section: string; command: string; note: string; status: "added" | "changed" | "unchanged" }[];
       files: { path: string; status: "added" | "modified"; lines: number; old: string | null; new: string }[];
     }
-  | { kind: "diff"; path: string; created: boolean; diff: string; ssh_host?: string | null; root_display?: string | null }
+  | { kind: "diff"; path: string; created: boolean; diff: string; ssh_host?: string | null; remote_node?: string | null; root_display?: string | null }
   | {
       kind: "command";
       command: string;
@@ -460,6 +462,8 @@ export type ApprovalPreview =
       root?: string | null;
       /** The command runs on this SSH host (#100); `cwd` is then `ssh://host/path`. */
       ssh_host?: string | null;
+      /** The command runs on this remote node (#322). */
+      remote_node?: string | null;
       /** How the command would run under the OS sandbox (#103). */
       sandbox?: { sandboxed: boolean; enabled: boolean; driver: string; network: "offline" | "network" | "domains" | "unsandboxed"; domains?: string[]; reason?: string };
     }
@@ -491,7 +495,7 @@ export type ApprovalPreview =
       updated_at: number | null;
     }
   | { kind: "mcp_server"; name: string; transport: string; url: string | null; command: string | null; args: string[]; env: Record<string, string>; headers: Record<string, string> }
-  | { kind: "error"; error: string; path?: string; ssh_host?: string | null; root_display?: string | null }
+  | { kind: "error"; error: string; path?: string; ssh_host?: string | null; remote_node?: string | null; root_display?: string | null }
   | { kind: "acp" }
   /** A `propose_plan` call (#201): its version, and the one the user sent back. */
   | ({ kind?: undefined } & import("../../lib/plan").PlanPreview);

@@ -72,8 +72,11 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
 - [`crates/reviewer`](../../crates/reviewer) (`oort-reviewer`): The model reviewer of tool calls and the local ONNX classifier (feature `local-reviewer`, turned on by the server feature of the same name)
 - [`crates/approval-rules`](../../crates/approval-rules) (`oort-approval-rules`): Deterministic approval rules: matching commands, paths and hosts
 - [`crates/widgets`](../../crates/widgets) (`oort-widgets`): The `render_widget` contracts: schemas, validation and the prompt section
-- [`crates/terminal`](../../crates/terminal) (`oort-terminal`): PTY terminals, local and over SSH, with scrollback and attach
+- [`crates/terminal`](../../crates/terminal) (`oort-terminal`): PTY terminals, local, over SSH and on remote nodes, with scrollback and attach
 - [`crates/workbench`](../../crates/workbench) (`oort-workbench`): What the workspace pane does: file edits, search, git and language servers over a session's folders
+- [`crates/node-proto`](../../crates/node-proto) (`oort-node-proto`): Protocol between the server and a remote node (#322) and the server's side of it
+- [`crates/node`](../../crates/node) (`oort-node`): The program that runs on a remote node and dials the server (see [Remote nodes](remote-nodes.md)); it depends on neither the server nor its database
+- [`crates/workspace-fs`](../../crates/workspace-fs) (`oort-workspace-fs`): File operations, glob and grep in pure Rust, used by the workspace tools and by `oort-node`
 - [`crates/share`](../../crates/share) (`oort-share`): What can leave Oort and how (#305): sanitizing (credentials, paths), snapshots of conversations and canvases, standalone HTML and Markdown, the versioned `.oort-share.json` schema and the PNG cards that carry it. Pure: the server reads the data, the browser draws the pictures
 - [`crates/stickers`](../../crates/stickers) (`oort-stickers`): Sticker catalog, packs (the built-in one included), markers, tagging, Telegram import and the sticker tools
 - [`crates/proactive`](../../crates/proactive) (`oort-proactive`): When a bot may write to a chat first (#293): limits, quiet hours and backing off
@@ -85,7 +88,7 @@ These crates have their own error type, which `crates/server/src/api/error.rs` t
 - [`crates/sandbox`](../../crates/sandbox) (`oort-sandbox`): OS-level isolation for shell commands by command transformation: a `SandboxDriver` rewrites a `CommandSpec` to run inside the platform's sandbox (Settings → Sandbox shows each driver's probe)
 - [`crates/tray`](../../crates/tray) (`oort-tray`): the native system tray (`--tray`, Settings → Desktop & tray)
 - [`crates/acp`](../../crates/acp) (`oort-acp`): Agent Client Protocol v1 client (JSON-RPC 2.0) for external coding agents:
-  - Transports: local process (stdio, process group killed on drop), SSH stdio (`ssh … -- host cmd`), WebSocket and Streamable HTTP (`acp-session-id`, JSON or SSE replies)
+  - Transports: local process (stdio, process group killed on drop), SSH stdio (`ssh … -- host cmd`), stdio on a remote node, WebSocket and Streamable HTTP (`acp-session-id`, JSON or SSE replies)
   - `initialize` / `session/new` / `session/load` / `session/prompt` / `session/cancel` / `session/set_mode`; `session/update` notifications and `session/request_permission` requests surface as `AcpEvent`s
   - `oort-acp-mock`: a scripted agent used by the tests
 - [`crates/codex-app-server`](../../crates/codex-app-server) (`oort-codex-app-server`): wire client for OpenAI Codex's native `codex app-server` protocol (newline-delimited JSON-RPC over stdio, #176): typed requests, notifications and server requests (`protocol/`), overload retry, and `oort-codex-app-server-mock` for the tests
@@ -139,6 +142,7 @@ for; this table is a map, not a substitute for those comments.
 | `share/` | Sharing (#305): snapshots and files (`mod.rs`), bots, presets and templates (`bundles.rs`), pictures from other sites (`pictures.rs`), the import preview (`import.rs`), `/api/shares` and the public `/s/{token}` pages (`links.rs`) |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
 | `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal_api.rs` | HTTP/HTTPS listener, certificates, the web UI, the tray and the endpoints of PTY terminals |
+| `nodes/` | Remote nodes (#322): their connections, the endpoint they dial and their REST API |
 | `projects_api.rs`, `worktree_api.rs`, `workspace_wb.rs`, `workspace_obs.rs`, `fs_api.rs`, `ssh_api.rs`, `sandbox_api.rs` | Projects, worktrees, workspace views, folder browsing, SSH hosts and the sandbox settings |
 
 ## From a message to the screen
@@ -212,6 +216,7 @@ Markdown export does not.
 | `0073_session_notices` | `session_notices` |
 | `0076_shared_snapshots` | `shared_snapshots` (#305); triggers keep the content and token of a link fixed and a revoked one revoked |
 | `0083_session_reply_peers` | `session_reply_peers` (#320): who a session may answer outside its project |
+| `0084_remote_nodes` | `remote_nodes`, `node_enrollments`; `remote_node_id` on `sessions` and `project_roots` (#322) |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

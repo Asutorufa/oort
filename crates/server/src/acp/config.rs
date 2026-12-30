@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oort_acp::protocol::{EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerStdio};
-use oort_acp::{ProcessSpec, RemoteSpec, TransportSpec, interpolate, is_reference};
+use oort_acp::{ProcessSpec, RemoteSpec, StdioSpec, TransportSpec, interpolate, is_reference};
 use oort_agent::{McpAuth, McpTransportKind};
 use oort_storage::acp::{AcpAgentInput, AcpAgentRecord, AcpTransport, ForwardMcp};
 
@@ -55,15 +55,39 @@ fn remote_command(
 /// Where the agent works: the session's directory, else the agent's `cwd_override`.
 pub fn working_dir(rec: &AcpAgentRecord, session_cwd: Option<&str>) -> Option<String> {
     let fallback = match &rec.transport {
-        AcpTransport::Stdio { cwd_override, .. } | AcpTransport::Ssh { cwd_override, .. } => {
-            cwd_override.clone()
-        }
+        AcpTransport::Stdio { cwd_override, .. }
+        | AcpTransport::Ssh { cwd_override, .. }
+        | AcpTransport::Node { cwd_override, .. } => cwd_override.clone(),
         _ => None,
     };
     session_cwd
         .map(str::to_string)
         .or(fallback)
         .filter(|s| !s.trim().is_empty())
+}
+
+/// [`working_dir`], or some directory that exists on the agent's machine.
+pub async fn start_dir(
+    registry: &Registry,
+    rec: &AcpAgentRecord,
+    session_cwd: Option<&str>,
+) -> String {
+    if let Some(d) = working_dir(rec, session_cwd) {
+        return d;
+    }
+    let dir = match &rec.transport {
+        AcpTransport::Node { remote_node_id, .. } => {
+            let node = registry.nodes.store().get_remote_node(remote_node_id).await;
+            node.ok().and_then(|n| {
+                let first = n.about.declared_roots.into_iter().next();
+                n.about.default_path.or(first)
+            })
+        }
+        _ => std::env::current_dir()
+            .ok()
+            .map(|p| p.display().to_string()),
+    };
+    dir.unwrap_or_else(|| "/".into())
 }
 
 /// The transport for `rec`, run in `cwd`.
@@ -129,6 +153,22 @@ pub async fn transport_spec(
                 ..Default::default()
             })
         }
+        AcpTransport::Node {
+            remote_node_id,
+            command,
+            args,
+            env,
+            ..
+        } => TransportSpec::Node(StdioSpec {
+            node: registry.nodes.get(remote_node_id).await?,
+            cwd: match cwd {
+                Some(d) => d.to_string(),
+                None => start_dir(registry, rec, None).await,
+            },
+            command: expand(command),
+            args: args.iter().map(|a| expand(a)).collect(),
+            env: expand_map(env),
+        }),
         AcpTransport::Http {
             url,
             headers,
@@ -209,11 +249,27 @@ fn sandboxed(
 /// Oort does not hand its tokens to other programs.
 /// The `mcp-relay` binary, when `rec` runs as a local process that can start it. Remote
 /// agents (SSH, WebSocket, HTTP) would look for it on their own machine, so they get none.
-/// What Oort offers the agent in `initialize` (`terminal/*`, `fs/*`).
+/// What Oort offers the agent in `initialize` (`terminal/*`, `fs/*`). An agent on a remote node
+/// uses its own: Oort's would act on the server's machine.
 pub fn offer(rec: &AcpAgentRecord) -> oort_acp::ClientOffer {
+    let here = !matches!(rec.transport, AcpTransport::Node { .. });
     oort_acp::ClientOffer {
-        terminal: rec.options.delegate_terminal,
-        fs: rec.options.delegate_fs,
+        terminal: here && rec.options.delegate_terminal,
+        fs: here && rec.options.delegate_fs,
+    }
+}
+
+/// Oort's address as the agent reaches it, for the internal MCP bridge.
+pub fn bridge_base(registry: &Registry, rec: &AcpAgentRecord) -> String {
+    if let AcpTransport::Node { remote_node_id, .. } = &rec.transport
+        && let Some(conn) = registry.nodes.connection(remote_node_id)
+    {
+        return conn.info.server_url.clone();
+    }
+    // An SSH agent with a reverse tunnel reaches Oort through its own loopback.
+    match reverse_port(registry, rec) {
+        Some(port) => format!("http://127.0.0.1:{port}"),
+        None => registry.loopback_url.clone(),
     }
 }
 
@@ -363,9 +419,9 @@ fn mask_map(map: &BTreeMap<String, String>, all: bool) -> BTreeMap<String, Strin
 
 pub fn masked(mut rec: AcpAgentRecord) -> AcpAgentRecord {
     match &mut rec.transport {
-        AcpTransport::Stdio { env, .. } | AcpTransport::Ssh { env, .. } => {
-            *env = mask_map(env, false);
-        }
+        AcpTransport::Stdio { env, .. }
+        | AcpTransport::Ssh { env, .. }
+        | AcpTransport::Node { env, .. } => *env = mask_map(env, false),
         AcpTransport::Http { headers, .. } | AcpTransport::Ws { headers, .. } => {
             *headers = mask_map(headers, true);
         }
@@ -388,21 +444,27 @@ fn merge_map(
         .collect()
 }
 
+/// The values of a transport that can be secret, by the kind of place they go to.
+fn secrets(t: &AcpTransport) -> (bool, &BTreeMap<String, String>) {
+    match t {
+        AcpTransport::Stdio { env, .. }
+        | AcpTransport::Ssh { env, .. }
+        | AcpTransport::Node { env, .. } => (true, env),
+        AcpTransport::Http { headers, .. } | AcpTransport::Ws { headers, .. } => (false, headers),
+    }
+}
+
 pub fn merge_secrets(current: &AcpAgentRecord, mut input: AcpAgentInput) -> AcpAgentInput {
-    match (&current.transport, &mut input.transport) {
-        (AcpTransport::Stdio { env: old, .. }, AcpTransport::Stdio { env: new, .. })
-        | (AcpTransport::Ssh { env: old, .. }, AcpTransport::Ssh { env: new, .. })
-        | (AcpTransport::Stdio { env: old, .. }, AcpTransport::Ssh { env: new, .. })
-        | (AcpTransport::Ssh { env: old, .. }, AcpTransport::Stdio { env: new, .. }) => {
-            *new = merge_map(old, new);
-        }
-        (AcpTransport::Http { headers: old, .. }, AcpTransport::Http { headers: new, .. })
-        | (AcpTransport::Ws { headers: old, .. }, AcpTransport::Ws { headers: new, .. })
-        | (AcpTransport::Http { headers: old, .. }, AcpTransport::Ws { headers: new, .. })
-        | (AcpTransport::Ws { headers: old, .. }, AcpTransport::Http { headers: new, .. }) => {
-            *new = merge_map(old, new);
-        }
-        _ => {}
+    let (old, new) = (secrets(&current.transport), secrets(&input.transport));
+    if old.0 != new.0 {
+        return input;
+    }
+    let merged = merge_map(old.1, new.1);
+    match &mut input.transport {
+        AcpTransport::Stdio { env, .. }
+        | AcpTransport::Ssh { env, .. }
+        | AcpTransport::Node { env, .. } => *env = merged,
+        AcpTransport::Http { headers, .. } | AcpTransport::Ws { headers, .. } => *headers = merged,
     }
     input
 }
@@ -428,7 +490,9 @@ pub fn clean(mut input: AcpAgentInput) -> Result<AcpAgentInput, ApiError> {
         Ok(())
     };
     match &mut input.transport {
-        AcpTransport::Stdio { command, .. } | AcpTransport::Ssh { command, .. } => {
+        AcpTransport::Stdio { command, .. }
+        | AcpTransport::Ssh { command, .. }
+        | AcpTransport::Node { command, .. } => {
             *command = command.trim().to_string();
             if command.is_empty() {
                 return Err(ApiError::BadRequest("command must not be empty".into()));
@@ -447,6 +511,13 @@ pub fn clean(mut input: AcpAgentInput) -> Result<AcpAgentInput, ApiError> {
         && ssh_host_id.trim().is_empty()
     {
         return Err(ApiError::BadRequest("ssh_host_id must not be empty".into()));
+    }
+    if let AcpTransport::Node { remote_node_id, .. } = &input.transport
+        && remote_node_id.trim().is_empty()
+    {
+        return Err(ApiError::BadRequest(
+            "remote_node_id must not be empty".into(),
+        ));
     }
     let o = &mut input.options;
     o.startup_timeout_secs = o.startup_timeout_secs.clamp(1, 600);

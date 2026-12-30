@@ -180,6 +180,16 @@ async fn add_references(db: &SqliteSessionStore, meta: &NewSession) -> Result<()
         .await
         .map_err(classify)?;
     }
+    if let Some(id) = &meta.lineage.remote_node_id {
+        sqlx::query(
+            "INSERT OR IGNORE INTO remote_nodes (id, name, created_at, updated_at) \
+             VALUES (?1, ?1, '', '')",
+        )
+        .bind(id)
+        .execute(db.pool())
+        .await
+        .map_err(classify)?;
+    }
     Ok(())
 }
 

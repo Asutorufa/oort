@@ -16,8 +16,8 @@ impl Runner {
     /// The directory `fs/*` requests are confined to: the session's worktree or workspace on
     /// this machine.
     pub(super) fn fs_root(&self) -> Result<std::path::PathBuf, String> {
-        if self.lineage.workspace_ssh_host_id.is_some() && self.lineage.worktree.is_none() {
-            return Err("fs/* is not available for SSH workspaces".into());
+        if self.lineage.is_remote() && self.lineage.worktree.is_none() {
+            return Err("fs/* is not available for workspaces on another machine".into());
         }
         let root = self
             .lineage

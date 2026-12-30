@@ -21,8 +21,9 @@ use oort_storage::desktop::DesktopSettingsStore;
 use oort_storage::plugins::PluginStore;
 use oort_storage::private::{PrivateStore, Routed};
 use oort_storage::projects::ProjectStore;
+use oort_storage::remote_nodes::RemoteNodeStore;
 use oort_storage::sandbox::SandboxSettingsStore;
-use oort_storage::ssh_hosts::{SshHost, SshHostStore};
+use oort_storage::ssh_hosts::SshHostStore;
 use oort_storage::workspaces::WorkspaceStore;
 use oort_storage::worktrees::WorktreeStore;
 use serde::Serialize;
@@ -34,11 +35,16 @@ use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::DeliveryOptions;
 use crate::oauth::OAuthFlows;
 use crate::subagent::{SubagentLimits, SubagentRuntime};
-use oort_agent::{Lineage, MemoryStore};
+use oort_agent::MemoryStore;
 use oort_mcp::pool::McpPool;
 use oort_mcp::proxy as mcp_proxy;
 use oort_tools::builtin::utilities::WebFetchOptions;
 use oort_tools::{BuiltinContext, Group, PlanSink};
+
+pub use roots::{
+    Place, apply_worktree, effective_workspace_root, local_workspace_root, ssh_target,
+    workspace_set_from,
+};
 
 /// Group names → groups (unknown names are an error).
 pub fn parse_groups(names: &[String]) -> Result<Vec<Group>, ApiError> {
@@ -177,6 +183,8 @@ pub struct Registry {
     pub desktop_runtime: std::sync::RwLock<DesktopRuntimeState>,
     /// Saved SSH hosts for remote workspace roots (#100).
     pub ssh_hosts: Arc<dyn SshHostStore>,
+    /// Reverse-connected remote nodes (#322) and their live connections.
+    pub nodes: Arc<crate::nodes::NodeHub>,
     /// Git worktrees of isolated sessions (#106).
     pub worktrees: Arc<dyn WorktreeStore>,
     /// Base directory new worktrees go under (`--worktree-dir`, default `~/.oort/worktrees`).
@@ -268,6 +276,7 @@ pub trait Stores:
     + SandboxSettingsStore
     + DesktopSettingsStore
     + SshHostStore
+    + RemoteNodeStore
     + WorktreeStore
     + PluginStore
     + ScheduleStore
@@ -307,6 +316,7 @@ impl<
         + SandboxSettingsStore
         + DesktopSettingsStore
         + SshHostStore
+        + RemoteNodeStore
         + WorktreeStore
         + PluginStore
         + ScheduleStore
@@ -338,73 +348,6 @@ impl PlanSink for EventPlanSink {
     fn publish(&self, steps: Vec<oort_agent::PlanStep>) {
         let _ = self.0.try_send(AgentEvent::PlanUpdated { steps });
     }
-}
-
-/// The transport target of a saved SSH host.
-pub fn ssh_target(h: &SshHost) -> oort_tools::SshTarget {
-    oort_tools::SshTarget {
-        id: h.id.clone(),
-        name: h.name.clone(),
-        host: h.host.clone(),
-        port: h.port,
-        username: h.username.clone(),
-        identity_file: h.identity_file.clone(),
-        proxy_jump: h.proxy_jump.clone(),
-        strict_host_key: oort_tools::StrictHostKey::parse(&h.strict_host_key).unwrap_or_default(),
-    }
-}
-
-/// A session's `workspace_root` when it is a local directory (not on an SSH host): its Git
-/// worktree (#106) while it has one.
-pub fn local_workspace_root(lineage: &Lineage) -> Option<std::path::PathBuf> {
-    lineage
-        .workspace_ssh_host_id
-        .is_none()
-        .then(|| effective_workspace_root(lineage).map(Into::into))
-        .flatten()
-}
-
-/// The directory the session's tools use for `workspace_root`: the worktree (#106) that
-/// isolates it, else `workspace_root` itself (which always keeps the source repository).
-pub fn effective_workspace_root(lineage: &Lineage) -> Option<String> {
-    match (&lineage.worktree, &lineage.workspace_root) {
-        (Some(w), Some(root))
-            if lineage.workspace_ssh_host_id.is_none() && *root == w.source_path =>
-        {
-            Some(w.path.clone())
-        }
-        _ => lineage.workspace_root.clone(),
-    }
-}
-
-/// Serves the root the session's worktree (#106) isolates from the worktree directory.
-pub fn apply_worktree(lineage: &Lineage, roots: &mut [oort_workbench::NamedLocalRoot]) {
-    let Some(w) = &lineage.worktree else { return };
-    if let Some(r) = roots.iter_mut().find(|r| {
-        r.ssh.is_none() && r.alias == w.root_alias && r.path == std::path::Path::new(&w.source_path)
-    }) {
-        r.path = std::path::PathBuf::from(&w.path);
-    }
-}
-
-/// The tool dispatcher over `roots` (`None` without roots).
-pub fn workspace_set_from(
-    roots: &[oort_workbench::NamedLocalRoot],
-) -> Option<Arc<oort_tools::WorkspaceSet>> {
-    if roots.is_empty() {
-        return None;
-    }
-    Some(Arc::new(oort_tools::WorkspaceSet::from_roots(
-        roots
-            .iter()
-            .map(|r| oort_tools::NamedRoot {
-                alias: r.alias.clone(),
-                is_primary: r.is_primary,
-                read_only: r.read_only,
-                backend: r.backend(),
-            })
-            .collect(),
-    )))
 }
 
 /// What a session's tools are made of (fixed at creation, in its config).
@@ -492,6 +435,7 @@ impl Registry {
             desktop_settings: store.clone(),
             desktop_runtime: std::sync::RwLock::default(),
             ssh_hosts: store.clone(),
+            nodes: Arc::new(crate::nodes::NodeHub::new(store.clone())),
             stickers: Arc::new(oort_stickers::StickerService::new(store.clone())),
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
@@ -787,122 +731,6 @@ impl Registry {
         self.sandbox.set(active);
     }
 
-    /// The transport target of a saved SSH host.
-    pub async fn ssh_target(&self, id: &str) -> Result<Arc<oort_tools::SshTarget>, ApiError> {
-        let host = self.ssh_hosts.get_ssh_host(id).await.map_err(|e| match e {
-            oort_agent::StoreError::NotFound(_) => {
-                ApiError::BadRequest(format!("unknown SSH host `{id}`"))
-            }
-            other => other.into(),
-        })?;
-        Ok(Arc::new(ssh_target(&host)))
-    }
-
-    /// Every named root of a Project: local roots and SSH roots (whose host still exists).
-    pub async fn named_roots_for_project(
-        &self,
-        project: &oort_storage::projects::Project,
-    ) -> Vec<oort_workbench::NamedLocalRoot> {
-        let mut targets: std::collections::HashMap<String, Option<Arc<oort_tools::SshTarget>>> =
-            Default::default();
-        let mut out = Vec::with_capacity(project.roots.len());
-        for r in &project.roots {
-            let path = std::path::PathBuf::from(&r.path);
-            let Some(host_id) = &r.ssh_host_id else {
-                out.push(oort_workbench::NamedLocalRoot::local(
-                    r.alias.clone(),
-                    path,
-                    r.is_primary,
-                    r.read_only,
-                ));
-                continue;
-            };
-            if !targets.contains_key(host_id) {
-                let t = match self.ssh_target(host_id).await {
-                    Ok(t) => Some(t),
-                    Err(e) => {
-                        tracing::warn!(root = %r.alias, error = %e, "skipping SSH root");
-                        None
-                    }
-                };
-                targets.insert(host_id.clone(), t);
-            }
-            if let Some(Some(target)) = targets.get(host_id) {
-                out.push(oort_workbench::NamedLocalRoot {
-                    alias: r.alias.clone(),
-                    path,
-                    is_primary: r.is_primary,
-                    read_only: r.read_only,
-                    ssh: Some(Arc::new(oort_tools::SshWorkspaceBackend::new(
-                        target.clone(),
-                        r.path.clone(),
-                        r.read_only,
-                    ))),
-                });
-            }
-        }
-        out
-    }
-
-    /// The named roots of a session: its Project's roots, else its (local or SSH) `workspace_root`.
-    pub async fn named_roots_for_lineage(
-        &self,
-        lineage: &Lineage,
-    ) -> Vec<oort_workbench::NamedLocalRoot> {
-        if let Some(pid) = lineage.project_id.as_deref()
-            && let Ok(project) = self.projects.get_project(pid).await
-        {
-            let mut roots = self.named_roots_for_project(&project).await;
-            if !roots.is_empty() {
-                apply_worktree(lineage, &mut roots);
-                return roots;
-            }
-        }
-        // A standalone session that mounted its preset's folders.
-        if !lineage.workspace_roots.is_empty() {
-            let mut roots = crate::preset_roots::named(&lineage.workspace_roots);
-            apply_worktree(lineage, &mut roots);
-            return roots;
-        }
-        let Some(root) = effective_workspace_root(lineage) else {
-            return Vec::new();
-        };
-        let root = &root;
-        match lineage.workspace_ssh_host_id.as_deref() {
-            None => vec![oort_workbench::NamedLocalRoot::local(
-                String::new(),
-                root.into(),
-                true,
-                false,
-            )],
-            Some(host_id) => match self.ssh_target(host_id).await {
-                Ok(target) => vec![oort_workbench::NamedLocalRoot {
-                    alias: String::new(),
-                    path: root.into(),
-                    is_primary: true,
-                    read_only: false,
-                    ssh: Some(Arc::new(oort_tools::SshWorkspaceBackend::new(
-                        target,
-                        root.clone(),
-                        false,
-                    ))),
-                }],
-                Err(e) => {
-                    tracing::warn!(error = %e, "SSH workspace host is gone");
-                    Vec::new()
-                }
-            },
-        }
-    }
-
-    /// Resolves a [`oort_tools::WorkspaceSet`] from a session's [`Lineage`] (Project roots or legacy `workspace_root`).
-    pub async fn workspace_set_for_lineage(
-        &self,
-        lineage: &Lineage,
-    ) -> Option<Arc<oort_tools::WorkspaceSet>> {
-        workspace_set_from(&self.named_roots_for_lineage(lineage).await)
-    }
-
     /// Returns the background task manager for a session, if any tasks have been created.
     pub fn session_bg_tasks(
         &self,
@@ -983,5 +811,6 @@ impl Registry {
 
 mod mcp_agent;
 mod models;
+mod roots;
 #[cfg(test)]
 mod tests;

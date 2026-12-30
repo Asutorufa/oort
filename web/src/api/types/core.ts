@@ -216,13 +216,15 @@ export interface TerminalInfo {
   /** Root alias in a multi-root project ("" for a single root). */
   root: string;
   label: string;
-  kind: "local" | "ssh";
+  kind: "local" | "ssh" | "node";
   /** Origin of the PTY: user-opened shell, native `run_command`, or ACP `terminal/*` (#127). */
   origin: "shell" | "command" | "acp";
   tool_call_id?: string;
   command?: string;
   status: "running" | "exited";
   ssh_host?: string;
+  /** Name of the remote node it runs on (#322). */
+  remote_node?: string;
   cwd: string;
   program: string;
   cols: number;
@@ -338,6 +340,8 @@ export interface Lineage {
   workspace_root: string | null;
   /** `workspace_root` lives on this SSH host (#100). */
   workspace_ssh_host_id?: string | null;
+  /** `workspace_root` lives on this remote node (#322). */
+  remote_node_id?: string | null;
   builtin_groups: string[];
   forked_from?: string | null;
   branch_root_id?: string | null;
@@ -373,6 +377,7 @@ export interface ProjectRoot {
   read_only: boolean;
   sort_order: number;
   ssh_host_id?: string | null;
+  remote_node_id?: string | null;
   instructions_enabled?: boolean | null;
 }
 
@@ -433,6 +438,7 @@ export interface CreateProjectRootInput {
   read_only?: boolean;
   sort_order?: number;
   ssh_host_id?: string | null;
+  remote_node_id?: string | null;
   instructions_enabled?: boolean | null;
 }
 
@@ -468,6 +474,7 @@ export interface PatchProjectRootInput {
   read_only?: boolean;
   sort_order?: number;
   ssh_host_id?: string | null;
+  remote_node_id?: string | null;
   instructions_enabled?: boolean | null;
 }
 

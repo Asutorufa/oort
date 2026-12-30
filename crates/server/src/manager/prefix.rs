@@ -2,7 +2,7 @@
 //! creation, and again on request by "Refresh tools & prompt" ([`super::refresh`]).
 
 use oort_agent::{FrozenToolset, Lineage, PresetRecord, ProviderRecord, SessionMode, Visuals};
-use oort_tools::Group;
+use oort_tools::{Group, RemoteHost};
 
 use crate::api::ApiError;
 use crate::bots::{Cap, MemoryPolicy};
@@ -238,10 +238,15 @@ impl SessionManager {
         };
         let remote_note = local_roots
             .iter()
-            .find_map(|r| r.ssh_host().filter(|_| project.is_none()).map(|h| (h, r)))
+            .filter(|_| project.is_none())
+            .find_map(|r| Some((r.remote.as_ref()?.host(), r)))
             .map(|(host, r)| {
+                let place = match &host {
+                    RemoteHost::Ssh(name) => format!("remote SSH host `{name}`"),
+                    RemoteHost::Node(name) => format!("remote machine `{name}`"),
+                };
                 format!(
-                    "<workspace>\nThe workspace root `{}` is on the remote SSH host `{host}`. \
+                    "<workspace>\nThe workspace root `{}` is on the {place}. \
                      File tools and run_command operate on that host.\n</workspace>",
                     r.path.display()
                 )
@@ -356,7 +361,7 @@ impl SessionManager {
                 let mut proj_for_discovery = proj.clone();
                 // Respect worktree path override if one was created for a root.
                 for lr in &local_roots {
-                    if lr.ssh.is_none()
+                    if !lr.is_remote()
                         && let Some(pr) = proj_for_discovery
                             .roots
                             .iter_mut()
@@ -475,6 +480,9 @@ fn format_project_prompt(
             }
             if r.ssh_host_id.is_some() {
                 tags.push("remote-ssh");
+            }
+            if r.remote_node_id.is_some() {
+                tags.push("remote-node");
             }
             let suffix = if tags.is_empty() {
                 String::new()

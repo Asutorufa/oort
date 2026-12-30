@@ -169,14 +169,6 @@ struct AuthResult {
     probe: Option<ProbeReport>,
 }
 
-fn probe_cwd(rec: &AcpAgentRecord) -> String {
-    config::working_dir(rec, None).unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "/".into())
-    })
-}
-
 async fn authenticate_agent(
     State(m): State<AppState>,
     Path(id): Path<String>,
@@ -192,7 +184,12 @@ async fn authenticate_agent(
             "Codex app-server agents sign in with `codex login` on the agent's host".into(),
         ));
     }
-    let connected = connect_agent(m.registry(), &rec, &probe_cwd(&rec)).await?;
+    let connected = connect_agent(
+        m.registry(),
+        &rec,
+        &config::start_dir(m.registry(), &rec, None).await,
+    )
+    .await?;
     let known = connected.init.auth_methods.iter().any(|a| match a {
         oort_acp::protocol::AuthMethod::Agent(a) => *a.id.0 == *method,
         _ => false,
@@ -235,7 +232,12 @@ async fn logout_agent(State(m): State<AppState>, Path(id): Path<String>) -> ApiR
             probe: None,
         }));
     }
-    let connected = connect_agent(m.registry(), &rec, &probe_cwd(&rec)).await?;
+    let connected = connect_agent(
+        m.registry(),
+        &rec,
+        &config::start_dir(m.registry(), &rec, None).await,
+    )
+    .await?;
     let result = if connected.init.agent_capabilities.auth.logout.is_some() {
         connected.client.logout().await
     } else {
@@ -314,7 +316,7 @@ async fn list_agent_sessions(
             can_load: true,
         }));
     }
-    let cwd = cwd_filter.clone().unwrap_or_else(|| probe_cwd(&rec));
+    let cwd = config::start_dir(m.registry(), &rec, cwd_filter.as_deref()).await;
     let connected = connect_agent(m.registry(), &rec, &cwd).await?;
     let caps = connected.init.agent_capabilities.clone();
     let result = async {

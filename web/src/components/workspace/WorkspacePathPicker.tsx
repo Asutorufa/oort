@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { workspaces, type DirListing, type RecentWorkspace } from "../../api/workspaces";
 import { FolderIcon, FolderOpenIcon, StarIcon, XIcon } from "../../brand/Icons";
 import { useT, type Key } from "../../i18n";
+import type { Machine } from "../../hooks/useMachines";
 import { useToast } from "../common/Toast";
 import { Popover } from "../ui";
 import { DirectoryBrowser } from "./DirectoryBrowser";
@@ -29,18 +30,17 @@ export function WorkspacePathPicker({
   placeholder,
   ariaLabel,
   className = "",
-  sshHostId = null,
-  sshHostName,
+  machine,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   ariaLabel?: string;
   className?: string;
-  /** Pick a folder on this SSH host instead of the server (#100): no local history. */
-  sshHostId?: string | null;
-  sshHostName?: string;
+  /** Pick a folder on another machine instead of the server (#100, #322): no local history. */
+  machine?: Machine;
 }) {
+  const remote = machine?.place ?? "";
   const t = useT();
   const toast = useToast();
   const id = useId();
@@ -56,7 +56,6 @@ export function WorkspacePathPicker({
   const [status, setStatus] = useState<{ value: string; ok: boolean } | null>(null);
   const [completion, setCompletion] = useState<{ value: string; listing: DirListing } | null>(null);
 
-  const remote = sshHostId || null;
   const loadRecent = useCallback(() => {
     // The recent / starred history is of folders on this machine.
     if (remote) return setRecent([]);
@@ -75,7 +74,7 @@ export function WorkspacePathPicker({
     if (!value.trim()) return setStatus(null);
     let live = true;
     const timer = setTimeout(() => {
-      workspaces.list(value, { sshHostId: remote }).then(
+      workspaces.list(value, { place: remote }).then(
         (l) => {
           if (!live) return;
           setHome(l.home_dir);
@@ -92,7 +91,7 @@ export function WorkspacePathPicker({
 
   // `~` shortening needs the home folder even while the field is empty.
   useEffect(() => {
-    if (open && home === null) workspaces.list("", { sshHostId: remote }).then((l) => setHome(l.home_dir), () => {});
+    if (open && home === null) workspaces.list("", { place: remote }).then((l) => setHome(l.home_dir), () => {});
   }, [open, home, remote]);
 
   const split = splitForCompletion(value);
@@ -105,7 +104,7 @@ export function WorkspacePathPicker({
     if (!open || !completing || !at) return;
     let live = true;
     const timer = setTimeout(() => {
-      workspaces.list(at.parent, { prefix: at.partial, includeHidden: at.partial.startsWith("."), sshHostId: remote }).then(
+      workspaces.list(at.parent, { prefix: at.partial, includeHidden: at.partial.startsWith("."), place: remote }).then(
         (listing) => {
           if (!live) return;
           setHome(listing.home_dir);
@@ -328,8 +327,7 @@ export function WorkspacePathPicker({
             key="browser"
             initialPath={value.trim()}
             starred={starred}
-            sshHostId={remote}
-            sshHostName={sshHostName}
+            machine={machine}
             container={box.current?.closest(".settings") ?? document.body}
             onSelect={select}
             onClose={() => setBrowsing(false)}

@@ -66,7 +66,8 @@ jobs:
 
   # Every target is cross-compiled on Linux with cargo-zigbuild (zig as C compiler and linker).
   # The image carries a macOS SDK for the Apple targets; Linux builds pin glibc 2.17 so they run
-  # on old distributions too.
+  # on old distributions too. `oort-node` (`node_target`) is static on Linux: it goes onto any
+  # machine.
   build:
     name: Build ${{ matrix.target }}
     needs: build-web
@@ -83,14 +84,24 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             zig_target: aarch64-apple-darwin
+            node_target: aarch64-apple-darwin
+            node_platform: macos-arm64
           - target: x86_64-apple-darwin
             zig_target: x86_64-apple-darwin
+            node_target: x86_64-apple-darwin
+            node_platform: macos-x86_64
           - target: x86_64-unknown-linux-gnu
             zig_target: x86_64-unknown-linux-gnu.2.17
+            node_target: x86_64-unknown-linux-musl
+            node_platform: linux-x86_64-musl
           - target: aarch64-unknown-linux-gnu
             zig_target: aarch64-unknown-linux-gnu.2.17
+            node_target: aarch64-unknown-linux-musl
+            node_platform: linux-aarch64-musl
           - target: x86_64-pc-windows-gnu
             zig_target: x86_64-pc-windows-gnu
+            node_target: x86_64-pc-windows-gnu
+            node_platform: windows-x86_64
     defaults:
       run:
         shell: bash
@@ -102,7 +113,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }},${{ matrix.node_target }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -130,6 +141,11 @@ jobs:
         # `tray`: the optional system tray icon (#115); headless hosts still fall back to server-only.
         # `local-reviewer`: the optional local ONNX approval reviewer (#81).
         run: cargo zigbuild --release --locked -p oort-server --features embed-web,tray,local-reviewer --target "$ZIG_TARGET"
+
+      - name: Build oort-node
+        env:
+          TARGET: ${{ matrix.node_target }}
+        run: cargo zigbuild --release --locked -p oort-node --target "$TARGET"
 
       - name: Install packaging tools
         env:
@@ -171,6 +187,24 @@ jobs:
             *) tar -czf "$name.tar.gz" -C staging . ;;
           esac
 
+      # No tag in the name: the commands shown by "Connect new machine" (web/src/lib/nodeInstall.ts)
+      # download it from a fixed address, and unpack `oort-node` by that exact path.
+      - name: Package oort-node
+        env:
+          TARGET: ${{ matrix.node_target }}
+          PLATFORM: ${{ matrix.node_platform }}
+        run: |
+          mkdir -p node-staging
+          if [ -f LICENSE ]; then cp LICENSE node-staging/; fi
+          case "$PLATFORM" in
+            windows*)
+              cp "target/$TARGET/release/oort-node.exe" node-staging/
+              (cd node-staging && zip -qr "../oort-node-$PLATFORM.zip" .) ;;
+            *)
+              cp "target/$TARGET/release/oort-node" node-staging/
+              (cd node-staging && tar -czf "../oort-node-$PLATFORM.tar.gz" -- *) ;;
+          esac
+
       # A menu bar app around the same binary (#115).
       - name: Package Oort.app
         if: contains(matrix.target, 'apple')
@@ -189,6 +223,8 @@ jobs:
           path: |
             oort-server-*.tar.gz
             oort-server-*.zip
+            oort-node-*.tar.gz
+            oort-node-*.zip
             Oort-*.app.zip
           if-no-files-found: error
 
@@ -235,7 +271,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum oort-server-* Oort-* > SHA256SUMS
+        run: sha256sum oort-server-* oort-node-* Oort-* > SHA256SUMS
 
       # Done through the API so that no credentials have to be left in a checkout.
       - name: Move the main tag
@@ -261,6 +297,7 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/oort-server-*
+            dist/oort-node-*
             dist/Oort-*
             dist/SHA256SUMS
           # For a tag this goes above the generated notes.
@@ -290,7 +327,11 @@ jobs:
 
             `Oort-*-apple-darwin.app.zip` holds `Oort.app`, the same server as a menu bar app: unzip it, move `Oort.app` to Applications and open it. It keeps its data in `~/Library/Application Support/Oort` and logs to `~/Library/Logs/Oort/oort-server.log`. The app is not notarized: if macOS refuses to open it, run `xattr -dr com.apple.quarantine /Applications/Oort.app`.
 
-            The Linux builds need glibc 2.17 or newer (CentOS 7, Ubuntu 14.04 or later). The binaries are not code signed: on macOS, run `xattr -d com.apple.quarantine oort-server` if Gatekeeper blocks it.
+            ### Other machines
+
+            `oort-node-*` connects another machine to your server, without SSH or an open port there. **Settings → Remote hosts → Connect new machine** shows the commands to run on it.
+
+            The Linux builds of the server need glibc 2.17 or newer (CentOS 7, Ubuntu 14.04 or later). The binaries are not code signed: on macOS, run `xattr -d com.apple.quarantine oort-server` if Gatekeeper blocks it.
 
             Checksums of the archives are in `SHA256SUMS`.
 

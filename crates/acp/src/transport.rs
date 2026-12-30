@@ -4,6 +4,7 @@
 //! - [`TransportSpec::Process`]: a local child process speaking newline-delimited JSON over
 //!   stdio. A remote agent over SSH is the same thing with `ssh … -- host <command>` as the
 //!   process (the host side builds those arguments).
+//! - [`TransportSpec::Node`]: the same on a reverse-connected remote node (`oort-node`).
 //! - [`TransportSpec::WebSocket`]: one JSON-RPC message per text frame.
 //! - [`TransportSpec::Http`]: Streamable HTTP in the style of MCP: every client message is
 //!   POSTed, and the response (JSON or an SSE stream) carries the agent's messages, including
@@ -16,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use oort_node_proto::client::{StdioSpec, StreamHandle};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -27,6 +29,7 @@ use crate::AcpError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransportSpec {
     Process(ProcessSpec),
+    Node(StdioSpec),
     WebSocket(RemoteSpec),
     Http(RemoteSpec),
 }
@@ -42,6 +45,9 @@ impl TransportSpec {
                     s.push_str(a);
                 }
                 s
+            }
+            Self::Node(p) => {
+                format!("{} {} on {}", p.command, p.args.join(" "), p.node.name())
             }
             Self::WebSocket(r) | Self::Http(r) => r.url.clone(),
         }
@@ -101,6 +107,8 @@ pub struct Wire {
 /// Owns what keeps the transport alive. Dropping it kills a child process.
 pub struct TransportGuard {
     child: Option<Child>,
+    /// A process on a remote node.
+    stream: Option<StreamHandle>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -129,6 +137,9 @@ impl TransportGuard {
                 let _ = child.kill().await;
             }
         }
+        if let Some(stream) = self.stream.take() {
+            stream.stop(grace).await;
+        }
         for t in self.tasks.drain(..) {
             t.abort();
         }
@@ -155,6 +166,7 @@ const CHANNEL: usize = 256;
 pub async fn open(spec: &TransportSpec, stderr: StderrLog) -> Result<Wire, AcpError> {
     match spec {
         TransportSpec::Process(p) => spawn(p, stderr),
+        TransportSpec::Node(p) => on_node(p, stderr).await,
         TransportSpec::WebSocket(r) => websocket(r).await,
         TransportSpec::Http(r) => http(r),
     }
@@ -186,10 +198,61 @@ fn spawn(spec: &ProcessSpec, stderr: StderrLog) -> Result<Wire, AcpError> {
     let mut child = cmd
         .spawn()
         .map_err(|e| AcpError::Transport(format!("cannot start `{}`: {e}", spec.command)))?;
-    let mut stdin = child.stdin.take().expect("piped");
+    let stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let err = child.stderr.take().expect("piped");
 
+    let (tx, rx, tasks) = pump(&spec.command, stdin, stdout, err, stderr);
+    Ok(Wire {
+        tx,
+        rx,
+        guard: TransportGuard {
+            child: Some(child),
+            stream: None,
+            tasks,
+        },
+    })
+}
+
+async fn on_node(spec: &StdioSpec, stderr: StderrLog) -> Result<Wire, AcpError> {
+    if spec.command.trim().is_empty() {
+        return Err(AcpError::Transport("command must not be empty".into()));
+    }
+    let mut stream = spec
+        .spawn()
+        .await
+        .map_err(|e| AcpError::Transport(e.message))?;
+    let (stdin, stdout, err) = (
+        stream.take_stdin().into_async_write(),
+        stream.take_stdout(),
+        stream.take_stderr(),
+    );
+    let (tx, rx, tasks) = pump(&spec.command, stdin, stdout, err, stderr);
+    Ok(Wire {
+        tx,
+        rx,
+        guard: TransportGuard {
+            child: None,
+            stream: Some(stream),
+            tasks,
+        },
+    })
+}
+
+type Pumped = (
+    mpsc::Sender<String>,
+    mpsc::Receiver<String>,
+    Vec<JoinHandle<()>>,
+);
+
+/// Turns a process' stdio into messages, one per line.
+fn pump(
+    command: &str,
+    mut stdin: impl AsyncWrite + Send + Unpin + 'static,
+    stdout: impl AsyncRead + Send + Unpin + 'static,
+    err: impl AsyncRead + Send + Unpin + 'static,
+    stderr: StderrLog,
+) -> Pumped {
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CHANNEL);
     let (in_tx, in_rx) = mpsc::channel::<String>(CHANNEL);
     let writer = tokio::spawn(async move {
@@ -212,7 +275,7 @@ fn spawn(spec: &ProcessSpec, stderr: StderrLog) -> Result<Wire, AcpError> {
             }
         }
     });
-    let command = spec.command.clone();
+    let command = command.to_string();
     let errs = tokio::spawn(async move {
         let mut lines = BufReader::new(err).lines();
         while let Ok(Some(line)) = lines.next_line().await {
@@ -220,14 +283,7 @@ fn spawn(spec: &ProcessSpec, stderr: StderrLog) -> Result<Wire, AcpError> {
             stderr.push(line);
         }
     });
-    Ok(Wire {
-        tx: out_tx,
-        rx: in_rx,
-        guard: TransportGuard {
-            child: Some(child),
-            tasks: vec![writer, reader, errs],
-        },
-    })
+    (out_tx, in_rx, vec![writer, reader, errs])
 }
 
 /// A rustls configuration with the platform's roots, or one that accepts any certificate.
@@ -352,6 +408,7 @@ async fn websocket(spec: &RemoteSpec) -> Result<Wire, AcpError> {
         rx: in_rx,
         guard: TransportGuard {
             child: None,
+            stream: None,
             tasks: vec![writer, reader],
         },
     })
@@ -426,6 +483,7 @@ fn http(spec: &RemoteSpec) -> Result<Wire, AcpError> {
         rx: in_rx,
         guard: TransportGuard {
             child: None,
+            stream: None,
             tasks: vec![writer],
         },
     })

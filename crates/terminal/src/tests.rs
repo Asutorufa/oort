@@ -1,5 +1,5 @@
 use super::*;
-use oort_tools::CommandOrigin;
+use oort_tools::{CommandOrigin, CommandPtySpec};
 
 #[test]
 fn plain_text_drops_escapes_and_applies_overwrites() {
@@ -23,6 +23,7 @@ async fn local_terminal_echoes_and_exits() {
             cols: 80,
             rows: 24,
         })
+        .await
         .expect("open");
     assert_eq!(mgr.list(Some("s1")).len(), 1);
     assert_eq!(t.info().origin, "shell");
@@ -69,6 +70,7 @@ async fn command_pty_normalizes_output_and_defaults_locked() {
             sandbox_driver: Some("bwrap".into()),
             output_byte_limit: None,
             origin: CommandOrigin::Command,
+            remote: None,
         })
         .expect("spawn_command");
     let info = t.info();
@@ -124,6 +126,7 @@ async fn command_pty_takeover_accepts_stdin_and_kill_aborts_gracefully() {
             sandbox_driver: None,
             output_byte_limit: None,
             origin: CommandOrigin::Acp,
+            remote: None,
         })
         .expect("spawn");
     assert!(t.is_locked());
@@ -161,6 +164,7 @@ async fn command_pty_takeover_accepts_stdin_and_kill_aborts_gracefully() {
             sandbox_driver: None,
             output_byte_limit: None,
             origin: CommandOrigin::Command,
+            remote: None,
         })
         .expect("spawn sleep");
     tokio::time::sleep(Duration::from_millis(120)).await;

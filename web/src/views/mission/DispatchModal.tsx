@@ -3,15 +3,17 @@ import { errorText, presets, providers } from "../../api";
 import { acp } from "../../api/acp";
 import { missionControl, type CardProtocol, type DispatchRequest } from "../../api/missionControl";
 import { projects } from "../../api/projects";
-import { ssh } from "../../api/ssh";
 import type { ApprovalPolicy } from "../../api/types";
 import { Modal } from "../../components/common";
 import { SegmentedControl, Switch } from "../../components/ui/controls";
 import { Select } from "../../components/ui/Select";
+import { WorkspacePathPicker } from "../../components/workspace/WorkspacePathPicker";
+import { machineHint, machineLabel, useMachines } from "../../hooks/useMachines";
 import { useResource } from "../../hooks/useResource";
 import { useT } from "../../i18n";
+import { placeOfRoot, sessionPlace, type Place } from "../../lib/place";
 
-type Isolation = "local" | "worktree" | "ssh";
+type Isolation = "local" | "worktree" | "remote";
 const NONE = "__none__";
 const POLICIES: ApprovalPolicy[] = ["auto_readonly", "always_ask", "auto_all"];
 
@@ -32,7 +34,7 @@ export function DispatchModal({
   const projectList = useResource(projects.list);
   const agentList = useResource(acp.list);
   const presetList = useResource(presets.list);
-  const hostList = useResource(ssh.list);
+  const { machines, find: machineAt } = useMachines();
   const providerList = useResource(providers.list);
 
   const [project, setProject] = useState<string>(initialProject ?? NONE);
@@ -43,7 +45,7 @@ export function DispatchModal({
   // A worktree needs a project with a local Git root; start there only when one is picked.
   const [isolation, setIsolation] = useState<Isolation>(initialProject ? "worktree" : "local");
   const [baseRef, setBaseRef] = useState("");
-  const [hostId, setHostId] = useState<string | null>(null);
+  const [place, setPlace] = useState<Place>("");
   const [remotePath, setRemotePath] = useState("");
   const [policy, setPolicy] = useState<ApprovalPolicy>("auto_readonly");
   const [goal, setGoal] = useState(false);
@@ -63,12 +65,12 @@ export function DispatchModal({
   // Without a preset, a native session needs a provider unless the project names a default.
   const needsProvider =
     protocol === "native" && presetId === NONE && !selectedProject?.default_preset_id && !selectedProject?.default_provider_id;
-  const localGitRoot = !!selectedProject?.roots.some((r) => !r.ssh_host_id);
+  const localGitRoot = !!selectedProject?.roots.some((r) => !placeOfRoot(r));
   const goalCapable = protocol === "codex_app_server";
   const worktreeBlocked = isolation === "worktree" && !localGitRoot;
-  const sshBlocked = isolation === "ssh" && (!hostId || !remotePath.trim());
+  const remoteBlocked = isolation === "remote" && (!place || !remotePath.trim());
   const agentMissing = protocol !== "native" && !agent;
-  const canSubmit = !!prompt.trim() && !busy && !worktreeBlocked && !sshBlocked && !agentMissing && (!needsProvider || !!provider);
+  const canSubmit = !!prompt.trim() && !busy && !worktreeBlocked && !remoteBlocked && !agentMissing && (!needsProvider || !!provider);
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -78,7 +80,7 @@ export function DispatchModal({
       message: prompt.trim(),
       title: title.trim() || undefined,
       approval_policy: policy,
-      project_id: isolation !== "ssh" && selectedProject ? selectedProject.id : undefined,
+      project_id: isolation !== "remote" && selectedProject ? selectedProject.id : undefined,
     };
     if (protocol === "native") {
       if (presetId !== NONE) req.preset_id = presetId;
@@ -90,9 +92,9 @@ export function DispatchModal({
     if (isolation === "worktree") {
       req.isolation = "worktree";
       req.worktree_base_ref = baseRef.trim() || undefined;
-    } else if (isolation === "ssh") {
+    } else if (isolation === "remote") {
       req.workspace_root = remotePath.trim();
-      req.workspace_ssh_host_id = hostId;
+      Object.assign(req, sessionPlace(place));
     }
     try {
       const r = await missionControl.dispatch(req);
@@ -193,7 +195,7 @@ export function DispatchModal({
             options={[
               { value: "local", label: t("mc.dispatch.local") },
               { value: "worktree", label: t("mc.dispatch.worktree") },
-              { value: "ssh", label: t("mc.dispatch.ssh") },
+              { value: "remote", label: t("mc.dispatch.remote") },
             ]}
           />
           {isolation === "worktree" &&
@@ -208,25 +210,25 @@ export function DispatchModal({
                 onChange={(e) => setBaseRef(e.target.value)}
               />
             ))}
-          {isolation === "ssh" && (
+          {isolation === "remote" && (
             <div className="grid2">
               <Select<string>
-                value={hostId}
-                ariaLabel={t("mc.dispatch.sshHost")}
-                placeholder={t("mc.dispatch.sshHost")}
-                onChange={(id) => {
-                  setHostId(id);
-                  const h = (hostList.data ?? []).find((x) => x.id === id);
-                  if (h?.default_path && !remotePath) setRemotePath(h.default_path);
+                value={place || null}
+                ariaLabel={t("mc.dispatch.remoteHost")}
+                placeholder={t("mc.dispatch.remoteHost")}
+                onChange={(p) => {
+                  setPlace(p);
+                  setRemotePath(machineAt(p)?.default_path ?? "");
                 }}
-                options={(hostList.data ?? []).map((h) => ({ value: h.id, label: h.name, description: h.host }))}
+                options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
               />
-              <input
-                className="mono"
+              <WorkspacePathPicker
+                key={place}
+                machine={machineAt(place)}
                 value={remotePath}
-                aria-label={t("mc.dispatch.remotePath")}
+                onChange={setRemotePath}
                 placeholder={t("mc.dispatch.remotePath")}
-                onChange={(e) => setRemotePath(e.target.value)}
+                ariaLabel={t("mc.dispatch.remotePath")}
               />
             </div>
           )}

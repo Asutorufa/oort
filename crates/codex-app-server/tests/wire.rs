@@ -18,7 +18,7 @@ fn mock_spec() -> ProcessSpec {
 
 #[tokio::test]
 async fn handshake_models_overload_retry_and_unknown_events() {
-    let mut conn = connect(&mock_spec(), Duration::from_secs(5))
+    let mut conn = connect(&mock_spec().into(), Duration::from_secs(5))
         .await
         .expect("connect");
     assert_eq!(
@@ -102,7 +102,7 @@ async fn handshake_models_overload_retry_and_unknown_events() {
 
 #[tokio::test]
 async fn goal_lifecycle_approvals_steer_interrupt_and_fork() {
-    let mut conn = connect(&mock_spec(), Duration::from_secs(5))
+    let mut conn = connect(&mock_spec().into(), Duration::from_secs(5))
         .await
         .expect("connect");
     let tid = conn

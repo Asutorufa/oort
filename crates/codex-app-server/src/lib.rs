@@ -13,4 +13,4 @@ pub mod transport;
 
 pub use client::{CodexClient, CodexEvent, CodexServerRequestHandle, ConnectedCodex, connect};
 pub use error::CodexError;
-pub use transport::ProcessSpec;
+pub use transport::{LaunchSpec, ProcessSpec};

@@ -213,7 +213,7 @@ The editor of the workspace pane is a `<textarea>` under a highlighted layer. La
 
 Type definitions, callers, called functions, clipboard actions, quoting to the chat and copying the path are in the context menu too. Resting the pointer on code shows its documentation, or the problem there with a button that sends it to the agent.
 
-- **Without a language server** (none for the file type, one that failed, SSH workspaces) definitions and references are found by searching the text, and the result says so. The status bar shows which of the two is in use.
+- **Without a language server** (none for the file type, one that failed, workspaces on other machines) definitions and references are found by searching the text, and the result says so. The status bar shows which of the two is in use.
 - **Unsaved text** goes with each request, so answers match the buffer. Saving sends `didSave`, closing a tab `didClose`.
 - **Files changed elsewhere** (the agent, git, uploads, a terminal) are found by comparing modification times: at once after a change made through Oort, otherwise at most every 10 s while the server is being asked something. There is no file watcher.
 - **Diagnostics and status** come from `POST …/workspace/lsp/sync`, which with `since` waits up to 20 s for something new instead of being polled.

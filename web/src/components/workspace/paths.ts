@@ -1,6 +1,12 @@
 /** Text handling for server paths (`/` separated). */
 
-const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") || "/" : p);
+/** `C:`, on a Windows node. */
+const DRIVE = /^[A-Za-z]:(?=\/|$)/;
+
+const trim = (p: string) => {
+  const short = p.replace(/\/+$/, "");
+  return !short && p ? "/" : DRIVE.test(short) && short.length === 2 ? `${short}/` : short;
+};
 
 /** `/home/me/code` → `~/code`. */
 export function shorten(path: string, home: string | null): string {
@@ -17,6 +23,8 @@ export function expand(text: string, home: string | null): string {
 }
 
 export const baseName = (path: string) => trim(path).split("/").pop() || "/";
+
+export const isWithin = (path: string, root: string) => path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
 
 export const stripSlash = (text: string) => trim(text.trim());
 
@@ -35,8 +43,9 @@ export interface Crumb {
 /** Clickable ancestors of an absolute path, starting at `~` inside the home folder. */
 export function breadcrumbs(path: string, home: string | null): Crumb[] {
   const inHome = !!home && home !== "/" && (path === home || path.startsWith(`${home}/`));
-  let at = inHome ? home! : "";
-  const crumbs: Crumb[] = [inHome ? { label: "~", path: home! } : { label: "/", path: "/" }];
+  const drive = path.match(DRIVE)?.[0] ?? "";
+  let at = inHome ? home! : drive;
+  const crumbs: Crumb[] = [inHome ? { label: "~", path: home! } : { label: drive || "/", path: `${drive}/` }];
   for (const part of path.slice(at.length).split("/").filter(Boolean)) {
     at = `${at}/${part}`;
     crumbs.push({ label: part, path: at });

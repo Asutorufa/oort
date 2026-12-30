@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorText } from "../../api";
+import { nodes, NODES_CHANGED, type RemoteNode } from "../../api/nodes";
 import { ssh, SSH_HOSTS_CHANGED, type SshHost } from "../../api/ssh";
 import { RefreshIcon, ServerIcon, Spinner } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { nodeIdOf, sshIdOf, type Place } from "../../lib/place";
 import { useToast } from "../common/Toast";
 
 const POLL_MS = 30_000;
@@ -11,7 +13,7 @@ const POLL_MS = 30_000;
  * `SSH · gpu-box · Connected` in the chat header, with Reconnect (#100). One badge per host the
  * session's workspace uses (a standalone SSH workspace, or a project's SSH roots).
  */
-export function SshHeaderBadge({ hostIds, compact = false }: { hostIds: string[]; compact?: boolean }) {
+function SshHeaderBadge({ hostIds, compact }: { hostIds: string[]; compact: boolean }) {
   const t = useT();
   const toast = useToast();
   const [hosts, setHosts] = useState<SshHost[]>([]);
@@ -79,6 +81,50 @@ export function SshHeaderBadge({ hostIds, compact = false }: { hostIds: string[]
           </span>
         );
       })}
+    </>
+  );
+}
+
+/** `Node · laptop · Online` (#322). A node connects by itself, so there is nothing to press. */
+function NodeHeaderBadge({ nodeIds, compact }: { nodeIds: string[]; compact: boolean }) {
+  const t = useT();
+  const [list, setList] = useState<RemoteNode[]>([]);
+  useEffect(() => {
+    const load = () => void nodes.list().then(setList, () => {});
+    load();
+    window.addEventListener(NODES_CHANGED, load);
+    const timer = window.setInterval(load, POLL_MS);
+    return () => {
+      window.removeEventListener(NODES_CHANGED, load);
+      window.clearInterval(timer);
+    };
+  }, []);
+  return (
+    <>
+      {list
+        .filter((n) => nodeIds.includes(n.id))
+        .map((n) => {
+          const state = t(n.online ? "node.online" : "node.offline");
+          return (
+            <span key={n.id} className="ssh-head-badge is-node" title={`node://${n.name} · ${state}`}>
+              <ServerIcon size={12} />
+              <span>{t("node.badge", { host: n.name })}</span>
+              <span className={`ssh-dot ${n.online ? "ok" : "idle"}`} role="img" aria-label={state} />
+              {!compact && <span className="ssh-head-state">{state}</span>}
+            </span>
+          );
+        })}
+    </>
+  );
+}
+
+/** A badge for every other machine the session works on. */
+export function RemoteHeaderBadge({ places, compact = false }: { places: Place[]; compact?: boolean }) {
+  const nodeIds = places.flatMap((p) => nodeIdOf(p) ?? []);
+  return (
+    <>
+      <SshHeaderBadge compact={compact} hostIds={places.flatMap((p) => sshIdOf(p) ?? [])} />
+      {nodeIds.length > 0 && <NodeHeaderBadge compact={compact} nodeIds={nodeIds} />}
     </>
   );
 }

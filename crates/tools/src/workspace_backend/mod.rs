@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use oort_agent::{ToolContext, ToolError, ToolOutput};
+use oort_workspace_fs::FsError;
 use tokio::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
 
 use crate::sandboxing::PreparedSandbox;
+use crate::terminal_backend::RemotePty;
 
 pub(super) const FRAME_BYTES: usize = 512;
 
@@ -24,40 +26,75 @@ pub struct PlannedFileChange {
     pub new: String,
 }
 
-/// Parameters for a `grep` search across a workspace backend.
-#[derive(Debug, Clone)]
-pub struct GrepRequest {
-    pub pattern: String,
-    pub path: Option<String>,
-    pub include: Option<String>,
-    pub literal: bool,
-    pub case_sensitive: bool,
-    pub context_lines: usize,
-    pub max_matches: usize,
+/// Another machine, by its display name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteHost {
+    Ssh(String),
+    Node(String),
 }
 
-/// Result of a `grep` search on one backend.
-#[derive(Debug, Clone, Default)]
-pub struct GrepResult {
-    pub output: String,
-    pub matches: usize,
-    pub more: bool,
-    pub partial: usize,
+impl RemoteHost {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Ssh(n) | Self::Node(n) => n,
+        }
+    }
+
+    /// The API field that carries the name.
+    pub fn field(&self) -> &'static str {
+        match self {
+            Self::Ssh(_) => "ssh_host",
+            Self::Node(_) => "remote_node",
+        }
+    }
+
+    pub fn ssh_host(&self) -> Option<&str> {
+        match self {
+            Self::Ssh(n) => Some(n),
+            Self::Node(_) => None,
+        }
+    }
+
+    pub fn remote_node(&self) -> Option<&str> {
+        match self {
+            Self::Node(n) => Some(n),
+            Self::Ssh(_) => None,
+        }
+    }
 }
 
-/// Transport-agnostic workspace backend (implemented locally now; SSH backend in #100).
+impl std::fmt::Display for RemoteHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ssh(n) => write!(f, "SSH host `{n}`"),
+            Self::Node(n) => write!(f, "remote node `{n}`"),
+        }
+    }
+}
+
+/// Transport-agnostic workspace backend (local disk, SSH, remote node).
 #[async_trait]
 pub trait WorkspaceBackend: Send + Sync {
-    /// Human-readable display of this root (e.g. `/path/to/repo` or `ssh://host/path`).
+    /// Human-readable display of this root (e.g. `/path/to/repo`, `ssh://host/path` or
+    /// `node://name/path`).
     fn root_display(&self) -> String;
     /// Canonical local filesystem path, or `None` for remote backends (used by MCP `roots/list`).
     fn local_path(&self) -> Option<&Path>;
-    /// Whether this root lives on a remote host (e.g. SSH).
+    /// Whether this root lives on another machine.
     fn is_remote(&self) -> bool {
-        false
+        self.remote_host().is_some()
     }
-    /// Display name of the remote SSH host (`None` for local roots).
-    fn remote_host(&self) -> Option<String> {
+    /// The machine this root lives on (`None` for local roots).
+    fn remote_host(&self) -> Option<RemoteHost> {
+        None
+    }
+    /// How to run a command of this root on a remote pseudo terminal, where that is possible.
+    fn remote_pty(
+        &self,
+        _cwd_rel: Option<&str>,
+        _command: &str,
+        _interactive: bool,
+    ) -> Option<RemotePty> {
         None
     }
     /// Whether writes/edits are prohibited on this root.
@@ -293,15 +330,25 @@ pub(crate) fn already_exists(rel: &str) -> ToolError {
     ))
 }
 
+/// An error of the shared file operations as a tool reports it.
+pub(crate) fn fs_error(e: FsError) -> ToolError {
+    match e {
+        FsError::Invalid(m) => ToolError::InvalidArguments(m),
+        FsError::NotFound(m) | FsError::Failed(m) => ToolError::Failed(m),
+        FsError::Cancelled => ToolError::Cancelled,
+    }
+}
+
 mod edit;
 mod local;
-mod stream;
 
 pub use edit::TextEdit;
 pub(crate) use edit::compute_edit;
 pub use local::LocalWorkspaceBackend;
 pub(crate) use local::{
-    command_output, compute_write, format_read, format_search_in_file, glob_matcher, grab,
-    spawn_readers,
+    command_output, compute_write, format_read, format_search_in_file, grab, spawn_readers,
 };
-pub use stream::write_local_atomic;
+/// Parameters for a `grep` search across a workspace backend.
+pub use oort_workspace_fs::GrepQuery as GrepRequest;
+pub use oort_workspace_fs::GrepResult;
+pub use oort_workspace_fs::write_atomic as write_local_atomic;

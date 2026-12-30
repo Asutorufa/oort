@@ -40,6 +40,7 @@ oort-project-docs = { path = "../project-docs" }
 oort-reviewer = { path = "../reviewer" }
 oort-skills = { path = "../skills" }
 oort-terminal = { path = "../terminal" }
+oort-node-proto = { path = "../node-proto", features = ["client"] }
 oort-tools = { path = "../tools" }
 oort-sandbox = { path = "../sandbox" }
 oort-share = { path = "../share" }
@@ -84,6 +85,7 @@ flate2 = { version = "1", optional = true }
 sha2 = { version = "0.11", optional = true }
 
 [dev-dependencies]
+oort-node = { path = "../node" }
 reqwest = { workspace = true, features = ["http2", "multipart"] }
 sqlx = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

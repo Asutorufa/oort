@@ -422,7 +422,7 @@ async fn git_worktrees(
     let local = ws
         .roots
         .iter()
-        .any(|r| r.alias == found.root && r.ssh.is_none());
+        .any(|r| r.alias == found.root && !r.is_remote());
     if local && !found.worktrees.is_empty() {
         let mut links = worktree_links(&mgr).await;
         for wt in &mut found.worktrees {

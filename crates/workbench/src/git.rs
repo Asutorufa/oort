@@ -164,7 +164,7 @@ pub async fn git_diff(ws: &Workbench, q: GitDiffQuery) -> Result<GitDiffResponse
 
     // Synthesize a unified diff for untracked files when viewing working tree or base compare.
     if diff_text.trim().is_empty() && (!q.staged || base_ref.is_some()) {
-        let bytes = match &target.ssh {
+        let bytes = match &target.remote {
             Some(remote) => remote.read_bytes(&rel_str).await.ok().map(|(_, b)| b),
             None => resolve_local_existing(&target.path, &rel)
                 .ok()
@@ -579,7 +579,7 @@ pub async fn git_branches(
     q: RootQuery,
 ) -> Result<GitBranchesResponse, WorkbenchError> {
     let target = resolve_target_root(&ws.roots, q.root.as_deref(), q.worktree.as_deref()).await?;
-    let is_ssh = target.ssh.is_some();
+    let is_remote = target.is_remote();
     let current_top = normalized_toplevel(&target).await;
     let out = git_for(
         &target,
@@ -612,7 +612,7 @@ pub async fn git_branches(
             current = Some(name.to_string());
         }
         let (worktree_id, worktree_path, is_other_worktree) = if !raw_wt.is_empty() {
-            let norm = normalize_path_for_id(raw_wt, is_ssh);
+            let norm = normalize_path_for_id(raw_wt, is_remote);
             let wt_id = worktree_id_for_path(&norm);
             let other = !is_cur && norm != current_top;
             (Some(wt_id), Some(norm), other)

@@ -30,7 +30,8 @@ export interface TerminalRoot {
   /** Alias sent to the server ("" = primary root). */
   alias: string;
   label: string;
-  ssh: boolean;
+  /** On another machine: "SSH" or "Node". */
+  remote?: string;
 }
 
 /** The tab last selected in a chat, so reopening the drawer returns to it. */
@@ -462,7 +463,7 @@ export default function TerminalDrawer({
             const s = states[tab.term_id];
             const agent = isAgentTab(tab);
             const running = tab.running && s !== "exited" && s !== "closed";
-            const dot = !running ? "off" : agent ? "warn" : tab.kind === "ssh" ? "ssh" : "ok";
+            const dot = !running ? "off" : agent ? "warn" : tab.kind !== "local" ? "ssh" : "ok";
             return (
               <div
                 key={tab.term_id}
@@ -521,7 +522,7 @@ export default function TerminalDrawer({
                 label: tabDisplayLabel(tab),
                 title: tab.command ? `${tab.command} · ${tab.cwd}` : `${tab.program} · ${tab.cwd}`,
                 agent,
-                dot: !running ? "off" : agent ? "warn" : tab.kind === "ssh" ? "ssh" : "ok",
+                dot: !running ? "off" : agent ? "warn" : tab.kind !== "local" ? "ssh" : "ok",
                 exitCode: agent && !running && tab.exit_code != null ? tab.exit_code : null,
               };
             })}
@@ -561,9 +562,9 @@ export default function TerminalDrawer({
                     void open(r);
                   }}
                 >
-                  <span className={`term-dot ${r.ssh ? "ssh" : "ok"}`} />
+                  <span className={`term-dot ${r.remote ? "ssh" : "ok"}`} />
                   <span className="menu-item-label">{r.label}</span>
-                  {r.ssh && <span className="term-ssh-badge">SSH</span>}
+                  {r.remote && <span className="term-ssh-badge">{r.remote}</span>}
                 </button>
               ))}
             </div>

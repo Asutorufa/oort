@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
+use crate::registry::Place;
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -80,6 +81,9 @@ struct ListParams {
     prefix: Option<String>,
     /// Browse this SSH host instead of the server's filesystem (#100).
     ssh_host_id: Option<String>,
+    /// Browse this remote node instead (#322).
+    #[serde(default)]
+    remote_node_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -173,15 +177,16 @@ async fn list_dir(
     State(m): State<AppState>,
     Query(params): Query<ListParams>,
 ) -> ApiResult<DirListing> {
-    let Some(host_id) = params
-        .ssh_host_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return Ok(Json(blocking(move || list(params)).await?));
+    let place = Place::new(
+        params.ssh_host_id.as_deref(),
+        params.remote_node_id.as_deref(),
+    )?;
+    let host_id = match place {
+        Place::Local => return Ok(Json(blocking(move || list(params)).await?)),
+        Place::Node(id) => return Ok(Json(list_node(&m, &id, params).await?)),
+        Place::Ssh(id) => id,
     };
-    let target = m.registry().ssh_target(host_id).await?;
+    let target = m.registry().ssh_target(&host_id).await?;
     let r = oort_tools::ssh::list_dirs(
         &target,
         params.path.as_deref().unwrap_or(""),
@@ -211,6 +216,47 @@ async fn list_dir(
             })
             .collect(),
     }))
+}
+
+/// Only the directories the node declared are visible.
+async fn list_node(m: &AppState, id: &str, params: ListParams) -> Result<DirListing, ApiError> {
+    let node = m.registry().nodes.get(id).await?;
+    let start = match params.path.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => p.to_string(),
+        _ => {
+            let saved = m.registry().nodes.store().get_remote_node(id).await?;
+            saved.about.default_path.unwrap_or_default()
+        }
+    };
+    let r = oort_tools::node::browse_node(
+        &node,
+        &start,
+        params.include_hidden,
+        params.prefix.as_deref().unwrap_or(""),
+        MAX_ENTRIES,
+    )
+    .await
+    .map_err(crate::nodes::api_error)?;
+    Ok(DirListing {
+        cwd: start,
+        current_path: r.current_path,
+        parent_path: r.parent_path,
+        home_dir: None,
+        exists: r.exists,
+        is_dir: r.is_dir,
+        readable: r.readable,
+        truncated: r.truncated,
+        entries: r
+            .entries
+            .into_iter()
+            .map(|e| DirEntryView {
+                name: e.name,
+                path: e.path,
+                is_git_repo: e.is_git_repo,
+                is_hidden: e.is_hidden,
+            })
+            .collect(),
+    })
 }
 
 // ----- recent workspaces ---------------------------------------------------------------------

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oort_agent::ToolError;
+use oort_node_proto::client::NodeHandle;
 use tokio::sync::broadcast;
 
 /// Who spawned a managed Command PTY.
@@ -53,6 +54,19 @@ pub struct CommandPtySpec {
     /// Optional byte cap on retained output for `output()`.
     pub output_byte_limit: Option<usize>,
     pub origin: CommandOrigin,
+    /// Run this instead of `program` and `args`, on a remote node (#322).
+    pub remote: Option<RemotePty>,
+}
+
+/// A command for a pseudo terminal of a remote node.
+#[derive(Debug, Clone)]
+pub struct RemotePty {
+    pub node: Arc<NodeHandle>,
+    pub root: String,
+    /// Relative to `root`.
+    pub cwd: String,
+    /// One line for the node's shell.
+    pub command: String,
 }
 
 /// Exit status of a managed command PTY.

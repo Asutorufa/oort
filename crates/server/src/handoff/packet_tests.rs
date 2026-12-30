@@ -16,6 +16,7 @@ fn files(n: usize) -> WorkspaceRootChanges {
         read_only: false,
         is_git_repo: true,
         ssh_host: None,
+        remote_node: None,
         branch: Some("feat/pool".into()),
         base: None,
         insertions: 10,

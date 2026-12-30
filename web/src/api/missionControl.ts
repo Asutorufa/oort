@@ -32,7 +32,7 @@ export interface PendingRequest {
 }
 
 export interface CardWorkspace {
-  kind: "local" | "worktree" | "ssh";
+  kind: "local" | "worktree" | "ssh" | "node";
   label: string;
   branch?: string;
   base_branch?: string;
