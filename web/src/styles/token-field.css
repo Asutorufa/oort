@@ -1,0 +1,20 @@
+/* A field of tokens (tags, ids): `.token-field` holds `.token`s, each with its `.token-x`, and an input
+   in the same row. Only the field has a line; a token is a plain face on it. */
+.token-field { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: var(--control-h); padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); cursor: text; transition: border-color .15s, background-color .15s; }
+.token-field:focus-within { border-color: var(--focus-line); }
+.token-field.disabled { cursor: default; }
+.token-field > input:not([type="range"]) { flex: 1 1 96px; width: auto; min-width: 72px; height: 22px; padding: 0 2px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-primary); font-size: 12.5px; line-height: 22px; }
+
+.token { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; height: 22px; padding: 0 5px 0 8px; border-radius: 5px; background: var(--bg-active); color: var(--text-primary); font-size: 12px; line-height: 22px; white-space: nowrap; cursor: default; }
+.token:not(:has(.token-x)) { padding-right: 8px; }
+.token-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.token-hash { color: var(--text-muted); }
+/* Quiet until the pointer is on its token. */
+.token-x { position: relative; display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: .35; cursor: pointer; transition: opacity .12s; }
+.token:hover .token-x { opacity: .85; }
+button.token-x:hover:not(:disabled) { background: transparent; color: inherit; opacity: 1; }
+.token-x:focus-visible { opacity: 1; }
+@media (pointer: coarse) {
+  /* A finger needs more than what is drawn. */
+  .token-x::before { content: ""; position: absolute; inset: -6px -5px -6px -4px; }
+}

@@ -147,7 +147,7 @@
   [data-theme="native"] :is(#native, .model-pop .segmented button) { flex: 1 1 auto; padding: 0 3px; font-size: 11.5px; }
 
   /* ===== fields ===== */
-  [data-theme="native"] :is(.field, .pf) input:where(:not([type="range"], .mem-tags-box input)) { height: 30px; }
+  [data-theme="native"] :is(.field, .pf) input:where(:not([type="range"], .token-field input)) { height: 30px; }
   :root[data-theme="native"] :is(
     .wsp-field, .pf-inline, .kv-row input, .mem-search, .u-input-wrap, .mcp-prompt-arg-field input,
     .au-box, .au-field .wsp-field, .ch-input, .ch-box,
@@ -155,16 +155,14 @@
     .approvals-form-grid input:not([type="checkbox"]), .approvals-reviewer-grid input:not([type="range"])
   ) { height: 30px; border-radius: 6px; }
   [data-theme="native"] .select-trigger:where(:not(.tool, .ghost)) { height: 30px; font-size: 13px; }
-  [data-theme="native"] .mem-tags-box { min-height: 30px; }
-  [data-theme="native"] .field .mem-tags-box > input:not([type="range"]) { height: 24px; }
   [data-theme="native"] .widget { --control-h: 30px; }
   [data-theme="native"] :is(.au-text, .ch-textarea, .mc-search, .lib-search-box) { border-radius: 6px; }
 
   [data-theme="native"] :is(#native,
-    .settings :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box) input), textarea),
-    .modal :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .cmdk-search) input), textarea),
+    .settings :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .token-field, .mem-search, .u-input-wrap, .au-box, .ch-box) input), textarea),
+    .modal :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .token-field, .cmdk-search) input), textarea),
     .widget .wfield > input:not([type="range"], [type="checkbox"]),
-    .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .lib-search-box, .au-box, .ch-box, .wb-commit-box textarea
+    .wsp-field, .pf-inline, .token-field, .mem-search, .u-input-wrap, .lib-search-box, .au-box, .ch-box, .wb-commit-box textarea
   ) { border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--field); box-shadow: none; }
   /* Search is part of a list, not of a form. */
   :root[data-theme="native"] :is(#native, .mc-search, .lib-search-box, .mem-search, .wb-search-box, .sb-search):not(:focus-within) { border: 1px solid transparent; background: var(--seg-track); box-shadow: none; }
@@ -191,11 +189,11 @@
 /* ===== focus of fields ===== */
 /* The line is all that changes. Fields have their plain line from a rule with `#native`. */
 [data-theme="native"] :is(#native,
-  :is(.settings, .modal) :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box, .cmdk-search) input), textarea),
+  :is(.settings, .modal) :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .token-field, .mem-search, .u-input-wrap, .au-box, .ch-box, .cmdk-search) input), textarea),
   .widget .wfield > input, .wb-commit-box textarea, .wb-branch-create input, .mcp-prompt-arg-field input, .lib-inline-create input, .edit-card .edit-input
 ):focus,
 [data-theme="native"] :is(#native,
-  .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .lib-tags-field, .au-box, .ch-box, .winput, .wb-search-box, .wb-history-search, .table-search-box
+  .wsp-field, .pf-inline, .token-field, .mem-search, .u-input-wrap, .mc-search, .lib-search-box, .au-box, .ch-box, .winput, .wb-search-box, .wb-history-search, .table-search-box
 ):focus-within { border-color: var(--focus-line); box-shadow: none; outline: none; }
 
 /* ===== the button over a list ===== */

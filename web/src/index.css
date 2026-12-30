@@ -48,7 +48,7 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); }
 /* A field in focus changes the color of its line and gets a little lighter: no ring or glow around it, in
    any theme. A field in a box leaves that to the box. */
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--focus-line); }
-:is(input, textarea, select):focus, :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box, .winput, .wstep):focus-within { --field: var(--field-focus); }
+:is(input, textarea, select):focus, :is(.wsp-field, .pf-inline, .token-field, .mem-search, .u-input-wrap, .au-box, .ch-box, .winput, .wstep):focus-within { --field: var(--field-focus); }
 /* These have no line to color. */
 :is(input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent); outline-offset: 2px; }
 /* Without the browser's grip a text field grows with its text instead. There `rows` counts for nothing, so

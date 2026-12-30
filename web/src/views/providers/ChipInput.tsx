@@ -44,14 +44,14 @@ export function ChipInput({
   const remove = (v: string) => onChange(values.filter((x) => x !== v));
 
   return (
-    <div ref={wrap} className={`chip-input ${disabled ? "disabled" : ""}`} onClick={() => input.current?.focus()}>
+    <div ref={wrap} className={`token-field ${disabled ? "disabled" : ""}`} onClick={() => input.current?.focus()}>
       <AnimatePresence initial={false}>
         {values.map((v) => (
-          <motion.span key={v} className={`chip-input-chip ${mono ? "mono" : ""}`} layout initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} transition={fade}>
-            {v}
+          <motion.span key={v} className={`token ${mono ? "mono" : ""}`} layout initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} transition={fade}>
+            <span className="token-text">{v}</span>
             {!disabled && (
-              <button type="button" className="chip-input-x" aria-label={t("provx.removeChip", { value: v })} onClick={(e) => (e.stopPropagation(), remove(v))}>
-                <XIcon size={11} />
+              <button type="button" className="token-x" aria-label={t("provx.removeChip", { value: v })} onClick={(e) => (e.stopPropagation(), remove(v))}>
+                <XIcon size={10} />
               </button>
             )}
           </motion.span>

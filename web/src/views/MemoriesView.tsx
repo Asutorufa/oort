@@ -343,17 +343,17 @@ export function MemoriesView({ selected }: { selected: string | null }) {
                   />
                 </Field>
                 <Field label={t("mem.tags")} hint={t("mem.tagHint")}>
-                  <div className="mem-tags-box">
+                  <div className="token-field" onClick={(e) => e.target === e.currentTarget && e.currentTarget.querySelector("input")?.focus()}>
                     {form.tags.map((tag) => (
-                      <span key={tag} className="mem-tag">
-                        <span>{tag}</span>
+                      <span key={tag} className="token">
+                        <span className="token-text">{tag}</span>
                         <button
                           type="button"
-                          className="mem-tag-rm"
+                          className="token-x"
                           aria-label={`${t("common.delete")} ${tag}`}
                           onClick={() => set("tags", form.tags.filter((x) => x !== tag))}
                         >
-                          <XIcon size={12} />
+                          <XIcon size={10} />
                         </button>
                       </span>
                     ))}
