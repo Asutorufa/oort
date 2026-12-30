@@ -49,6 +49,7 @@ import type {
   ResolvedContext,
   BgTaskSummary,
   BgTaskRead,
+  CanvasContentResponse,
   TerminalConfig,
   TerminalInfo,
   WorkspaceFileContent,
@@ -215,6 +216,14 @@ export const sessions = {
     return request<{ root: string; path: string; etag: string; size_bytes: number; content?: string }>(
       "GET",
       `/sessions/${encodeURIComponent(id)}/canvas/file?${q}`,
+    );
+  },
+  /** Resolved source of one canvas version, fetched on demand when outside the loaded message window. */
+  canvasContent: (id: string, canvasId: string, version?: number) => {
+    const q = version != null ? `?v=${version}` : "";
+    return request<CanvasContentResponse>(
+      "GET",
+      `/sessions/${encodeURIComponent(id)}/canvas/content/${encodeURIComponent(canvasId)}${q}`,
     );
   },
 };

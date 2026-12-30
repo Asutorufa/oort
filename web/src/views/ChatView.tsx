@@ -226,7 +226,7 @@ function Session({
   const [planOpen, setPlanOpen] = useState(false);
   const {
     canvasOpen, setCanvasOpen, canvasMaximized, setCanvasMaximized, canvasHintDocId, setCanvasHintDocId,
-    activeCanvasId, activeCanvasVersion, adhocCanvas, canvases,
+    activeCanvasId, activeCanvasVersion, adhocCanvas, canvases, canvasContent,
     closeCanvas, openCanvasDoc, openCodeInCanvas, openWorkspaceFileInCanvas, openLocation, workbenchFileRequest,
   } = useChatCanvas({ id, detail, steps: live.steps, isPhone, isTablet, toast, setInspector, setWorkbenchMode });
   // Width of the side pane (Workspace / Canvas share the slot), remembered across reloads.
@@ -945,7 +945,7 @@ function Session({
         openTerminal={term.dockToSide}
         canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}
         canvasWidthPct={canvasWidthPct} resizingCanvas={resizingCanvas} startCanvasResize={startCanvasResize}
-        canvases={canvases} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}
+        canvases={canvases} canvasContent={canvasContent} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}
         openCanvasDoc={openCanvasDoc} openWorkspaceFileInCanvas={openWorkspaceFileInCanvas} closeCanvas={closeCanvas}
         onWorktreeChanged={() => {
           void refresh();

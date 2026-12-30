@@ -15,6 +15,7 @@ import { PluginUiPane } from "../components/chat/plugins/PluginUiPane";
 import type { RenderedCall } from "../components/chat/plugins/context";
 import { CanvasPane } from "../components/canvas/CanvasPane";
 import type { AdhocCanvas, CanvasDocument } from "../components/canvas/model";
+import type { CanvasContentLoader } from "../components/canvas/useCanvasContent";
 import type { Delivered } from "../components/attachments/deliverables";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useToast } from "../components/common/Toast";
@@ -101,6 +102,7 @@ export interface ChatSidePanesProps {
   resizingCanvas: boolean;
   startCanvasResize: (e: React.PointerEvent<HTMLDivElement>) => void;
   canvases: CanvasDocument[];
+  canvasContent: CanvasContentLoader;
   activeCanvasId: string | null;
   activeCanvasVersion: number | null;
   adhocCanvas: AdhocCanvas | null;
@@ -163,6 +165,7 @@ export function ChatSidePanes({
   resizingCanvas,
   startCanvasResize,
   canvases,
+  canvasContent,
   activeCanvasId,
   activeCanvasVersion,
   adhocCanvas,
@@ -294,6 +297,7 @@ export function ChatSidePanes({
               sessionId={id}
               hasWorkspace={hasWorkspace}
               canvases={canvases}
+              contentLoader={canvasContent}
               activeId={activeCanvasId}
               activeVersion={activeCanvasVersion}
               adhoc={adhocCanvas}

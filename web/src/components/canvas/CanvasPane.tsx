@@ -4,7 +4,6 @@ import { errorText, sessions } from "../../api";
 import {
   AlertIcon,
   ArrowLeftIcon,
-  ChevronDown,
   CopyIcon,
   DownloadIcon,
   FolderIcon,
@@ -29,7 +28,7 @@ import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
 import { hashString } from "../../lib/mermaid";
-import { Collapse, Popover, SegmentedControl, Select } from "../ui";
+import { Popover, SegmentedControl, Select } from "../ui";
 import {
   canvasExtension,
   computeLineDiff,
@@ -46,6 +45,8 @@ import { loadCanvasState, saveCanvasState } from "./canvasState";
 import { LiveFileNote } from "./LiveFileNote";
 import { CanvasShare } from "../share/CanvasShare";
 import { CanvasSaveToLibrary } from "./CanvasSaveToLibrary";
+import { CanvasConsoleDrawer, type ConsoleEntry } from "./CanvasConsoleDrawer";
+import type { CanvasContentLoader } from "./useCanvasContent";
 import { useLiveCanvasFile } from "./useLiveCanvasFile";
 import { CanvasDiffView, CanvasSourceView } from "./CanvasSourceView";
 import { CanvasMarkdownView, type PickedMarkdownElement } from "./CanvasMarkdownView";
@@ -54,12 +55,6 @@ type ViewMode = "preview" | "source" | "diff";
 /** As their tabs stand. */
 const VIEWS: ViewMode[] = ["preview", "source", "diff"];
 type ViewportPreset = "desktop" | "tablet" | "mobile";
-
-interface ConsoleEntry {
-  id: number;
-  level: "log" | "info" | "warn" | "error";
-  message: string;
-}
 
 type AnnotateTarget =
   | { kind: "element"; selector: string; snippet: string }
@@ -85,6 +80,7 @@ export interface CanvasPaneProps {
   sessionId: string;
   hasWorkspace: boolean;
   canvases: CanvasDocument[];
+  contentLoader?: CanvasContentLoader;
   activeId: string | null;
   activeVersion: number | null;
   adhoc: AdhocCanvas | null;
@@ -102,6 +98,7 @@ export function CanvasPane({
   sessionId,
   hasWorkspace,
   canvases,
+  contentLoader,
   activeId,
   activeVersion,
   adhoc,
@@ -153,6 +150,39 @@ export function CanvasPane({
   const failedPatches = adhoc ? 0 : (currentVersionObj?.failedPatches ?? 0);
 
   const [view, setView] = useState<ViewMode>(streaming ? "source" : "preview");
+  const needsCurrentContent =
+    !adhoc && !!activeDoc && !!currentVersionObj && !live && !streaming && !currentVersionObj.contentLoaded;
+  const needsPrevContent =
+    !adhoc && view === "diff" && !!activeDoc && !!prevVersionObj && !prevVersionObj.live && !prevVersionObj.streaming && !prevVersionObj.contentLoaded;
+  const currentLoadError =
+    needsCurrentContent && currentVersionObj ? (contentLoader?.errors.get(currentVersionObj.callId) ?? null) : null;
+  const prevLoadError =
+    needsPrevContent && prevVersionObj ? (contentLoader?.errors.get(prevVersionObj.callId) ?? null) : null;
+  const contentLoading = needsCurrentContent && !currentLoadError;
+  const diffLoading = view === "diff" && (contentLoading || (needsPrevContent && !prevLoadError));
+  const activeLoadError = view === "diff" ? (currentLoadError ?? prevLoadError) : currentLoadError;
+
+  useEffect(() => {
+    if (needsCurrentContent && activeDoc && currentVersionObj) {
+      contentLoader?.ensure(activeDoc.id, currentVersionObj.version, currentVersionObj.callId);
+    }
+  }, [needsCurrentContent, activeDoc, currentVersionObj, contentLoader]);
+
+  useEffect(() => {
+    if (needsPrevContent && activeDoc && prevVersionObj) {
+      contentLoader?.ensure(activeDoc.id, prevVersionObj.version, prevVersionObj.callId);
+    }
+  }, [needsPrevContent, activeDoc, prevVersionObj, contentLoader]);
+
+  const retryContentLoad = useCallback(() => {
+    if (!activeDoc || !contentLoader) return;
+    if (currentLoadError && currentVersionObj) {
+      contentLoader.ensure(activeDoc.id, currentVersionObj.version, currentVersionObj.callId, true);
+    }
+    if (prevLoadError && prevVersionObj) {
+      contentLoader.ensure(activeDoc.id, prevVersionObj.version, prevVersionObj.callId, true);
+    }
+  }, [activeDoc, contentLoader, currentLoadError, currentVersionObj, prevLoadError, prevVersionObj]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const slideBody = useCallback((side: Side, change: () => void) => slidePane({ pane: () => bodyRef.current, side: () => side, change }), []);
   /** The way the pill goes. */
@@ -267,7 +297,7 @@ export function CanvasPane({
 
   // Compile Mermaid diagrams offline using Oort's bundled mermaid library.
   const mermaid = useMermaidSvg({
-    enabled: kind === "mermaid" && !streaming,
+    enabled: kind === "mermaid" && !streaming && !contentLoading && !currentLoadError,
     code: content,
     mode,
     theme,
@@ -295,7 +325,7 @@ export function CanvasPane({
   );
 
   const srcdoc = useMemo(() => {
-    if (streaming || kind === "markdown") return "";
+    if (streaming || contentLoading || currentLoadError || kind === "markdown") return "";
     if (kind === "mermaid" && mermaid.loading) return "";
     return buildCanvasSrcdoc({
       kind,
@@ -306,7 +336,7 @@ export function CanvasPane({
       mermaidSvg: mermaid.svg,
       mermaidError: mermaid.error,
     });
-  }, [streaming, kind, content, sessionId, canvasId, mermaid.loading, mermaid.svg, mermaid.error]);
+  }, [streaming, contentLoading, currentLoadError, kind, content, sessionId, canvasId, mermaid.loading, mermaid.svg, mermaid.error]);
 
   const iframeKey = useMemo(
     () => (srcdoc ? `${canvasId}-${versionNum ?? "adhoc"}-${hashString(srcdoc)}` : ""),
@@ -363,9 +393,9 @@ export function CanvasPane({
   }, [sessionId, canvasId, onAsk]);
 
   const diffLines = useMemo(() => {
-    if (view !== "diff" || !prevVersionObj) return [];
+    if (view !== "diff" || !prevVersionObj || diffLoading || activeLoadError) return [];
     return computeLineDiff(prevVersionObj.content, content);
-  }, [view, prevVersionObj, content]);
+  }, [view, prevVersionObj, diffLoading, activeLoadError, content]);
 
   const errorEntries = useMemo(() => logs.filter((l) => l.level === "error"), [logs]);
   const lineCount = useMemo(() => (content ? content.split("\n").length : 0), [content]);
@@ -440,6 +470,21 @@ export function CanvasPane({
     }
   };
 
+  const contentUnavailable = contentLoading || !!currentLoadError;
+  const renderLoadFallback = (loading: boolean, error: string | null) =>
+    loading ? (
+      <div className="canvas-loading">
+        <Spinner size={16} />
+      </div>
+    ) : error ? (
+      <div className="canvas-loading canvas-load-error">
+        <span>{error}</span>
+        <button type="button" className="btn ghost small" onClick={retryContentLoad}>
+          {t("loop.retry")}
+        </button>
+      </div>
+    ) : null;
+
   const viewOptions: Array<{ value: ViewMode; label: string }> = [
     { value: "preview", label: t("canvas.viewPreview") },
     { value: "source", label: t("canvas.viewSource") },
@@ -502,8 +547,8 @@ export function CanvasPane({
         </div>
 
         <div className="canvas-head-right">
-          <CanvasSaveToLibrary sessionId={sessionId} canvasId={canvasId} title={title} kind={kind} content={content} inline={adhoc !== null} disabled={streaming || !content.trim()} />
-          <CanvasShare sessionId={sessionId} canvasId={canvasId} version={versionNum} inline={adhoc !== null} kind={kind} title={title} content={content} disabled={streaming || !content.trim()} />
+          <CanvasSaveToLibrary sessionId={sessionId} canvasId={canvasId} title={title} kind={kind} content={content} inline={adhoc !== null} disabled={streaming || contentLoading || !!currentLoadError || !content.trim()} />
+          <CanvasShare sessionId={sessionId} canvasId={canvasId} version={versionNum} inline={adhoc !== null} kind={kind} title={title} content={content} disabled={streaming || contentLoading || !!currentLoadError || !content.trim()} />
           {!isPhone && isTablet && onToggleMaximize && (
             <button
               type="button"
@@ -558,6 +603,7 @@ export function CanvasPane({
                     type="button"
                     role="menuitem"
                     className="menu-item"
+                    disabled={contentUnavailable}
                     onClick={() => {
                       setMoreOpen(false);
                       void handleCopy();
@@ -570,6 +616,7 @@ export function CanvasPane({
                     type="button"
                     role="menuitem"
                     className="menu-item"
+                    disabled={contentUnavailable}
                     onClick={() => {
                       setMoreOpen(false);
                       handleDownload();
@@ -583,6 +630,7 @@ export function CanvasPane({
                       type="button"
                       role="menuitem"
                       className="menu-item"
+                      disabled={contentUnavailable}
                       onClick={() => {
                         setMoreOpen(false);
                         setSaveOpen((o) => !o);
@@ -612,6 +660,7 @@ export function CanvasPane({
               <button
                 type="button"
                 className="insp-icon"
+                disabled={contentUnavailable}
                 onClick={() => void handleCopy()}
                 title={copied ? t("common.copied") : t("common.copy")}
                 aria-label={t("common.copy")}
@@ -621,6 +670,7 @@ export function CanvasPane({
               <button
                 type="button"
                 className="insp-icon"
+                disabled={contentUnavailable}
                 onClick={handleDownload}
                 title={t("canvas.download")}
                 aria-label={t("canvas.download")}
@@ -631,6 +681,7 @@ export function CanvasPane({
                 <button
                   type="button"
                   className={`insp-icon ${saveOpen ? "on" : ""}`}
+                  disabled={contentUnavailable}
                   onClick={() => setSaveOpen((o) => !o)}
                   title={t("canvas.saveWorkspace")}
                   aria-label={t("canvas.saveWorkspace")}
@@ -764,7 +815,7 @@ export function CanvasPane({
         {view === "preview" && !streaming && (
           <div className={`canvas-stage ${viewport !== "desktop" ? "framed" : ""}`}>
             <div className="canvas-frame-wrap" style={{ width: viewportWidth }}>
-              {kind === "markdown" ? (
+              {renderLoadFallback(contentLoading, currentLoadError) ?? (kind === "markdown" ? (
                 <CanvasMarkdownView
                   content={content}
                   pickMode={pickMode && view === "preview"}
@@ -794,7 +845,7 @@ export function CanvasPane({
                     if (pickMode) syncPickMode(true);
                   }}
                 />
-              )}
+              ))}
             </div>
 
             {picked && (
@@ -859,78 +910,36 @@ export function CanvasPane({
           </div>
         )}
 
-        {(view === "source" || streaming) && (
-          <CanvasSourceView
-            content={content}
-            kind={kind}
-            streaming={streaming}
-            preRef={streamPreRef}
-          />
-        )}
+        {(view === "source" || streaming) &&
+          ((!streaming && renderLoadFallback(contentLoading, currentLoadError)) || (
+            <CanvasSourceView
+              content={content}
+              kind={kind}
+              streaming={streaming}
+              preRef={streamPreRef}
+            />
+          ))}
 
-        {view === "diff" && prevVersionObj && (
-          <CanvasDiffView
-            diffLines={diffLines}
-            kind={kind}
-            prevVersion={prevVersionObj.version}
-            currVersion={versionNum ?? prevVersionObj.version + 1}
-          />
-        )}
+        {view === "diff" &&
+          prevVersionObj &&
+          (renderLoadFallback(diffLoading, activeLoadError) ?? (
+            <CanvasDiffView
+              diffLines={diffLines}
+              kind={kind}
+              prevVersion={prevVersionObj.version}
+              currVersion={versionNum ?? prevVersionObj.version + 1}
+            />
+          ))}
       </div>
 
-      {/* Collapsible Console Drawer */}
-      <div className={`canvas-console ${consoleOpen ? "open" : ""}`}>
-        <div className="canvas-console-bar">
-          <button
-            type="button"
-            className="canvas-console-toggle"
-            onClick={() => setConsoleOpen((o) => !o)}
-          >
-            <span className={`canvas-console-chev ${consoleOpen ? "open" : ""}`}>
-              <ChevronDown size={12} />
-            </span>
-            <span>{t("canvas.console")}</span>
-            {logs.length > 0 && <span className="canvas-console-count">{logs.length}</span>}
-            {errorEntries.length > 0 && (
-              <span className="canvas-console-err-badge">
-                <AlertIcon size={11} />
-                {errorEntries.length}
-              </span>
-            )}
-          </button>
-          <div className="canvas-console-actions">
-            {errorEntries.length > 0 && (
-              <button
-                type="button"
-                className="canvas-fix-btn"
-                onClick={() => void handleFixWithAgent()}
-              >
-                {t("canvas.fixWithAgent")}
-              </button>
-            )}
-            {logs.length > 0 && (
-              <button type="button" className="text-btn" onClick={() => setLogs([])}>
-                {t("canvas.consoleClear")}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <Collapse open={consoleOpen}>
-          <div className="canvas-console-body">
-            {logs.length === 0 ? (
-              <div className="canvas-console-empty">{t("canvas.consoleEmpty")}</div>
-            ) : (
-              logs.map((entry) => (
-                <div key={entry.id} className={`canvas-console-row ${entry.level}`}>
-                  <span className="canvas-console-lvl">{entry.level}</span>
-                  <span className="canvas-console-msg">{entry.message}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </Collapse>
-      </div>
+      <CanvasConsoleDrawer
+        logs={logs}
+        errorCount={errorEntries.length}
+        open={consoleOpen}
+        onToggle={() => setConsoleOpen((o) => !o)}
+        onFixWithAgent={() => void handleFixWithAgent()}
+        onClear={() => setLogs([])}
+      />
     </div>
   );
 }

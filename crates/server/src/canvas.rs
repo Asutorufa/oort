@@ -10,9 +10,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oort_agent::{LocalTool, SessionStore, Tool, ToolContext, ToolError, ToolOutput};
-use oort_llm::ToolDefinition;
+use oort_llm::{Message, ToolDefinition};
 pub use oort_share::canvas::{CANVAS_KINDS, kind_for_path};
 use oort_share::canvas::{CanvasSource, CanvasVersion, derive_versions};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 pub const READ_CANVAS: &str = "read_canvas";
@@ -236,6 +237,84 @@ pub fn validate(args: &Value) -> Result<ValidatedCanvas<'_>, String> {
         path: None,
         root: None,
     })
+}
+
+// ----- SessionDetail lightweight canvas index ------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CanvasLiveFileView {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CanvasVersionSummary {
+    pub version: usize,
+    pub call_id: String,
+    pub seq: usize,
+    pub title: String,
+    pub kind: String,
+    pub patched: bool,
+    pub patch_count: usize,
+    pub failed_patches: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<CanvasLiveFileView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CanvasDocumentSummary {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub versions: Vec<CanvasVersionSummary>,
+    pub latest_seq: usize,
+}
+
+/// Lightweight index of all canvases across the whole history (without inline source bodies),
+/// included in `SessionDetail` so windowed sessions (`?tail=`) still know every canvas and its
+/// true version numbers.
+pub fn derive_summaries(messages: &[Message]) -> Vec<CanvasDocumentSummary> {
+    let versions = derive_versions(messages);
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    let mut docs: Vec<CanvasDocumentSummary> = Vec::new();
+    for v in versions {
+        let live = match v.source {
+            CanvasSource::LiveFile(live) => Some(CanvasLiveFileView {
+                path: live.path,
+                root: live.root,
+            }),
+            CanvasSource::Inline(_) => None,
+        };
+        let summary = CanvasVersionSummary {
+            version: v.version,
+            call_id: v.call_id,
+            seq: v.seq,
+            title: v.title.clone(),
+            kind: v.kind.clone(),
+            patched: v.patched,
+            patch_count: v.patch_count,
+            failed_patches: v.failed_patches,
+            live,
+        };
+        if let Some(&idx) = index_by_id.get(&v.canvas_id) {
+            let doc = &mut docs[idx];
+            doc.title = v.title;
+            doc.kind = v.kind;
+            doc.latest_seq = v.seq;
+            doc.versions.push(summary);
+        } else {
+            index_by_id.insert(v.canvas_id.clone(), docs.len());
+            docs.push(CanvasDocumentSummary {
+                id: v.canvas_id,
+                title: v.title,
+                kind: v.kind,
+                versions: vec![summary],
+                latest_seq: v.seq,
+            });
+        }
+    }
+    docs
 }
 
 // ----- read_canvas ---------------------------------------------------------------------------

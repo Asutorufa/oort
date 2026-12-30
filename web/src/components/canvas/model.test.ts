@@ -224,4 +224,180 @@ describe("canvas model", () => {
     assert.deepEqual(doc.versions[0].live, { path: "notes.txt", root: "docs" });
     assert.equal(doc.versions[0].kind, "markdown");
   });
+
+  it("merges full-history server summaries with windowed raw messages, cache, and live drafts", () => {
+    // Only v2 (a patch) is inside the loaded tail window; v1 and `old-chart` are outside `raw`.
+    const raw: RawMessage[] = [
+      {
+        seq: 80,
+        role: "assistant",
+        usage: null,
+        content: [
+          {
+            kind: "tool_call",
+            id: "app_v2",
+            name: RENDER_CANVAS,
+            arguments: {
+              id: "app",
+              title: "App v2",
+              patches: [{ search: "v1", replace: "v2" }],
+            },
+          },
+          {
+            kind: "tool_call",
+            id: "full_v2",
+            name: RENDER_CANVAS,
+            arguments: {
+              id: "report",
+              title: "Report v2",
+              kind: "markdown",
+              content: "# Full v2",
+            },
+          },
+        ],
+      },
+    ];
+    const serverCanvases = [
+      {
+        id: "old-chart",
+        title: "Old Chart",
+        kind: "svg",
+        latest_seq: 3,
+        versions: [
+          {
+            version: 1,
+            call_id: "old_c1",
+            seq: 3,
+            title: "Old Chart",
+            kind: "svg",
+            patched: false,
+            patch_count: 0,
+            failed_patches: 0,
+          },
+        ],
+      },
+      {
+        id: "app",
+        title: "App v2",
+        kind: "html",
+        latest_seq: 80,
+        versions: [
+          {
+            version: 1,
+            call_id: "app_v1",
+            seq: 5,
+            title: "App",
+            kind: "html",
+            patched: false,
+            patch_count: 0,
+            failed_patches: 0,
+          },
+          {
+            version: 2,
+            call_id: "app_v2",
+            seq: 80,
+            title: "App v2",
+            kind: "html",
+            patched: true,
+            patch_count: 1,
+            failed_patches: 0,
+          },
+        ],
+      },
+      {
+        id: "report",
+        title: "Report v2",
+        kind: "markdown",
+        latest_seq: 80,
+        versions: [
+          {
+            version: 1,
+            call_id: "full_v1",
+            seq: 7,
+            title: "Report",
+            kind: "markdown",
+            patched: false,
+            patch_count: 0,
+            failed_patches: 0,
+          },
+          {
+            version: 2,
+            call_id: "full_v2",
+            seq: 80,
+            title: "Report v2",
+            kind: "markdown",
+            patched: false,
+            patch_count: 0,
+            failed_patches: 0,
+          },
+        ],
+      },
+    ];
+
+    // Before on-demand fetches: all 3 canvases appear with true version numbers.
+    // `app` v2 does NOT patch an empty string; `report` v2 resolves locally from `raw`.
+    const initial = deriveCanvases(raw, [], new Map(), parsePartialJson, serverCanvases, new Map());
+    assert.deepEqual(
+      initial.map((d) => [d.id, d.versions.length]),
+      [
+        ["old-chart", 1],
+        ["app", 2],
+        ["report", 2],
+      ],
+    );
+    assert.equal(initial[0].versions[0].contentLoaded, false);
+    assert.equal(initial[1].versions[0].contentLoaded, false);
+    assert.equal(initial[1].versions[1].contentLoaded, false);
+    assert.equal(initial[1].versions[1].content, "");
+    assert.equal(initial[2].versions[0].contentLoaded, false);
+    assert.equal(initial[2].versions[1].contentLoaded, true);
+    assert.equal(initial[2].versions[1].content, "# Full v2");
+
+    // Once `app_v1` arrives in the cache, `app_v2` (a patch in `raw`) resolves locally too!
+    const cache = new Map<string, string>([
+      ["old_c1", "<svg/>"],
+      ["app_v1", "<h1>v1</h1>"],
+    ]);
+    const loaded = deriveCanvases(raw, [], new Map(), parsePartialJson, serverCanvases, cache);
+    assert.equal(loaded[0].versions[0].contentLoaded, true);
+    assert.equal(loaded[0].versions[0].content, "<svg/>");
+    assert.equal(loaded[1].versions[0].contentLoaded, true);
+    assert.equal(loaded[1].versions[1].contentLoaded, true);
+    assert.equal(loaded[1].versions[1].content, "<h1>v2</h1>");
+
+    // A live streaming patch on top of `app` gets v3 and patches against v2.
+    const streaming = deriveCanvases(
+      raw,
+      [
+        {
+          seq: 82,
+          thinking: "",
+          thinkingMs: null,
+          thinkingStartedAt: null,
+          firstDeltaAt: null,
+          lastDeltaAt: null,
+          parts: null,
+          text: "",
+          citations: [],
+          serverTools: [],
+          drafts: [
+            {
+              id: "app_v3",
+              name: RENDER_CANVAS,
+              args: '{"id":"app","title":"App v3","patches":[{"search":"v2","replace":"v3"}]}',
+            },
+          ],
+        },
+      ],
+      new Map(),
+      parsePartialJson,
+      serverCanvases,
+      cache,
+    );
+    const app = streaming.find((d) => d.id === "app")!;
+    assert.equal(app.versions.length, 3);
+    assert.equal(app.versions[2].version, 3);
+    assert.equal(app.versions[2].contentLoaded, true);
+    assert.equal(app.versions[2].content, "<h1>v3</h1>");
+  });
 });
