@@ -16,9 +16,9 @@ kbd { font-size: 10.5px; padding: 0 5px; border: 1px solid var(--border-default)
 
 /* ----- controls ----- */
 button, .button, .btn {
-  font: inherit; font-size: 13px; padding: 6px 12px; border: 1px solid var(--border-default); background: var(--btn-secondary-bg);
+  font: inherit; font-size: var(--btn-size, 13px); padding: var(--btn-pad, 6px 12px); border: 1px solid var(--border-default); background: var(--btn-secondary-bg);
   color: var(--text-primary); border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center;
-  gap: 6px; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; line-height: 20px;
+  gap: 6px; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; line-height: var(--btn-line, 20px);
 }
 button:hover:not(:disabled), .button:hover, .btn:hover:not(:disabled) { background: var(--btn-secondary-hover); }
 button:disabled, .btn:disabled { opacity: .4; cursor: default; }
@@ -40,7 +40,7 @@ button.link, .text-btn {
 }
 button.link:hover:not(:disabled), .text-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 input, textarea, select {
-  font: inherit; font-size: 13.5px; width: 100%; padding: 8px 11px; border: 1px solid var(--border-default); border-radius: 8px;
+  font: inherit; font-size: var(--field-size, 13.5px); line-height: var(--field-line, inherit); width: 100%; padding: var(--field-pad, 8px 11px); border: 1px solid var(--border-default); border-radius: 8px;
   background: var(--bg-elevated); color: var(--text-primary); transition: border-color .15s, box-shadow .15s;
 }
 input::placeholder, textarea::placeholder { color: var(--text-muted); }

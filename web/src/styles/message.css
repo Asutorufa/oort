@@ -94,6 +94,24 @@ a:hover { text-decoration-color: currentColor; }
 .code-block.wrap pre { overflow: visible; white-space: pre-wrap; overflow-wrap: break-word; }
 .result-line { display: block; width: fit-content; max-width: 100%; margin: 4px 0; padding: 3px 10px; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-family: var(--mono); font-size: 12.5px; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* ----- Native: code, reasoning and tool rows as tight as its message blocks ----- */
+[data-theme="native"] :is(.mermaid-card, .think-viewport) { border-radius: 8px; }
+[data-theme="native"] .think-viewport { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+[data-theme="native"] :is(.tl-row, .tl-group-head) { border-radius: 6px; }
+[data-theme="native"] :is(.tl-chip, .tl-exit) { border-radius: 4px; }
+@media (min-width: 768px) and (pointer: fine) {
+  [data-theme="native"] .assistant-body { gap: 10px; }
+  [data-theme="native"] .markdown { line-height: 1.65; }
+  [data-theme="native"] :is(.code-block, .mermaid-card, .md-table-wrap) { margin: 10px 0; }
+  [data-theme="native"] .code-head { padding: 3px 8px 3px 12px; font-size: 11px; }
+  [data-theme="native"] .code-block pre { padding: 8px 12px 10px; }
+  [data-theme="native"] .mermaid-stage { padding: 14px 12px; }
+  [data-theme="native"] .think-viewport { padding: 6px 10px; line-height: 1.6; }
+  [data-theme="native"] :is(.tl-group, .tl-rail) { gap: 2px; }
+  [data-theme="native"] :is(.tl-row, .tl-group-head) { padding-top: 3px; padding-bottom: 3px; font-size: 12.5px; line-height: 18px; }
+  [data-theme="native"] .tl-panel { padding: 3px 0 3px 10px; }
+}
+
 /* ----- diagrams ----- */
 .mermaid-card {
   margin: 12px 0;

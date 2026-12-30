@@ -72,7 +72,19 @@
   :root[data-theme="native"] .conv { min-height: 28px; padding: 2px 8px; }
   :root[data-theme="native"] .conv-title { font-size: 12.5px; }
   :root[data-theme="native"] .conv-more { width: 22px; height: 22px; }
-  :root[data-theme="native"] .sb-panel { padding-bottom: 4px; }
+  /* As tall as the chat header and at the same edge, so the two rows are one line. */
+  :root[data-theme="native"] .sb-panel { padding: 0 8px 4px; }
+  :root[data-theme="native"] .sb-rail { padding: 0 0 4px; }
+  :root[data-theme="native"] .sb-top { height: 40px; margin-bottom: 4px; }
+  :root[data-theme="native"] .brand { gap: 7px; font-size: 13.5px; line-height: 20px; }
+  :root[data-theme="native"] :is(.sb-top-actions .nc-rail-btn, .sb-icon.sb-toggle) { width: 28px; height: 28px; }
+  :root[data-theme="native"] .conv-section + .conv-section { margin-top: 8px; }
+  :root[data-theme="native"] .conv-group-btn { padding: 2px 8px 3px; }
+  :root[data-theme="native"] :is(.conv-group-label, .conv-group-count) { font-size: 10.5px; letter-spacing: 0.04em; }
+  :root[data-theme="native"] .conv-group-proj-name { font-size: 11.5px; }
+  :root[data-theme="native"] .settings-rail { padding: 8px; }
+  :root[data-theme="native"] .settings-back { height: 28px; margin: 0; }
+  :root[data-theme="native"] .settings-group { padding: 0 8px; margin: 12px 0 3px; font-size: 10.5px; letter-spacing: 0.04em; }
   :root[data-theme="native"] .sb-bottom.sb-foot { padding-top: 4px; }
   :root[data-theme="native"] :is(.sb-foot-status, .sb-icon.sb-foot-btn) { height: 28px; }
   :root[data-theme="native"] .sb-icon.sb-foot-btn { width: 28px; }
@@ -89,28 +101,111 @@
 /* No stronger than the plain rules for these elements: many buttons are round, or parts of a strip. */
 :where([data-theme="native"]) :is(button, input, textarea, select) { border-radius: 6px; }
 [data-theme="native"] :is(.btn, .button):where(:not(.send, [class*="pill"], [class*="chip"])) { border-radius: 6px; }
-[data-theme="native"] :is(.select-trigger, .head-action, .accent-card, .menu-item, .add-row, .model-source, .modal-close, .tl-row, .tl-group-head) { border-radius: 6px; }
+[data-theme="native"] :is(.select-trigger, .head-action, .accent-card, .menu-item, .add-row, .model-source, .modal-close) { border-radius: 6px; }
 [data-theme="native"] .settings :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: 6px; }
 [data-theme="native"] :is(.segmented, .settings .segmented, .mission .segmented) { border-radius: 8px; }
 [data-theme="native"] :is(.segmented button, .segmented-pill, .settings .segmented-pill, .mission .segmented-pill) { border-radius: 6px; }
 
 @media (min-width: 768px) and (pointer: fine) {
-  [data-theme="native"] .chat-top { min-height: 40px; }
+  [data-theme="native"] .chat-top { min-height: 40px; gap: 8px; padding-inline: 12px; }
   [data-theme="native"] .chat-top.two-row { padding-top: 3px; padding-bottom: 3px; }
+  [data-theme="native"] .chat-title { font-size: 13.5px; }
+  [data-theme="native"] .chat-top-right { gap: 2px; }
   [data-theme="native"] :is(.chat-panes, .chat-pops) > :is(.btn, .plan-pill),
-  [data-theme="native"] .chat-top-right > .btn.ghost { height: 28px; }
-  [data-theme="native"] .chat-panes { height: 28px; padding: 0; }
-  [data-theme="native"] .chat-top-right .insp-icon { width: 28px; height: 28px; }
+  [data-theme="native"] .chat-top-right > .btn.ghost { height: 26px; padding: 0 7px; font-size: 12px; }
+  [data-theme="native"] .chat-panes { height: 26px; padding: 0; gap: 1px; }
+  [data-theme="native"] .chat-top-right .insp-icon { width: 26px; height: 26px; }
+  [data-theme="native"] :is(.chat-panes, .chat-pops) .obs-pill-count { background: transparent; padding: 0 2px; }
   [data-theme="native"] :is(.inspector-head, .wb-header, .canvas-head) { height: 40px; }
+  :root[data-theme="native"] :is(.lib-nav-head, .lib-list-top, .lib-stage-bar) { height: 40px; }
+  :root[data-theme="native"] :is(.term-bar, .wb-tab-bar, .wb-diff-bar) { height: 36px; }
+
+  /* Buttons and fields: the plain rules in index.css take these, so a control with a size of its own
+     keeps it. A field is 32px high. */
+  [data-theme="native"] {
+    --btn-pad: 4px 10px;
+    --btn-size: 12.5px;
+    --btn-line: 18px;
+    --field-pad: 5px 10px;
+    --field-size: 13px;
+    --field-line: 20px;
+  }
+  [data-theme="native"] :is(.field, .pf) input:where(:not([type="range"], .mem-tags-box input)) { height: 32px; border-radius: 6px; }
+  :root[data-theme="native"] :is(
+    .wsp-field, .pf-inline, .kv-row input, .mem-search, .u-input-wrap, .mcp-prompt-arg-field input, .wt-foot-buttons .btn,
+    .au-box, .au-field .select-trigger:not(.ghost), .au-field .wsp-field, .ch-input, .ch-box,
+    .approvals-test-bar input:not([type="checkbox"]), .approvals-test-bar .select-trigger, .approvals-test-bar .btn.primary,
+    .approvals-form-grid input:not([type="checkbox"]), .approvals-reviewer-grid input:not([type="range"])
+  ) { height: 32px; border-radius: 6px; }
+  :root[data-theme="native"] :is(.au-text, .ch-textarea, .mc-search) { border-radius: 6px; }
+  :root[data-theme="native"] .head-action { height: 28px; padding: 0 10px; font-size: 12.5px; }
   [data-theme="native"] .select-trigger:where(:not(.tool, .ghost)) { height: 32px; }
-  [data-theme="native"] .accent-card { height: 32px; padding: 0 12px 0 10px; }
+  [data-theme="native"] .accent-card { height: 30px; padding: 0 10px 0 9px; }
 }
 
 /* ===== 4. Conversation: cards and code (messages are in message.css) ===== */
 [data-theme="native"] .row-user .sticker-user { align-self: flex-start; }
 [data-theme="native"] .edit-card { max-width: 100%; border-width: 1px; border-radius: 8px; box-shadow: none; }
-[data-theme="native"] :is(.mermaid-card, .canvas-card, .msg-images.count-1 button, .note, .reload-note) { border-radius: 8px; }
-:root[data-theme="native"] :is(.ev-card, .app-card, .bot-card, .bot-template, .apps-community, .skill-preview, .settings .pane.left) { border-radius: 8px; }
+[data-theme="native"] :is(.canvas-card, .msg-images.count-1 button, .note, .reload-note) { border-radius: 8px; }
+
+/* ----- cards of the settings and the other pages ----- */
+/* Sections that were large soft planes are framed by a line. */
+:root[data-theme="native"] :is(
+  .pf-section, .pf-danger, .dsk-section, .sbx-section, .ssh-card, .mem-card, .mem-danger-card, .proj-card, .proj-list,
+  .sticker-card, .sticker-telegram, .sticker-editor, .ch-card, .ch-list, .au-section, .au-list, .u-card, .u-overview,
+  .wt-settings-list, .mcp-cap-card, .discovery, .playground, .oauth-panel, .kb-list, .skill-preview, .pane.left,
+  .acp-detail-card, .acp3-sessions, .approvals-form, .approvals-table, .approvals-test-bar, .approvals-reviewer-card,
+  .ev-card, .app-card, .bot-card, .bot-template, .apps-community
+):where(:not(.md-empty, .approvals-form-modal)) { border: 1px solid var(--border-subtle); border-radius: 8px; }
+/* These have their lines, some of which tell a state. */
+:root[data-theme="native"] :is(
+  .kind-tile, .kind-tile-ring, .kv-empty, .pf-disclosure, .pf-banner-inner, .pf-tool-row, .pf-switches, .dsk-mode, .dsk-tile,
+  .sbx-driver, .sbx-tile, .sbx-copy, .ssh-tile, .ssh-fp-row, .ssh-cmd, .proj-root-row, .wt-card, .wt-foot-panel, .wt-settings-empty,
+  .u-card, .u-acp-tile, .backup-card, .backup-toggle, .backup-file, .backup-preview,
+  .au-item, .au-card, .au-hook, .au-endpoint, .au-match, .au-banner, .au-writeback, .au-payload,
+  .pg-card, .pg-pane, .pg-approval, .pg-commands, .pg-files, .ch-item, .ch-event, .ch-runtime, .ch-notice,
+  .acp-presets, .acp-recessed-box, .acp-recessed-panel, .acp-toggle-tile, .acp3-method, .acp3-auth-banner, .approvals-notice, .mcp-skill,
+  .mc-card, .mc-card.is-compact, .mc-standby, .mc-quiet, .mc-tool, .mc-live-panel, .mc-drawer-request, .mc-steer-dock,
+  .app-perms, .app-install-card, .onboard-card, .bot-scope, .bot-design, .kb-drop, .kb-search, .sticker-drop, .share-drop
+) { border-radius: 8px; }
+:root[data-theme="native"] :is(.md-empty, .md-none, .kb-search, .u-card.md-empty) { border-radius: 8px; }
+:root[data-theme="native"] :is(.settings-head .head-action, .au .au-action, .au .au-more, .ch-test, .ch-more, .nc-deny, .nc-approve) { border-radius: 6px; }
+:root[data-theme="native"] :is(.au .segmented, .ch-mode.segmented, .nc-tabs.segmented) { border-radius: 8px; }
+:root[data-theme="native"] :is(.mc-card, .mc-standby) { box-shadow: none; }
+:root[data-theme="native"] .mc-card:where(:not([class*="tone-"])) { border-color: var(--border-subtle); }
+[data-theme="native"] :is(.widget, .file-card, .goal-card, .goal-bar, .private-bar, .ho-bar, .fork-lineage-bar, .welcome-roots-card, .mcard-item) { border-radius: 8px; }
+:root[data-theme="native"] :is(.cmdk-dialog, .shortcuts-dialog, .side-ask) { border-radius: 10px; }
+
+@media (min-width: 768px) and (pointer: fine) {
+  :root[data-theme="native"] :is(
+    .dsk-section, .sbx-section, .ssh-card, .mem-card, .proj-card, .sticker-card, .sticker-telegram, .sticker-editor, .ch-card, .au-section,
+    .discovery, .playground, .oauth-panel, .skill-preview, .approvals-form, .approvals-reviewer-card, .onboard-card
+  ):where(:not(.approvals-form-modal)) { padding: 14px 16px; }
+  :root[data-theme="native"] .u-card:where(:not(.md-empty)) { padding: 14px 16px; }
+  :root[data-theme="native"] :is(.pf-danger, .pf-disclosure, .mem-danger-card, .ev-card, .app-card, .bot-card) { padding: 12px 14px; }
+  :root[data-theme="native"] .pf-section-head { padding: 14px 16px 0; }
+  :root[data-theme="native"] .pf-section-body { padding: 10px 16px 14px; gap: 12px; }
+  :root[data-theme="native"] :is(.dsk-mode, .dsk-tile, .sbx-driver, .sbx-tile, .ssh-tile, .kind-tile, .bot-template) { padding: 10px; }
+  :root[data-theme="native"] .kind-tile { min-height: 80px; }
+  :root[data-theme="native"] .mc-card:where(:not(.is-compact)) { padding: 10px 12px; }
+  :root[data-theme="native"] .mc-srow:where(:not(.head)) { padding-top: 7px; padding-bottom: 7px; }
+  :root[data-theme="native"] .setting-row { padding: 14px 0; }
+  :root[data-theme="native"] .setting-row:first-child { padding-top: 0; }
+  :root[data-theme="native"] .setting-title { font-size: 13px; }
+  :root[data-theme="native"] .setting-hint { font-size: 12px; }
+  :root[data-theme="native"] .settings-container { padding: 24px 28px 0; }
+  :root[data-theme="native"] .settings-head { padding-bottom: 12px; margin-bottom: 16px; }
+  :root[data-theme="native"] .settings-head h1 { font-size: 17px; line-height: 24px; }
+
+  [data-theme="native"] .widget-head { padding: 10px 12px 0; }
+  [data-theme="native"] .widget-body { padding: 8px 12px 12px; }
+  [data-theme="native"] .widget > .decision { padding: 8px 12px 10px; }
+
+  /* ----- rhythm of the thread; that of a message is in message.css ----- */
+  [data-theme="native"] .thread-inner { padding-top: 16px; gap: 18px; }
+  [data-theme="native"] .group { gap: 18px; }
+  [data-theme="native"] .row-user { gap: 2px; }
+}
 
 /* ===== 5. Composer ===== */
 [data-theme="native"] { --native-dock-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); --native-edge: 0 0 transparent; }
@@ -118,10 +213,19 @@
   --native-dock-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --native-edge: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
-[data-theme="native"] .dock { border-radius: 12px; box-shadow: var(--native-dock-shadow); }
+[data-theme="native"] .dock { border-radius: 10px; box-shadow: var(--native-dock-shadow); }
 [data-theme="native"][data-mode="dark"] .dock { background: #1E1E22; }
 [data-theme="native"] .dock:focus-within { border-color: var(--border-strong); box-shadow: var(--native-dock-shadow); }
 [data-theme="native"] .dock :is(.tool-btn, .select-trigger.tool) { border-radius: 6px; }
+@media (min-width: 768px) and (pointer: fine) {
+  [data-theme="native"] .dock-wrap { padding-bottom: 12px; }
+  [data-theme="native"] .dock textarea { padding: 10px 14px 6px; font-size: 13.5px; line-height: 1.55; }
+  [data-theme="native"] .dock-bar-box { padding: 2px 8px 8px; }
+  [data-theme="native"] .dock :is(.tool-btn, .select-trigger.tool) { height: 26px; padding: 0 7px; }
+  [data-theme="native"] .dock .tool-btn.icon { min-width: 26px; padding: 0 5px; }
+  [data-theme="native"] .dock .btn.send { width: 26px; height: 26px; }
+  [data-theme="native"] .dock-actions .btn.primary:where(:not(.send)) { height: 26px; }
+}
 
 /* ===== 6. Floating panels ===== */
 /* A layer opened in a bot's chat stands on the body and has the theme itself. */

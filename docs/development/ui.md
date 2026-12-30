@@ -54,9 +54,10 @@ Everything is made locally: the server reads and cleans, the browser draws. Noth
 
 Accent themes change colors; `native` also changes the layout, in CSS only. Panes meet edge to edge at 1px lines, the sidebar and headers are compact, messages of the user are blocks in the column of the answers, and controls use the system's fonts, the arrow cursor and no text selection.
 
-- Colors are in `theme/tokens.css`. In light mode they are those of the "Accent tinted" surface; Crisp White and Cool Mist still apply.
+- Colors are in `theme/tokens.css`. They are the same with every "Shell & surface" tone: a tone chosen for another theme does not tint this one. The accent is a neutral gray, so buttons, hover and selection have no hue, and color only tells a state.
 - Fonts, corners and message blocks are in `styles/message.css`, because shared pages need them. Everything else is in `styles/theme-native.css`.
 - There, `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.
+- The plain rules for buttons and fields in `index.css` read their size from `--btn-*` and `--field-*`, with the usual sizes as fallbacks. The theme sets those instead of overriding the rules, so a control with a size of its own keeps it.
 - Phones keep the usual layout, and touch screens the large targets. Floating panels are see-through only where their blur is drawn (not under reduced motion or transparency).
 
 ## Chat scenes (#309)
