@@ -233,8 +233,13 @@ pub(super) struct Prompt {
 
 /// A name from the platform, safe inside a bracketed note.
 fn name(s: &Option<String>, max: usize) -> Option<String> {
+    bracket_safe(s.as_deref()?, max)
+}
+
+/// `s` on one line, clipped, and unable to close the bracketed note it is put in. `None` when
+/// nothing is left.
+pub(crate) fn bracket_safe(s: &str, max: usize) -> Option<String> {
     let clean: String = s
-        .as_deref()?
         .chars()
         .map(|c| match c {
             '[' => '(',

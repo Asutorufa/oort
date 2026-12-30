@@ -15,11 +15,16 @@ use oort_agent::{
 use oort_llm::ToolDefinition;
 use serde_json::{Value, json};
 
-use crate::api::{CreateSessionRequest, InputRequest};
-use crate::config::SessionConfig;
 use crate::external_agent::{BridgeGrant, MAX_SESSION_SPAWN_DEPTH, TargetScope};
-use crate::manager::{ACP_PROVIDER, SessionManager};
+use crate::manager::SessionManager;
 use crate::session_tools::{HistoryTarget, READ_SESSION_MESSAGES, ReadSessionMessages};
+
+mod create;
+mod messaging;
+
+pub use create::CreateSessionTool;
+pub use messaging::SendMessageTool;
+pub(crate) use messaging::without_sender_header;
 
 pub const LIST_SESSIONS: &str = "list_sessions";
 pub const CREATE_SESSION: &str = "create_session";
@@ -41,7 +46,10 @@ pub struct SessionControlScope {
     pub project_id: Option<String>,
     pub target_scope: TargetScope,
     pub spawn_depth: u32,
-    pub allow_control: bool,
+    /// `send_message`.
+    pub allow_send: bool,
+    /// `create_session` and `stop_session` (never at [`MAX_SESSION_SPAWN_DEPTH`] or deeper).
+    pub allow_lifecycle: bool,
 }
 
 impl SessionControlScope {
@@ -52,7 +60,8 @@ impl SessionControlScope {
             project_id: grant.project_id.clone(),
             target_scope: grant.target_scope,
             spawn_depth: grant.spawn_depth,
-            allow_control: grant.can_control_sessions(),
+            allow_send: grant.can_send_messages(),
+            allow_lifecycle: grant.can_manage_lifecycle(),
         }
     }
 
@@ -68,7 +77,8 @@ impl SessionControlScope {
             project_id,
             target_scope: TargetScope::SameProject,
             spawn_depth,
-            allow_control: spawn_depth < MAX_SESSION_SPAWN_DEPTH,
+            allow_send: true,
+            allow_lifecycle: spawn_depth < MAX_SESSION_SPAWN_DEPTH,
         }
     }
 
@@ -78,10 +88,19 @@ impl SessionControlScope {
             .ok_or_else(|| ToolError::Failed("session manager is no longer available".into()))
     }
 
-    fn check_control(&self) -> Result<(), ToolError> {
-        if !self.allow_control || self.spawn_depth >= MAX_SESSION_SPAWN_DEPTH {
+    fn check_send(&self) -> Result<(), ToolError> {
+        if !self.allow_send {
             return Err(ToolError::Failed(
-                "session control write operations are not authorized for this session".into(),
+                "sending messages to other sessions is not authorized for this session".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_lifecycle(&self) -> Result<(), ToolError> {
+        if !self.allow_lifecycle || self.spawn_depth >= MAX_SESSION_SPAWN_DEPTH {
+            return Err(ToolError::Failed(
+                "creating and stopping sessions is not authorized for this session".into(),
             ));
         }
         Ok(())
@@ -103,10 +122,15 @@ impl SessionControlScope {
         }
     }
 
-    fn check_target(&self, target: &SessionMeta) -> Result<(), ToolError> {
+    fn check_not_private(&self, target: &SessionMeta) -> Result<(), ToolError> {
         if oort_agent::is_private_session(&target.id) {
             return Err(ToolError::Failed("access denied: a private chat".into()));
         }
+        Ok(())
+    }
+
+    fn check_target(&self, target: &SessionMeta) -> Result<(), ToolError> {
+        self.check_not_private(target)?;
         if !self.allows_project(target.lineage.project_id.as_deref()) {
             return Err(ToolError::Failed(format!(
                 "access denied: session `{}` is outside this session's project scope",
@@ -333,273 +357,6 @@ impl LocalTool for ScopedReadSessionMessages {
     }
 }
 
-// ----- create_session ------------------------------------------------------------------------
-
-pub struct CreateSessionTool {
-    pub scope: Option<SessionControlScope>,
-}
-
-impl Tool for CreateSessionTool {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition::new(
-            CREATE_SESSION,
-            "Create a new Oort session (native, ACP, or codex app-server), optionally kicking \
-             off an initial turn with `message`. If no `acp_agent_id`, `preset_id`, or \
-             `provider_id` is specified, inherits the caller session's backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": "Optional session title."
-                    },
-                    "project_id": {
-                        "type": "string",
-                        "description": "Optional project ID (defaults to and is restricted to the caller's project when SameProject isolation is active)."
-                    },
-                    "preset_id": {
-                        "type": "string",
-                        "description": "Optional native preset ID."
-                    },
-                    "provider_id": {
-                        "type": "string",
-                        "description": "Optional native provider ID."
-                    },
-                    "model": {
-                        "type": "string",
-                        "description": "Optional model override (on an external agent: its model config option)."
-                    },
-                    "acp_agent_id": {
-                        "type": "string",
-                        "description": "Optional external ACP / codex app-server agent ID."
-                    },
-                    "workspace_root": {
-                        "type": "string",
-                        "description": "Optional workspace root path."
-                    },
-                    "message": {
-                        "type": "string",
-                        "description": "Optional initial user prompt; when provided, starts the first turn immediately."
-                    }
-                }
-            }),
-        )
-    }
-
-    fn is_read_only(&self) -> bool {
-        false
-    }
-}
-
-#[async_trait]
-impl LocalTool for CreateSessionTool {
-    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let scope = require_scope(&self.scope)?;
-        scope.check_control()?;
-        let m = scope.upgrade()?;
-
-        let requested_project = optional_nonempty_str(&args, "project_id");
-        let project_id = match scope.target_scope {
-            TargetScope::SameProject => {
-                if let Some(pid) = requested_project.as_deref()
-                    && Some(pid) != scope.project_id.as_deref()
-                {
-                    return Err(ToolError::Failed(format!(
-                        "access denied: cannot create a session in project `{pid}` outside caller's project scope"
-                    )));
-                }
-                scope.project_id.clone()
-            }
-            TargetScope::All => requested_project.or_else(|| scope.project_id.clone()),
-        };
-
-        let acp_agent_id = optional_nonempty_str(&args, "acp_agent_id");
-        let preset_id = optional_nonempty_str(&args, "preset_id");
-        let mut provider_id = optional_nonempty_str(&args, "provider_id");
-        let mut model = optional_nonempty_str(&args, "model");
-        let mut workspace_root = optional_nonempty_str(&args, "workspace_root");
-        let mut inherited = None;
-
-        // Inherit backend & workspace defaults from the caller session when omitted.
-        if acp_agent_id.is_none()
-            && preset_id.is_none()
-            && provider_id.is_none()
-            && let Ok(caller) = m.store().load_state(&scope.caller_session_id).await
-        {
-            if workspace_root.is_none() {
-                workspace_root = caller.meta.lineage.workspace_root.clone();
-            }
-            if caller.meta.provider == ACP_PROVIDER {
-                // The caller's agent, with its mode and config options.
-                inherited = m
-                    .registry()
-                    .acp_agents
-                    .acp_binding(&scope.caller_session_id)
-                    .await
-                    .ok();
-            } else if let Ok(cfg) =
-                serde_json::from_value::<SessionConfig>(caller.meta.config.clone())
-            {
-                provider_id = cfg.provider_id;
-                if model.is_none() {
-                    model = Some(cfg.model);
-                }
-            }
-        }
-
-        let message = optional_nonempty_str(&args, "message");
-        let has_message = message.is_some();
-        let next_depth = scope.spawn_depth.saturating_add(1);
-        let mut req = CreateSessionRequest {
-            title: optional_nonempty_str(&args, "title"),
-            project_id,
-            preset_id,
-            provider_id,
-            model,
-            acp_agent_id,
-            workspace_root,
-            message,
-            spawn_depth: next_depth,
-            ..CreateSessionRequest::default()
-        };
-        if let Some(binding) = inherited {
-            crate::external_agent::defaults::inherit(m.registry(), &mut req, binding).await;
-        }
-        // An external agent's model is one of its config options.
-        if let (Some(agent_id), Some(model)) = (req.acp_agent_id.clone(), req.model.take()) {
-            let rec = m
-                .registry()
-                .acp_agents
-                .get_acp_agent(&agent_id)
-                .await
-                .map_err(|e| ToolError::Failed(e.to_string()))?;
-            let probed = crate::external_agent::runtime::probed_config(rec.probe.as_ref())
-                .unwrap_or_default();
-            // An agent that was never probed: the usual id, checked when it connects.
-            let model_id = match crate::external_agent::defaults::model_option_id(&rec, &probed) {
-                Some(id) => id,
-                None if probed.is_empty() => "model".into(),
-                None => {
-                    return Err(ToolError::Failed(format!(
-                        "agent `{}` has no model option: leave `model` out",
-                        rec.name
-                    )));
-                }
-            };
-            req.acp_config
-                .get_or_insert_default()
-                .insert(model_id, Value::String(model));
-        }
-
-        let session_id = m
-            .create(req)
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
-
-        let payload = json!({
-            "session_id": session_id,
-            "status": if has_message { "running" } else { "idle" },
-            "spawn_depth": next_depth,
-        });
-        serde_json::to_string(&payload)
-            .map(ToolOutput::ok)
-            .map_err(|e| ToolError::Failed(e.to_string()))
-    }
-}
-
-// ----- send_message --------------------------------------------------------------------------
-
-pub struct SendMessageTool {
-    pub scope: Option<SessionControlScope>,
-}
-
-impl Tool for SendMessageTool {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition::new(
-            SEND_MESSAGE,
-            "Send a message to an existing Oort session (`steer` queues/steers the active turn \
-             or starts a new one; `interrupt` interrupts the current turn first). Cannot target \
-             the caller's own session.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "session_id": {
-                        "type": "string",
-                        "description": "Target session ID."
-                    },
-                    "message": {
-                        "type": "string",
-                        "description": "Message text to send to the target session."
-                    },
-                    "mode": {
-                        "type": "string",
-                        "enum": ["steer", "interrupt"],
-                        "description": "Delivery mode: `steer` (default) or `interrupt`."
-                    }
-                },
-                "required": ["session_id", "message"]
-            }),
-        )
-    }
-
-    fn is_read_only(&self) -> bool {
-        false
-    }
-}
-
-#[async_trait]
-impl LocalTool for SendMessageTool {
-    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let scope = require_scope(&self.scope)?;
-        scope.check_control()?;
-        let session_id = require_nonempty_str(&args, "session_id")?;
-        let text = require_nonempty_str(&args, "message")?.to_string();
-        let mode = optional_nonempty_str(&args, "mode").unwrap_or_else(|| "steer".into());
-        if !matches!(mode.as_str(), "steer" | "interrupt") {
-            return Err(ToolError::InvalidArguments(format!(
-                "invalid `mode` `{mode}`; expected `steer` or `interrupt`"
-            )));
-        }
-        scope.check_not_self(session_id, SEND_MESSAGE)?;
-
-        let m = scope.upgrade()?;
-        let stored = m
-            .store()
-            .load_state(session_id)
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
-        scope.check_target(&stored.meta)?;
-
-        let req = if mode == "interrupt" {
-            InputRequest::Interrupt {
-                text,
-                attachment_ids: vec![],
-                invoked_skills: vec![],
-                mentioned_files: vec![],
-            }
-        } else {
-            InputRequest::Steer {
-                text,
-                attachment_ids: vec![],
-                invoked_skills: vec![],
-                mentioned_files: vec![],
-            }
-        };
-        m.input(session_id, req)
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
-
-        let payload = json!({
-            "session_id": session_id,
-            "mode": mode,
-            "accepted": true,
-        });
-        serde_json::to_string(&payload)
-            .map(ToolOutput::ok)
-            .map_err(|e| ToolError::Failed(e.to_string()))
-    }
-}
-
 // ----- stop_session --------------------------------------------------------------------------
 
 pub struct StopSessionTool {
@@ -634,7 +391,7 @@ impl Tool for StopSessionTool {
 impl LocalTool for StopSessionTool {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let scope = require_scope(&self.scope)?;
-        scope.check_control()?;
+        scope.check_lifecycle()?;
         let session_id = require_nonempty_str(&args, "session_id")?;
         scope.check_not_self(session_id, STOP_SESSION)?;
 
@@ -763,14 +520,16 @@ impl LocalTool for WaitSessionTool {
     }
 }
 
-/// Builds a [`LocalToolExecutor`] with the authorized session-control tools.
+/// Builds a [`LocalToolExecutor`] with the authorized session-control tools: `allow_send` adds
+/// `send_message`, `allow_lifecycle` adds `create_session` and `stop_session`.
 ///
 /// `include_read_messages` should be `true` for the MCP bridge (which does not otherwise register
 /// `read_session_messages`) and `false` for native sessions (which already register it via
 /// `session_tools::executor`).
 pub fn executor(
     scope: Option<SessionControlScope>,
-    allow_control: bool,
+    allow_send: bool,
+    allow_lifecycle: bool,
     include_read_messages: bool,
 ) -> LocalToolExecutor {
     let mut ex = LocalToolExecutor::new()
@@ -783,12 +542,14 @@ pub fn executor(
     if include_read_messages && let Some(s) = scope.clone() {
         ex = ex.with_tool(Arc::new(ScopedReadSessionMessages { scope: s }));
     }
-    if allow_control {
+    if allow_send {
+        ex = ex.with_tool(Arc::new(SendMessageTool {
+            scope: scope.clone(),
+        }));
+    }
+    if allow_lifecycle {
         ex = ex
             .with_tool(Arc::new(CreateSessionTool {
-                scope: scope.clone(),
-            }))
-            .with_tool(Arc::new(SendMessageTool {
                 scope: scope.clone(),
             }))
             .with_tool(Arc::new(StopSessionTool { scope }));
@@ -796,6 +557,8 @@ pub fn executor(
     ex
 }
 
-/// All session-control tool names in canonical `tools/list` order.
+/// Session-control tool names by the capability that offers them. The MCP bridge's `TOOLS`
+/// holds their `tools/list` order.
 pub const READ_TOOLS: [&str; 3] = [LIST_SESSIONS, READ_SESSION_MESSAGES, WAIT_SESSION];
-pub const CONTROL_TOOLS: [&str; 3] = [CREATE_SESSION, SEND_MESSAGE, STOP_SESSION];
+pub const SEND_TOOLS: [&str; 1] = [SEND_MESSAGE];
+pub const LIFECYCLE_TOOLS: [&str; 2] = [CREATE_SESSION, STOP_SESSION];

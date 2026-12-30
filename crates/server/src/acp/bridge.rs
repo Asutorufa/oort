@@ -40,9 +40,9 @@ use crate::manager::SessionManager;
 use crate::plugins::tools::{LIST_PLUGINS, READ_PLUGIN, SAVE_PLUGIN};
 use crate::save_attachment::{AttachmentSource, SAVE_ATTACHMENT, SaveAttachment};
 use crate::session_control_tools::{
-    CONTROL_TOOLS, CREATE_SESSION, CreateSessionTool, LIST_SESSIONS, ListSessions, READ_TOOLS,
-    SEND_MESSAGE, STOP_SESSION, ScopedReadSessionMessages, SendMessageTool, SessionControlScope,
-    StopSessionTool, WAIT_SESSION, WaitSessionTool,
+    CREATE_SESSION, CreateSessionTool, LIFECYCLE_TOOLS, LIST_SESSIONS, ListSessions, READ_TOOLS,
+    SEND_MESSAGE, SEND_TOOLS, STOP_SESSION, ScopedReadSessionMessages, SendMessageTool,
+    SessionControlScope, StopSessionTool, WAIT_SESSION, WaitSessionTool,
 };
 use crate::session_tools::{
     CanvasReadTarget, READ_CANVAS, READ_SESSION_MESSAGES, RENDER_CANVAS, RENDER_WIDGET, ReadCanvas,
@@ -155,8 +155,11 @@ fn is_tool_allowed(
     if READ_TOOLS.contains(&name) {
         return grant.can_read_sessions();
     }
-    if CONTROL_TOOLS.contains(&name) {
-        return grant.can_control_sessions();
+    if SEND_TOOLS.contains(&name) {
+        return grant.can_send_messages();
+    }
+    if LIFECYCLE_TOOLS.contains(&name) {
+        return grant.can_manage_lifecycle();
     }
     true
 }
@@ -226,12 +229,14 @@ fn executor(
             .with_tool(Arc::new(WaitSessionTool {
                 scope: Some(sc.clone()),
             }));
-        if grant.can_control_sessions() {
+        if grant.can_send_messages() {
+            ex = ex.with_tool(Arc::new(SendMessageTool {
+                scope: Some(sc.clone()),
+            }));
+        }
+        if grant.can_manage_lifecycle() {
             ex = ex
                 .with_tool(Arc::new(CreateSessionTool {
-                    scope: Some(sc.clone()),
-                }))
-                .with_tool(Arc::new(SendMessageTool {
                     scope: Some(sc.clone()),
                 }))
                 .with_tool(Arc::new(StopSessionTool { scope: Some(sc) }));
@@ -374,17 +379,26 @@ async fn handle_rpc(m: Arc<SessionManager>, grant: BridgeGrant, msg: Value) -> R
                 .filter(|v| KNOWN_VERSIONS.contains(v))
                 .unwrap_or(PROTOCOL_VERSION);
             let mut instructions = BASE_INSTRUCTIONS.to_string();
-            if grant.can_control_sessions() {
+            if grant.can_manage_lifecycle() {
                 instructions.push_str(
                     "\n\nSession control is enabled: you can list sessions, read messages, \
                      create sessions, send/steer messages, stop running sessions, and wait for \
                      sessions within your authorized project scope.",
+                );
+            } else if grant.can_send_messages() {
+                instructions.push_str(
+                    "\n\nSession messaging is enabled: you can list sessions, read messages, \
+                     send/steer messages, and wait for sessions within your authorized project \
+                     scope, and answer any session that wrote to you with `send_message`.",
                 );
             } else if grant.can_read_sessions() {
                 instructions.push_str(
                     "\n\nRead-only session inspection is enabled: you can list sessions, read \
                      messages, and wait for sessions within your authorized project scope.",
                 );
+            }
+            if grant.can_read_sessions() {
+                instructions.push_str(&format!(" Your Oort session ID is `{session_id}`."));
             }
             for section in session_instructions(&m, &grant).await {
                 instructions.push_str("\n\n");

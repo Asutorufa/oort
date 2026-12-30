@@ -436,6 +436,33 @@ impl SessionStore for Routed<dyn SessionStore> {
             .await
     }
 
+    /// A private chat is nobody's reply peer (#320), and has none.
+    async fn record_reply_peer(
+        &self,
+        target_session_id: &str,
+        peer_session_id: &str,
+    ) -> Result<(), StoreError> {
+        if is_private_session(target_session_id) || is_private_session(peer_session_id) {
+            return Ok(());
+        }
+        self.disk
+            .record_reply_peer(target_session_id, peer_session_id)
+            .await
+    }
+
+    async fn is_reply_peer(
+        &self,
+        target_session_id: &str,
+        peer_session_id: &str,
+    ) -> Result<bool, StoreError> {
+        if is_private_session(target_session_id) || is_private_session(peer_session_id) {
+            return Ok(false);
+        }
+        self.disk
+            .is_reply_peer(target_session_id, peer_session_id)
+            .await
+    }
+
     async fn delete_session(&self, id: &str) -> Result<(), StoreError> {
         self.of(id)?.delete_session(id).await
     }

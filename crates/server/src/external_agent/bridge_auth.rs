@@ -12,9 +12,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-/// Maximum session spawn depth permitted to exercise `session_control` write tools (#230).
-/// Only top-level sessions (`spawn_depth == 0`) may create child sessions; child sessions
-/// (`spawn_depth >= 1`) have `session_control` stripped to prevent recursive fork bombs.
+/// Session spawn depth from which `create_session` and `stop_session` are withheld (#230).
+/// Only top-level sessions (`spawn_depth == 0`) may create child sessions, which prevents
+/// recursive fork bombs; child sessions (`spawn_depth >= 1`) keep `send_message` to answer
+/// whoever wrote to them (#320).
 pub const MAX_SESSION_SPAWN_DEPTH: u32 = 1;
 
 /// Opt-in session-control capabilities carried by a [`BridgeGrant`].
@@ -74,8 +75,8 @@ impl BridgeGrant {
         }
     }
 
-    /// Builds a grant from an external agent's configured session-control options, enforcing
-    /// [`MAX_SESSION_SPAWN_DEPTH`].
+    /// Builds a grant from an external agent's configured session-control options.
+    /// [`MAX_SESSION_SPAWN_DEPTH`] is enforced by [`Self::can_manage_lifecycle`].
     pub fn from_options(
         session_id: impl Into<String>,
         project_id: Option<String>,
@@ -83,7 +84,7 @@ impl BridgeGrant {
         policy: ExternalSessionControl,
         target_scope: SessionControlTargetScope,
     ) -> Self {
-        let mut scopes = match policy {
+        let scopes = match policy {
             ExternalSessionControl::Off => BridgeScopes::default(),
             ExternalSessionControl::ReadOnly => BridgeScopes {
                 session_read: true,
@@ -94,9 +95,6 @@ impl BridgeGrant {
                 session_control: true,
             },
         };
-        if spawn_depth >= MAX_SESSION_SPAWN_DEPTH {
-            scopes.session_control = false;
-        }
         Self {
             session_id: session_id.into(),
             project_id,
@@ -117,11 +115,16 @@ impl BridgeGrant {
 
     /// Whether read-only session inspection tools are authorized.
     pub fn can_read_sessions(&self) -> bool {
-        self.scopes.session_read || self.can_control_sessions()
+        self.scopes.session_read || self.can_send_messages()
     }
 
-    /// Whether mutating session-control tools are authorized.
-    pub fn can_control_sessions(&self) -> bool {
+    /// Whether `send_message` is authorized (at any spawn depth).
+    pub fn can_send_messages(&self) -> bool {
+        self.scopes.session_control
+    }
+
+    /// Whether `create_session` and `stop_session` are authorized: top-level sessions only.
+    pub fn can_manage_lifecycle(&self) -> bool {
         self.scopes.session_control && self.spawn_depth < MAX_SESSION_SPAWN_DEPTH
     }
 }
@@ -148,11 +151,8 @@ pub struct BridgeAuthStore {
 
 impl BridgeAuthStore {
     /// Mints a fresh 148-bit random token for `grant`, revoking any previous token issued for
-    /// the same session. Strips `session_control` if `grant.spawn_depth >= MAX_SESSION_SPAWN_DEPTH`.
-    pub fn mint(&self, mut grant: BridgeGrant) -> String {
-        if grant.spawn_depth >= MAX_SESSION_SPAWN_DEPTH {
-            grant.scopes.session_control = false;
-        }
+    /// the same session.
+    pub fn mint(&self, grant: BridgeGrant) -> String {
         // Two v7 UUIDs: 148 random bits.
         let token = format!(
             "{}{}",
@@ -243,18 +243,52 @@ mod tests {
             SessionControlTargetScope::SameProject,
         );
         assert!(grant.can_read_sessions());
-        assert!(!grant.can_control_sessions());
+        assert!(grant.can_send_messages());
+        assert!(!grant.can_manage_lifecycle());
 
         let token = store.mint(grant);
         let resolved = store.lookup(&token).expect("valid token");
         assert_eq!(resolved.session_id, "child-1");
-        assert!(!resolved.can_control_sessions());
+        assert!(resolved.can_send_messages());
+        assert!(!resolved.can_manage_lifecycle());
         assert!(store.lookup("wrong-token").is_none());
 
         // Minting again for the same session replaces the old token.
         let token2 = store.mint(BridgeGrant::for_session("child-1"));
         assert!(store.lookup(&token).is_none());
         assert!(store.lookup(&token2).is_some());
+    }
+
+    #[test]
+    fn grant_capabilities_follow_policy_and_spawn_depth() {
+        use ExternalSessionControl::{Control, Off, ReadOnly};
+        // (policy, spawn depth) → (read, send, lifecycle)
+        for (policy, depth, want) in [
+            (Off, 0, (false, false, false)),
+            (ReadOnly, 0, (true, false, false)),
+            (ReadOnly, 1, (true, false, false)),
+            (Control, 0, (true, true, true)),
+            (Control, 1, (true, true, false)),
+            (Control, 5, (true, true, false)),
+        ] {
+            let grant = BridgeGrant::from_options(
+                "s",
+                None,
+                depth,
+                policy,
+                SessionControlTargetScope::SameProject,
+            );
+            let caps = |g: &BridgeGrant| {
+                (
+                    g.can_read_sessions(),
+                    g.can_send_messages(),
+                    g.can_manage_lifecycle(),
+                )
+            };
+            assert_eq!(caps(&grant), want, "{policy:?} at depth {depth}");
+            // The legacy URL-token endpoint never gets any of them.
+            assert_eq!(caps(&grant.without_session_scopes()), (false, false, false));
+        }
     }
 
     #[test]
