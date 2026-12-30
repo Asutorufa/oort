@@ -5,16 +5,15 @@ import type { Memory } from "../api/types";
 import { ChatBubbleIcon, CopyIcon, FolderIcon, GlobeIcon, LockIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
-import { Fold, Select, Switch } from "../components/ui";
+import { AddButton, EmptyState, HeaderActions, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
+import { EntityPicker, Fold, Select, Switch } from "../components/ui";
 import { href, navigate } from "../hooks/useHashRoute";
-import { useMediaQuery } from "../hooks/useQuoteSelection";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
 import { useI18n } from "../i18n";
 import { sortBots, botName } from "../lib/bots";
 import { MEMORY_CATEGORIES, visibilityFor, type Category } from "../lib/memories";
-import { CategoryTabs, MemoryRow, VisibilityCard, categoryLabel } from "./memories/MemoryParts";
+import { CategoryFilter, MemoryRow, VisibilityCard, categoryLabel } from "./memories/MemoryParts";
 import "../styles/memories.css";
 
 interface Form {
@@ -60,13 +59,18 @@ export function MemoriesView({ selected }: { selected: string | null }) {
   const [category, setCategory] = useState<Category | "">("");
   const [botFilter, setBotFilter] = useState("");
   const { t, fmt } = useI18n();
-  // The list is a row of pills there (responsive-settings.css).
-  const sideways = useMediaQuery("(max-width: 900px)");
+  const collapsed = useCollapsedList();
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), 220);
     return () => window.clearTimeout(timer);
   }, [query]);
+  // The picker searches by itself: what was typed for the list must not narrow it unseen.
+  useEffect(() => {
+    if (!collapsed) return;
+    setQuery("");
+    setDebounced("");
+  }, [collapsed]);
   const list = useResource(() => memories.search(debounced, { bot: botFilter }), undefined);
   const projectList = useResource(() => projectsApi.list(), undefined);
   const presetList = useResource(() => presetsApi.list(), undefined);
@@ -206,6 +210,18 @@ export function MemoriesView({ selected }: { selected: string | null }) {
       </>
     );
 
+  const byCategory = MEMORY_CATEGORIES.flatMap((c) =>
+    (list.data ?? [])
+      .filter((m) => (m.category ?? "general") === c)
+      .map((m) => ({
+        value: m.id,
+        label: m.title,
+        description: m.content,
+        icon: m.updated_by === "user" ? <LockIcon size={14} /> : <MemoryIcon size={15} />,
+        tag: [m.scope_type !== "global" && t("memnb.private"), !m.enabled && t("memnb.off")].filter(Boolean).join(" · ") || undefined,
+        group: t(categoryLabel(c)),
+      })),
+  );
   const categoryOptions = MEMORY_CATEGORIES.map((c) => ({ value: c, label: t(categoryLabel(c)) }));
   const botOptions = [{ value: "", label: t("memnb.visibleToAll") }, ...bots.map((b) => ({ value: b.id, label: botName(b) }))];
 
@@ -215,29 +231,43 @@ export function MemoriesView({ selected }: { selected: string | null }) {
         <AddButton label={t("memnb.addNote")} onClick={() => navigate("memories", "new")} />
       </HeaderActions>
       <aside className="pane left mem-list-pane">
-        <div className="mem-search">
-          <SearchIcon size={15} />
-          <input type="search" placeholder={t("mem.search")} aria-label={t("mem.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-        <CategoryTabs value={category} counts={counts} onChange={setCategory} />
+        {!collapsed && (
+          <>
+            <div className="mem-search">
+              <SearchIcon size={15} />
+              <input type="search" placeholder={t("mem.search")} aria-label={t("mem.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
+            </div>
+            <CategoryFilter value={category} counts={counts} onChange={setCategory} />
+          </>
+        )}
         {bots.length > 0 && (
           <Select value={botFilter} options={botOptions} onChange={setBotFilter} ariaLabel={t("memnb.visibleTo")} />
         )}
         <ErrorBar error={list.error} />
-        <div className="mem-items" role="list">
-          <AnimatePresence initial={false}>
-            {filtered.map((m, i) => (
-              <Fold key={m.id} role="listitem" across={sideways} far={i >= 24}>
-                <MemoryRow m={m} selected={m.id === selected} onOpen={() => navigate("memories", m.id)} />
-              </Fold>
-            ))}
-            {list.data && filtered.length === 0 && (
-              <Fold key="none" role="listitem" across={sideways}>
-                <p className="md-none">{t("mem.notFound")}</p>
-              </Fold>
-            )}
-          </AnimatePresence>
-        </div>
+        {collapsed ? (
+          <EntityPicker
+            label={t("nav.memories")}
+            value={selected}
+            placeholder={isNew ? t("picker.newItem") : list.data?.length === 0 ? t("mem.notFound") : undefined}
+            onPick={(id) => navigate("memories", id)}
+            items={byCategory}
+          />
+        ) : (
+          <div className="mem-items" role="list">
+            <AnimatePresence initial={false}>
+              {filtered.map((m, i) => (
+                <Fold key={m.id} role="listitem" far={i >= 24}>
+                  <MemoryRow m={m} selected={m.id === selected} onOpen={() => navigate("memories", m.id)} />
+                </Fold>
+              ))}
+              {list.data && filtered.length === 0 && (
+                <Fold key="none" role="listitem">
+                  <p className="md-none">{t("mem.notFound")}</p>
+                </Fold>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
       </aside>
       <main data-pane="" className="pane detail mem-detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />

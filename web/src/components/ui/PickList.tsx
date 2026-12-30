@@ -3,6 +3,7 @@ import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type 
 import { CheckIcon, PlusIcon, SearchIcon, Spinner, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { fade } from "../../lib/motion";
+import { matchItems, stepRow } from "./pickItems";
 
 export interface PickItem {
   value: string;
@@ -12,10 +13,12 @@ export interface PickItem {
   tag?: string;
   /** Titles the run of items that share it. */
   group?: string;
+  /** Also found by these words. */
+  keywords?: string;
 }
 
 /** More than this many items get a search field. */
-const SEARCH_FROM = 6;
+const SEARCH_FROM = 5;
 
 /** The body of a picker popover: a list that can be searched and walked with the arrow keys. */
 export function PickList({ label, placeholder, items, value, onPick, source, heading, loading, custom, note }: {
@@ -49,8 +52,10 @@ export function PickList({ label, placeholder, items, value, onPick, source, hea
   }, [source]);
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-    // On touch the keyboard would cover the popover.
-    if (!window.matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => (input.current ?? list.current?.querySelector("button"))?.focus({ preventScroll: true }));
+    // On touch the search field would bring up a keyboard over the popover: the row in use, then.
+    const field = window.matchMedia("(pointer: coarse)").matches ? null : input.current;
+    const row = () => list.current?.querySelector<HTMLElement>('[aria-selected="true"]') ?? list.current?.querySelector("button");
+    requestAnimationFrame(() => (field ?? row())?.focus({ preventScroll: true }));
   }, []);
   useEffect(() => {
     list.current?.querySelector(`[data-i="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -58,7 +63,7 @@ export function PickList({ label, placeholder, items, value, onPick, source, hea
 
   const typed = query.trim();
   const q = typed.toLowerCase();
-  const shown = q ? items.filter((m) => `${m.label} ${m.description ?? ""}`.toLowerCase().includes(q)) : items;
+  const shown = matchItems(items, typed);
   const exact = typed ? (items.find((m) => m.value === typed) ?? items.find((m) => m.value.toLowerCase() === q)) : undefined;
   const searchable = custom || items.length > SEARCH_FROM;
 
@@ -68,7 +73,7 @@ export function PickList({ label, placeholder, items, value, onPick, source, hea
     const rows = [...e.currentTarget.querySelectorAll("button")];
     const at = rows.indexOf(document.activeElement as HTMLButtonElement);
     e.preventDefault();
-    rows[(at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
+    rows[stepRow(at, e.key === "ArrowDown" ? 1 : -1, rows.length)]?.focus();
   };
 
   return (
@@ -93,7 +98,9 @@ export function PickList({ label, placeholder, items, value, onPick, source, hea
               if (e.nativeEvent.isComposing) return;
               if ((e.key === "ArrowDown" || e.key === "ArrowUp") && shown.length) {
                 e.preventDefault();
-                setActive(e.key === "ArrowDown" ? (active + 1) % shown.length : (active <= 0 ? shown.length : active) - 1);
+                // The first step goes from the item in use.
+                const from = active >= 0 ? active : shown.findIndex((m) => m.value === value);
+                setActive(stepRow(from, e.key === "ArrowDown" ? 1 : -1, shown.length));
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 const hit = shown[active]?.value ?? exact?.value ?? (typed ? (custom ? typed : shown[0]?.value) : undefined);

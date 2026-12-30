@@ -118,8 +118,6 @@
 /* Sources above the models instead of beside them. */
 @media (max-width: 560px) {
   .model-pop.with-side .model-pop-body { flex-direction: column; height: min(320px, 50dvh); }
-  .model-pop-side { flex-direction: row; align-items: center; gap: 4px; width: auto; max-height: none; padding: 8px; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
-  .model-pop-side .pop-section-head { display: none; }
-  .model-source { max-width: 170px; }
+  .model-pop-side { width: auto; max-height: none; padding: 8px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
   .model-pop-main { max-height: none; }
 }

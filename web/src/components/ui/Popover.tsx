@@ -10,6 +10,10 @@ export type { Placement };
 /** Dispatched on `window` to dismiss every open popover (e.g. when a full-screen layer opens). */
 export const CLOSE_POPOVERS = "oort:close-popovers";
 
+/** The open popovers, the last one on top: Esc closes only the topmost that is in sight. */
+const layers: RefObject<HTMLElement | null>[] = [];
+const inSight = (anchor: RefObject<HTMLElement | null>) => (anchor.current?.getClientRects().length ?? 0) > 0;
+
 /**
  * A floating layer anchored to an element: rendered in a portal, flips to the side with room
  * (or the side asked for), follows its anchor, closes on outside click and Esc. While the anchor's
@@ -93,6 +97,12 @@ export function Popover({
 
   useEffect(() => {
     if (!open) return;
+    layers.push(anchor);
+    return () => void layers.splice(layers.lastIndexOf(anchor), 1);
+  }, [open, anchor]);
+
+  useEffect(() => {
+    if (!open) return;
     const outside = (e: PointerEvent) => {
       if (keepOnOutsideClick || pressed.current === e) return;
       const t = e.target as Node;
@@ -125,8 +135,9 @@ export function Popover({
       if (e.key !== "Escape" || e.isComposing) return;
       // Esc belongs to a folder browser or a large image on top of the popover, not to the popover under it.
       if (document.querySelector("body > .wsp-backdrop, body > .lightbox")) return;
-      if (anchor.current?.getClientRects().length === 0) return;
-      e.stopPropagation();
+      if (layers.filter(inSight).at(-1) !== anchor) return;
+      // Not to the popover under this one either, which is the topmost from here on.
+      e.stopImmediatePropagation();
       onCloseRef.current();
     };
     window.addEventListener("pointerdown", outside);

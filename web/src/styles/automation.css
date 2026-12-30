@@ -162,14 +162,10 @@
   .au-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* phone (390px): one column, the list as a row of pills, a 48px bar above */
+/* phone (390px): one column, the list as a picker, a 48px bar above */
 @media (max-width: 767px) {
   .au.au-phone { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding-bottom: 24px; }
   .au-phone > .au-detail { gap: 12px; }
-  .au-pills { display: flex; align-items: center; gap: 4px; margin: 0 -12px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
-  .au-pills::-webkit-scrollbar { display: none; }
-  .au .au-switch-pill { flex: none; padding: 6px 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--bg-shell) 80%, transparent); color: var(--text-secondary); font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; white-space: nowrap; }
-  .au .au-switch-pill.on { background: transparent; color: var(--text-primary); }
   .au-section { padding: 12px; gap: 8px; }
   .au-section-head h3 { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0; }
   .au-cadence .segmented { width: 100%; }

@@ -13,7 +13,7 @@ import { AlertIcon, DownloadIcon, RefreshIcon, SparkIcon, Spinner, StarIcon, Sti
 import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { HeaderActions, ListItem, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
+import { HeaderActions, MasterList, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
 import { StickerThumb } from "../components/stickers/Sticker";
 import { StickerImportModal } from "../components/stickers/StickerImportModal";
 import { StickerLightbox } from "../components/stickers/StickerLightbox";
@@ -405,24 +405,20 @@ export function StickersView({ selected }: { selected: string | null }) {
       <div className={`master-detail ${current ? "has-selection" : ""}`}>
         <aside className="pane left">
           {!packs && <SettingsLoading compact />}
-          <ul className="md-list">
-            {(packs ?? []).map((p) => (
-              <ListItem
-                key={p.id}
-                selected={p.id === selected}
-                onSelect={() => navigate("stickers", p.id)}
-                icon={<StickerIcon size={15} />}
-                title={
-                  <>
-                    {p.name}
-                    {p.ai_enabled && <span className="sticker-badge ai">{t("stickers.aiOn")}</span>}
-                  </>
-                }
-                sub={sub(p)}
-                off={p.enabled ? undefined : t("stickers.disabled")}
-              />
-            ))}
-          </ul>
+          <MasterList
+            label={t("nav.stickers")}
+            selected={selected}
+            onSelect={(id) => navigate("stickers", id)}
+            items={(packs ?? []).map((p) => ({
+              id: p.id,
+              icon: <StickerIcon size={15} />,
+              title: p.name,
+              badge: p.ai_enabled && <span className="sticker-badge ai">{t("stickers.aiOn")}</span>,
+              tag: p.ai_enabled ? t("stickers.aiOn") : undefined,
+              sub: sub(p),
+              off: p.enabled ? undefined : t("stickers.disabled"),
+            }))}
+          />
         </aside>
         <main data-pane="" className="pane detail">
           {current && (

@@ -6,7 +6,7 @@ import { ToolIcon } from "../brand/Icons";
 import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
 import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
 import { SegmentedControl, Select, Switch } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
@@ -449,20 +449,19 @@ export function McpView({ selected }: { selected: string | null }) {
       </HeaderActions>
       <aside className="pane left">
         <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((m) => (
-            <ListItem
-              key={m.id}
-              selected={m.id === selected}
-              onSelect={() => navigate("mcp", m.id)}
-              icon={<ToolIcon size={15} />}
-              title={m.name}
-              sub={m.transport === "stdio" ? `stdio · ${[m.command, ...m.args].join(" ")}` : m.url}
-              mono
-              off={m.is_enabled ? undefined : t("common.disabled")}
-            />
-          ))}
-        </ul>
+        <MasterList
+          label="MCP"
+          selected={selected}
+          onSelect={(id) => navigate("mcp", id)}
+          items={(list.data ?? []).map((m) => ({
+            id: m.id,
+            icon: <ToolIcon size={15} />,
+            title: m.name,
+            sub: m.transport === "stdio" ? `stdio · ${[m.command, ...m.args].join(" ")}` : (m.url ?? ""),
+            mono: true,
+            off: m.is_enabled ? undefined : t("common.disabled"),
+          }))}
+        />
       </aside>
 
       <main data-pane="" className="pane detail mcp-detail-form">

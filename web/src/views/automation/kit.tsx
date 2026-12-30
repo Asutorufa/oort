@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { MoreIcon, PlusIcon, XIcon } from "../../brand/Icons";
 import { HeaderActions, ItemHighlight } from "../../components/settings/MasterDetail";
-import { Popover, Select, Switch } from "../../components/ui";
+import { EntityPicker, Popover, Select, Switch } from "../../components/ui";
 import { useToast } from "../../components/common/Toast";
 import { errorText, presets } from "../../api";
 import type { Preset, ToolPolicy } from "../../api/types";
@@ -26,14 +26,12 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
   if (isPhone)
     return (
       <div className="au au-phone">
-        <nav className="au-pills" aria-label={label}>
-          {items.map((i) => (
-            <button key={i.id} type="button" className={`au-switch-pill ${i.id === selected ? "on" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
-              {i.id === selected && <ItemHighlight />}
-              {i.title}
-            </button>
-          ))}
-        </nav>
+        <EntityPicker
+          label={label}
+          value={selected}
+          onPick={onSelect}
+          items={items.map((i) => ({ value: i.id, label: i.title, description: i.sub, icon: <AuDot state={i.state} /> }))}
+        />
         <div data-pane="" className="au-detail">
           {children}
         </div>

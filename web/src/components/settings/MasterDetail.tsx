@@ -3,9 +3,11 @@ import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PlusIcon, Spinner } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
+import { useMediaQuery } from "../../hooks/useQuoteSelection";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { glide } from "../../lib/motion";
+import { EntityPicker } from "../ui";
 
 /** Centered loading spinner for settings pages and list panes. */
 export function SettingsLoading({ compact }: { compact?: boolean }) {
@@ -66,8 +68,11 @@ export function useAutoSelect<T extends { id: string }>(view: SettingsView, item
  */
 export const ItemHighlight = ({ id = "item-active" }: { id?: string }) => <motion.span layoutId={id} className="nav-highlight item-highlight" transition={glide} aria-hidden="true" />;
 
+/** No room for a list beside the details (responsive-settings.css collapses the columns there). */
+export const useCollapsedList = () => useMediaQuery("(max-width: 900px)");
+
 /** One row of a settings list: icon, name and a line about it; a dot only when it is switched off. */
-export function ListItem({
+function ListItem({
   selected,
   onSelect,
   icon,
@@ -104,6 +109,59 @@ export function ListItem({
         {off && <span className="md-off" role="img" aria-label={off} title={off} />}
       </button>
     </li>
+  );
+}
+
+export interface MasterItem {
+  id: string;
+  icon: ReactNode;
+  iconTitle?: string;
+  title: string;
+  /** Beside the title, in the list only; `tag` says it in the picker. */
+  badge?: ReactNode;
+  tag?: string;
+  sub: string;
+  /** Drawn in the list instead of `sub`. */
+  subNode?: ReactNode;
+  mono?: boolean;
+  off?: string;
+  /** Titles the run of items that share it, in the picker. */
+  group?: string;
+  /** Also found by these words, in the picker. */
+  keywords?: string;
+}
+
+/** The items of a master-detail page: a list beside the details or, without room for it, one searchable picker. */
+export function MasterList({ label, items, selected, onSelect, empty }: { label: string; items: MasterItem[]; selected: string | null; onSelect: (id: string) => void; empty?: string }) {
+  const t = useT();
+  const collapsed = useCollapsedList();
+  if (collapsed)
+    return items.length === 0 ? null : (
+      <EntityPicker
+        label={label}
+        value={selected}
+        onPick={onSelect}
+        placeholder={selected === "new" ? t("picker.newItem") : undefined}
+        items={items.map((i) => ({ value: i.id, label: i.title, description: i.sub, icon: i.icon, tag: [i.tag, i.off].filter(Boolean).join(" · ") || undefined, group: i.group, keywords: i.keywords }))}
+      />
+    );
+  return (
+    <ul className="md-list">
+      {items.map((i) => (
+        <ListItem
+          key={i.id}
+          selected={i.id === selected}
+          onSelect={() => onSelect(i.id)}
+          icon={i.icon}
+          iconTitle={i.iconTitle}
+          title={i.badge ? <>{i.title}{i.badge}</> : i.title}
+          sub={i.subNode ?? i.sub}
+          mono={i.mono}
+          off={i.off}
+        />
+      ))}
+      {items.length === 0 && empty && <li className="md-none">{empty}</li>}
+    </ul>
   );
 }
 

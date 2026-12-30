@@ -104,7 +104,6 @@
 .ch-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--border-default); }
 .ch-dot.on { background: var(--ok); }
 .ch-dot.warn { background: var(--warn); }
-.ch-chips { display: none; }
 
 .ch-editor { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .ch-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -195,14 +194,7 @@
 @media (max-width: 900px) {
   .ch-page { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .ch-page > * { min-width: 0; }
-  .ch-list { display: none; }
   .ch-pill-state { display: inline; }
-  .ch-chips { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .ch-chips button {
-    flex: none; padding: 6px 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--bg-shell) 80%, transparent);
-    font-size: 11px; line-height: 16px; font-weight: 500; color: var(--text-secondary);
-  }
-  .ch-chips button.on { background: transparent; color: var(--text-primary); }
 }
 @media (max-width: 767px) {
   .ch-card { padding: 12px; gap: 8px; }

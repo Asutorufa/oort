@@ -7,7 +7,7 @@ import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { Badge, ConfirmModal, ErrorBar } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect } from "../components/settings/MasterDetail";
 import { onImported } from "../components/share/events";
 import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
@@ -143,19 +143,18 @@ export function PresetsView({ selected }: { selected: string | null }) {
       </HeaderActions>
       <aside className="pane left">
         <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((p) => (
-            <ListItem
-              key={p.id}
-              selected={p.id === selected}
-              onSelect={() => navigate("presets", p.id)}
-              icon={<LayersIcon size={15} />}
-              title={p.name}
-              sub={`${providerName(p.provider_id)} / ${p.model || t("presets.defaultModel")}`}
-              mono
-            />
-          ))}
-        </ul>
+        <MasterList
+          label={t("nav.presets")}
+          selected={selected}
+          onSelect={(id) => navigate("presets", id)}
+          items={(list.data ?? []).map((p) => ({
+            id: p.id,
+            icon: <LayersIcon size={15} />,
+            title: p.name,
+            sub: `${providerName(p.provider_id)} / ${p.model || t("presets.defaultModel")}`,
+            mono: true,
+          }))}
+        />
       </aside>
 
       <main data-pane="" className="pane detail">

@@ -24,7 +24,7 @@ import { ConfirmModal, ErrorBar } from "../components/common";
 import { useI18n } from "../i18n";
 import { KeyValueEditor, SecretInput } from "../components/forms";
 import { Checkbox, Collapse, Combobox, SegmentedControl, Switch } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { forgetListedModels, useListedModels } from "../hooks/useListedModels";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
@@ -257,20 +257,19 @@ export function ProvidersView({ selected }: { selected: string | null }) {
       </HeaderActions>
       <aside className="pane left">
         <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((p) => (
-            <ListItem
-              key={p.id}
-              selected={p.id === selected}
-              onSelect={() => navigate("models", p.id)}
-              icon={<ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />}
-              title={p.name}
-              sub={p.default_model || t("prov.noDefaultModel")}
-              mono
-              off={p.is_enabled ? undefined : t("common.disabled")}
-            />
-          ))}
-        </ul>
+        <MasterList
+          label={t("nav.models")}
+          selected={selected}
+          onSelect={(id) => navigate("models", id)}
+          items={(list.data ?? []).map((p) => ({
+            id: p.id,
+            icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
+            title: p.name,
+            sub: p.default_model || t("prov.noDefaultModel"),
+            mono: true,
+            off: p.is_enabled ? undefined : t("common.disabled"),
+          }))}
+        />
       </aside>
 
       <main data-pane="" className="pane detail pf-pane">

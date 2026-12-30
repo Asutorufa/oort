@@ -1,27 +1,5 @@
 /* Settings — Memory (Refined) */
 .mem-list-pane { display: flex; flex-direction: column; gap: 12px; }
-/* The categories: one line, as wide as the pane or scrolling. Where it goes on, its edge fades. */
-.mem-cats { position: relative; flex: none; overflow-x: auto; border-radius: 10px; scrollbar-width: none; overscroll-behavior-x: contain; }
-.mem-cats::-webkit-scrollbar { display: none; }
-.mem-cats .segmented.full { min-width: max-content; }
-.mem-cats .segmented.full button { flex: 1 0 auto; padding: 3px 10px; }
-.mem-cats .mem-filter-count { margin-left: 0; }
-@property --cats-left { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --cats-right { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@supports (animation-timeline: scroll(self inline)) {
-  .mem-cats {
-    mask-image: linear-gradient(to right, transparent, #000 var(--cats-left), #000 calc(100% - var(--cats-right)), transparent);
-    animation: mem-cats-edges linear both;
-    animation-timeline: scroll(self inline);
-  }
-}
-@keyframes mem-cats-edges {
-  0% { --cats-left: 0px; --cats-right: 28px; }
-  15% { --cats-left: 28px; }
-  85% { --cats-right: 28px; }
-  100% { --cats-left: 28px; --cats-right: 0px; }
-}
-.mem-filter-count { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .mem-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
 .mem-search:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
 .mem-search input { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }

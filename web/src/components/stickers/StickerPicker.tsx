@@ -1,5 +1,5 @@
 /**
- * The composer's sticker picker (#45): Recent, Favorites and one tab per enabled pack, plus
+ * The composer's sticker picker (#45): Recent, Favorites and a picker of the enabled packs, plus
  * search over emoji, mood and text. A click adds the sticker to the message being written;
  * Shift + click sends it at once (as a steer while a turn runs) and leaves the draft alone.
  * The `Popover` around it places and dismisses it.
@@ -11,7 +11,8 @@ import { SearchIcon, SettingsIcon, StickerIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { glide } from "../../lib/motion";
-import { sideOfSelected, slidePane } from "../../lib/paneSlide";
+import { slidePane } from "../../lib/paneSlide";
+import { EntityPicker } from "../ui";
 import { StickerThumb } from "./Sticker";
 import { useStickerCatalog } from "./store";
 
@@ -40,25 +41,21 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
   const [tab, setTab] = useState<Tab | null>(null);
   const active: Tab = tab ?? (recent.length ? "recent" : packs[0] ? `pack:${packs[0].id}` : "recent");
 
-  const tabsRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   /** The stickers of the next tab slide in from the side it lies on. */
   const showTab = (next: Tab) => {
     if (next === active) return;
+    const order = ["recent", "favorites", ...packs.map((p) => `pack:${p.id}`)];
+    const side = order.indexOf(next) > order.indexOf(active) ? "right" : "left";
     slidePane({
       pane: () => gridRef.current,
-      side: sideOfSelected(tabsRef),
+      side: () => side,
       change: () => {
         setTab(next);
         gridRef.current?.scrollTo(0, 0);
       },
     });
   };
-  // A tab that is only partly in view comes in whole.
-  useEffect(() => {
-    if (tab) tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
-  }, [tab]);
-
   // Search runs on the server (FTS5 over emoji, label, text, mood, hints and pack names).
   useEffect(() => {
     const q = query.trim();
@@ -79,10 +76,9 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
     };
   }, [query]);
 
-  const tabs: { key: Tab; name: string; title?: string }[] = [
+  const tabs: { key: Tab; name: string }[] = [
     { key: "recent", name: t("stickers.recent") },
     { key: "favorites", name: t("stickers.favorites") },
-    ...packs.map((p) => ({ key: `pack:${p.id}` as const, name: p.name, title: p.name })),
   ];
 
   const shown: Sticker[] =
@@ -114,14 +110,26 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
       </label>
       {!found && (
         <div className="sticker-tabs-bar">
-          <motion.div ref={tabsRef} layoutScroll className="sticker-tabs" role="tablist">
-            {tabs.map(({ key, name, title }) => (
-              <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? "on" : ""} onClick={() => showTab(key)} title={title}>
+          <div className="sticker-tabs" role="tablist">
+            {tabs.map(({ key, name }) => (
+              <button key={key} type="button" role="tab" aria-selected={active === key} className={active === key ? "on" : ""} onClick={() => showTab(key)}>
                 {active === key && <motion.span layoutId="sticker-tab" className="sticker-tab-pill" transition={glide} aria-hidden="true" />}
                 <span className="sticker-tab-name">{name}</span>
               </button>
             ))}
-          </motion.div>
+          </div>
+          {packs.length > 0 && (
+            <EntityPicker
+              compact
+              align="end"
+              className={active.startsWith("pack:") ? "on" : ""}
+              label={t("nav.stickers")}
+              placeholder={t("nav.stickers")}
+              value={active.startsWith("pack:") ? active : null}
+              onPick={(key) => showTab(key as Tab)}
+              items={packs.map((p) => ({ value: `pack:${p.id}`, label: p.name, tag: String(p.sticker_count) }))}
+            />
+          )}
           <button
             type="button"
             className="sticker-manage-btn"

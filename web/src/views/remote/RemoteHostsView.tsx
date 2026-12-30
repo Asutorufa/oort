@@ -5,7 +5,7 @@ import type { RemoteNode } from "../../api/nodes";
 import { ssh, sshAddress, type SshConfigHost, type SshHost, type SshProbeReport } from "../../api/ssh";
 import { ServerIcon } from "../../brand/Icons";
 import { ErrorBar, Modal } from "../../components/common";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect, useCollapsedList, type MasterItem } from "../../components/settings/MasterDetail";
 import { navigate } from "../../hooks/useHashRoute";
 import { nodeSystem, useMachines } from "../../hooks/useMachines";
 import { useResource } from "../../hooks/useResource";
@@ -58,6 +58,7 @@ export function RemoteHostsView({ selected }: { selected: string | null }) {
   const isNew = selected === "new";
   const current = isNew ? undefined : machines.find((m) => m.place === selected);
   const host = current?.ssh;
+  const collapsed = useCollapsedList();
   const [prefill, setPrefill] = useState<SshForm | null>(null);
   const [importing, setImporting] = useState(false);
   /** The connect dialog: for a new machine, or for one to pair again. */
@@ -159,63 +160,58 @@ export function RemoteHostsView({ selected }: { selected: string | null }) {
       </>
     );
 
+  const machineIcon = (tone: string) => (
+    <span className="ssh-list-icon">
+      <ServerIcon size={15} />
+      <span className={`ssh-dot ${tone}`} />
+    </span>
+  );
+  const nodeItems = nodeList.flatMap(({ place, node: n }): MasterItem[] =>
+    n
+      ? [{
+          id: place,
+          icon: machineIcon(n.online ? "ok" : "idle"),
+          iconTitle: t(n.online ? "node.online" : "node.offline"),
+          title: n.name,
+          sub: [nodeSystem(n), n.latency_ms != null ? `${n.latency_ms} ms` : null].filter(Boolean).join(" · "),
+          mono: true,
+          group: t("node.group"),
+        }]
+      : [],
+  );
+  const hostItems = hostList.flatMap(({ ssh: h }): MasterItem[] => {
+    if (!h) return [];
+    const p = probes[h.id];
+    const tone = probeTone(p);
+    const latency = p?.state === "done" && p.report.ok ? (p.report.rtt_ms ?? p.report.connect_ms) : null;
+    return [{
+      id: h.id,
+      icon: machineIcon(tone),
+      iconTitle: t(`ssh.status.${tone}`),
+      title: h.name,
+      sub: [sshAddress(h), latency != null ? `${latency} ms` : null].filter(Boolean).join(" · "),
+      mono: true,
+      group: t("node.sshGroup"),
+    }];
+  });
+  const list = (items: MasterItem[]) => <MasterList label={t("nav.ssh")} items={items} selected={selected} onSelect={(id) => navigate("ssh", id)} />;
+
   return (
     <div className={`master-detail ${current || isNew ? "has-selection" : ""}`}>
       {headerActions}
       <aside className="pane left">
         <ErrorBar error={error} />
-        {loaded && (
+        {loaded && collapsed && list([...nodeItems, ...hostItems])}
+        {loaded && !collapsed && (
           <>
             <h3 className="node-group">{t("node.group")}</h3>
-            {nodeList.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
-            <ul className="md-list">
-              {nodeList.map(({ place, node: n }) => n && (
-                <ListItem
-                  key={place}
-                  selected={place === selected}
-                  onSelect={() => navigate("ssh", place)}
-                  icon={
-                    <span className="ssh-list-icon">
-                      <ServerIcon size={15} />
-                      <span className={`ssh-dot ${n.online ? "ok" : "idle"}`} />
-                    </span>
-                  }
-                  iconTitle={t(n.online ? "node.online" : "node.offline")}
-                  title={n.name}
-                  sub={[nodeSystem(n), n.latency_ms != null ? `${n.latency_ms} ms` : null].filter(Boolean).join(" · ")}
-                  mono
-                />
-              ))}
-            </ul>
+            {nodeItems.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
+            {list(nodeItems)}
             <h3 className="node-group">{t("node.sshGroup")}</h3>
-            {hostList.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
+            {hostItems.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
+            {list(hostItems)}
           </>
         )}
-        <ul className="md-list">
-          {hostList.map(({ ssh: h }) => {
-            if (!h) return null;
-            const p = probes[h.id];
-            const tone = probeTone(p);
-            const latency = p?.state === "done" && p.report.ok ? (p.report.rtt_ms ?? p.report.connect_ms) : null;
-            return (
-              <ListItem
-                key={h.id}
-                selected={h.id === selected}
-                onSelect={() => navigate("ssh", h.id)}
-                icon={
-                  <span className="ssh-list-icon">
-                    <ServerIcon size={15} />
-                    <span className={`ssh-dot ${tone}`} />
-                  </span>
-                }
-                iconTitle={t(`ssh.status.${tone}`)}
-                title={h.name}
-                sub={[sshAddress(h), latency != null ? `${latency} ms` : null].filter(Boolean).join(" · ")}
-                mono
-              />
-            );
-          })}
-        </ul>
       </aside>
 
       <main data-pane="" className="pane detail">

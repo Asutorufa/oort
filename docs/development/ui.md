@@ -50,15 +50,24 @@ Everything is made locally: the server reads and cleans, the browser draws. Noth
 - **Share files.** `.oort-share.json` is `{schema_version: 1, kind, meta, payload, dependencies}` (`crates/share/src/schema.rs`). Skills and MCP servers are named, never included. Importing always shows a dry run first: what is missing, which tools reach beyond the chat, the provider and model here, and what happens to an existing name. Only what is ticked is granted; the approval policy starts at Auto read-only, whatever the file asks for.
 - **Links.** A link is a frozen snapshot in `shared_snapshots`, opened by a random 256-bit token; later messages and edits do not reach it. Settings → General → Shared links copies, extends, revokes and deletes them. `/s/<token>` is read-only and has an opaque origin, so its scripts cannot reach the app or its API. Anyone who can reach the server and has the link can open it; Oort does not make the server public. The service worker leaves `/s/` alone, so a revoked page is not served from a cache.
 
+## Picking from lists that grow (#327)
+
+Providers, projects, channels and other lists the user makes have no upper size, so they never become a row of pills that scrolls sideways: a mouse can't reach its end. Where there is no room for the list, use `EntityPicker` (`components/ui/EntityPicker.tsx`): a button with the current item and a popover with all of them, searchable from six items on, grouped, and walked with the arrow keys.
+
+- Settings pages with a list beside the details describe their items once and hand them to `MasterList` (`components/settings/MasterDetail.tsx`). It draws the list, or the picker at 900px and below.
+- `compact` is the form for a filter in a toolbar, such as the projects in Mission Control or the packs in the sticker picker.
+- A picker may open inside another popover (the providers in the model menu on a phone). Esc closes only the topmost one.
+- Rows of a few fixed, short labels stay `SegmentedControl` or tabs.
+
 ## The Native theme (#325)
 
-Accent themes change colors; `native` also changes the layout, in CSS only. Panes meet edge to edge at 1px lines, the sidebar and headers are compact, messages of the user are blocks in the column of the answers, and controls use the system's fonts, the arrow cursor and no text selection.
+Accent themes change colors; `native` also changes the layout, in CSS only. Panes meet edge to edge at 1px lines, the sidebar and headers are compact, messages of the user are compact bubbles without a frame, and controls use the system's fonts, the arrow cursor and no text selection.
 
-- Colors are in `theme/tokens.css`. They are the same with every "Shell & surface" tone: a tone chosen for another theme does not tint this one. The accent is a neutral gray, so buttons, hover and selection have no hue, and color only tells a state.
-- Fonts, corners and message blocks are in `styles/message.css`, because shared pages need them. Everything else is in `styles/theme-native.css`.
+- Colors are in `theme/tokens.css`. They are the same with every "Shell & surface" tone: a tone chosen for another theme does not tint this one. The accent is a neutral gray, so hover and selection have no hue; color tells a state or the primary action (below).
+- Fonts, corners and message bubbles are in `styles/message.css`, because shared pages need them. Everything else is in `styles/theme-native.css`.
 - There, `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.
 - The plain rules for buttons and fields in `index.css` read their size from `--btn-*` and `--field-*`, with the usual sizes as fallbacks. The theme sets those instead of overriding the rules, so a control with a size of its own keeps it.
-- The material of controls (raised push buttons, sunk fields and tracks) is one block there: two lists of button classes read `--native-*`, and `--face*` carries hover and press. A new button class with a fill of its own joins one of the lists; borderless ones stay flat.
+- The material of controls is one block there: two lists of button classes read `--native-face*` and `--native-primary*`, and `--face` and `--primary-face` carry hover and press. Faces are one flat color with a thin line, without gradients or highlights. With a mouse on a wide window, primary buttons and switches are green; the rest of the accent stays gray. A new button class with a fill of its own joins one of the lists; borderless ones stay flat.
 - Phones keep the usual layout, and touch screens the large targets. Floating panels are see-through only where their blur is drawn (not under reduced motion or transparency).
 
 ## Chat scenes (#309)

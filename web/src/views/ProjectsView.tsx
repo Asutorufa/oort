@@ -6,10 +6,10 @@ import { FolderIcon, PlusIcon, ServerIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, ItemHighlight, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ItemHighlight, SettingsLoading, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
 import { ProjectInstructionsCard } from "../components/settings/ProjectInstructionsCard";
 import { ProjectKnowledgeCard, useProjectDocCount } from "../components/settings/ProjectKnowledgeCard";
-import { Checkbox, SegmentedControl, Select } from "../components/ui";
+import { Checkbox, EntityPicker, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
 import { machineHint, machineLabel, useMachines } from "../hooks/useMachines";
@@ -66,6 +66,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const t = useT();
   const toast = useToast();
   const { isPhone } = useViewport();
+  const collapsed = useCollapsedList();
   const list = useResource(projects.list);
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
@@ -780,6 +781,8 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     </div>
   );
 
+  const projectMeta = (p: Project) => [t("projects.rootCount", { count: p.roots.length }), presetName(p.default_preset_id) ?? t("projects.defaultProviderNone")].join(" · ");
+
   return (
     <>
       <HeaderActions>
@@ -789,35 +792,23 @@ export function ProjectsView({ selected }: { selected: string | null }) {
         />
       </HeaderActions>
 
-      {isPhone ? (
-        <>
-          <div className="proj-mobile-pills">
-            {projectsList.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`proj-mobile-pill ${current?.id === p.id ? "active" : ""}`}
-                aria-current={current?.id === p.id || undefined}
-                onClick={() => navigate("projects", p.id)}
-              >
-                {current?.id === p.id && <ItemHighlight />}
-                {p.name} ({p.roots.length})
-              </button>
-            ))}
-          </div>
-          {detailContent}
-        </>
-      ) : projectsList.length === 0 ? (
+      {projectsList.length === 0 ? (
         <div className="proj-layout single">{detailContent}</div>
+      ) : collapsed ? (
+        <div className="proj-layout">
+          <EntityPicker
+            label={t("nav.projects")}
+            value={current?.id}
+            placeholder={selected === "new" ? t("picker.newItem") : undefined}
+            onPick={(id) => navigate("projects", id)}
+            items={projectsList.map((p) => ({ value: p.id, label: p.name, description: projectMeta(p), icon: <FolderIcon size={15} />, keywords: p.roots.map((r) => r.path).join(" ") }))}
+          />
+          {detailContent}
+        </div>
       ) : (
         <div className="proj-layout">
           <aside className="proj-list">
             {projectsList.map((p) => {
-              const pName = presetName(p.default_preset_id);
-              const meta = [
-                t("projects.rootCount", { count: p.roots.length }),
-                pName ?? t("projects.defaultProviderNone"),
-              ].join(" · ");
               const active = current?.id === p.id;
               return (
                 <button
@@ -830,7 +821,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                   {active && <ItemHighlight />}
                   <div className="min-w-0">
                     <div className="proj-list-item-name">{p.name}</div>
-                    <div className="proj-list-item-meta">{meta}</div>
+                    <div className="proj-list-item-meta">{projectMeta(p)}</div>
                   </div>
                   {active && <span className="welcome-proj-dot" />}
                 </button>

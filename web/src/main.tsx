@@ -20,6 +20,7 @@ import "./styles/workspace-workbench.css";
 import "./styles/workspace-workbench-nav.css";
 import "./styles/workspace-workbench-git.css";
 import "./styles/command-palette.css";
+import "./styles/entity-picker.css";
 import "./styles/quoting.css";
 import "./styles/context-breakdown.css";
 import "./styles/widgets-reusable.css";

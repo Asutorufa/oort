@@ -24,8 +24,9 @@ import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field, LinesEditor, Toggle } from "../components/forms";
 import { AcpAuthCard, AcpClientCapsCard, AcpSessionsButton } from "../components/settings/AcpPhase3Cards";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
-import { Checkbox, SegmentedControl, Select } from "../components/ui";
+import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect } from "../components/settings/MasterDetail";
+import { Checkbox, EntityPicker, SegmentedControl, Select } from "../components/ui";
+import { useMediaQuery } from "../hooks/useQuoteSelection";
 import { navigate } from "../hooks/useHashRoute";
 import { machineHint, machineLabel, useMachines } from "../hooks/useMachines";
 import { useResource } from "../hooks/useResource";
@@ -290,6 +291,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const isNew = selected === "new";
   const current = isNew ? null : (list.data?.find((a) => a.id === selected) ?? null);
   const [form, setForm] = useState<Form>(blank);
+  const narrow = useMediaQuery("(max-width: 640px)");
   const [prefill, setPrefill] = useState<Form | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -387,7 +389,20 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
     return hasCodexAppServer ? serverPresets : [...serverPresets, CODEX_APP_SERVER_PRESET];
   })();
 
-  const presetRow = (
+  const presetRow = narrow ? (
+    <EntityPicker
+      label={t("acp.presets")}
+      placeholder={t("acp.presets")}
+      value={null}
+      count={false}
+      onPick={(id) => {
+        const p = allPresets.find((x) => x.id === id);
+        if (p) fromPreset(p);
+      }}
+      items={allPresets.map((p) => ({ value: p.id, label: p.name, description: p.description, icon: <PlusIcon size={14} /> }))}
+      action={{ label: t("acp.presetCustom"), icon: <PlusIcon size={14} />, onClick: () => startNew(null) }}
+    />
+  ) : (
     <div className="acp-presets">
       <span className="acp-presets-label">{t("acp.presets")}</span>
       {allPresets.map((p) => (
@@ -474,40 +489,37 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
       {headerActions}
       <aside className="pane left">
         <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((a) => {
+        <MasterList
+          label={t("nav.acp")}
+          selected={selected}
+          onSelect={(id) => navigate("acp", id)}
+          items={(list.data ?? []).map((a) => {
             const p = probes[a.id] ?? stored(a);
             const tone = !p ? "idle" : p.state === "running" ? "pending" : p.state === "done" && p.report.ok ? "ok" : "error";
-            return (
-              <ListItem
-                key={a.id}
-                selected={a.id === selected}
-                onSelect={() => navigate("acp", a.id)}
-                icon={
-                  <span className="ssh-list-icon">
-                    <BotIcon size={15} />
-                    <span className={`ssh-dot ${tone}`} />
-                  </span>
-                }
-                title={a.name}
-                sub={
-                  <span className="acp-sub-with-proto">
-                    <span className={`acp-proto-pill ${a.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>
-                      {protocolBadgeLabel(a.options.protocol)}
-                    </span>
-                    <span className="ellipsis">
-                      {a.transport.type === "ssh" || a.transport.type === "node"
-                        ? `${a.transport.type} · ${machineName(placeOfRoot(a.transport))}`
-                        : transportLabel(a.transport)}
-                    </span>
-                  </span>
-                }
-                mono
-                off={a.enabled ? undefined : t("common.disabled")}
-              />
-            );
+            const protocol = protocolBadgeLabel(a.options.protocol);
+            const where = a.transport.type === "ssh" || a.transport.type === "node" ? `${a.transport.type} · ${machineName(placeOfRoot(a.transport))}` : transportLabel(a.transport);
+            return {
+              id: a.id,
+              icon: (
+                <span className="ssh-list-icon">
+                  <BotIcon size={15} />
+                  <span className={`ssh-dot ${tone}`} />
+                </span>
+              ),
+              title: a.name,
+              tag: protocol,
+              sub: where,
+              subNode: (
+                <span className="acp-sub-with-proto">
+                  <span className={`acp-proto-pill ${a.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>{protocol}</span>
+                  <span className="ellipsis">{where}</span>
+                </span>
+              ),
+              mono: true,
+              off: a.enabled ? undefined : t("common.disabled"),
+            };
           })}
-        </ul>
+        />
       </aside>
 
       <main data-pane="" className="pane detail">

@@ -120,8 +120,6 @@
 }
 @media (max-width: 640px) {
   .acp-empty-wrap { padding: 12px; }
-  .acp-presets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .acp-presets::-webkit-scrollbar { display: none; }
   .acp-section { padding: 14px; }
   .acp-section-head { flex-wrap: wrap; }
   .acp-name-row,

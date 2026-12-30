@@ -8,8 +8,8 @@ import { channels as api, WEB_CHANNEL, type Channel, type ChannelKind } from "..
 import { PlusIcon } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
-import { HeaderActions, ItemHighlight, SettingsLoading } from "../../components/settings/MasterDetail";
-import { Popover } from "../../components/ui";
+import { HeaderActions, ItemHighlight, SettingsLoading, useCollapsedList } from "../../components/settings/MasterDetail";
+import { EntityPicker, Popover } from "../../components/ui";
 import { href, navigate, replace } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
@@ -57,6 +57,7 @@ function AddChannel({ kinds, onPick }: { kinds: ChannelKind[]; onPick: (k: Chann
 export function NotificationsView({ selected }: { selected: string | null }) {
   const t = useT();
   const toast = useToast();
+  const collapsed = useCollapsedList();
   const [list, setList] = useState<Channel[] | null>(null);
   const [kinds, setKinds] = useState<ChannelKind[]>([]);
   const [deleting, setDeleting] = useState<Channel | null>(null);
@@ -120,7 +121,6 @@ export function NotificationsView({ selected }: { selected: string | null }) {
     return {
       id: c.id,
       name: web ? t("ch.web") : c.name,
-      chip: web ? t("ch.webInbox") : plugin ? t("ch.pluginChip", { name: c.name }) : c.kind === "loopback" ? t("ch.loopbackChip") : c.name,
       sub: web ? t("ch.webSub") : plugin ? `[[channels]] · ${c.mode}` : t("ch.loopbackSub"),
       on: c.enabled && usable && (!plugin || c.health === "healthy"),
       warn: c.enabled && plugin && c.health !== "healthy",
@@ -130,6 +130,7 @@ export function NotificationsView({ selected }: { selected: string | null }) {
   const entries = list.map(entry);
   const builtin = entries.filter((e) => !e.plugin);
   const plugins = entries.filter((e) => e.plugin);
+  const tone = (e: (typeof entries)[number]) => (e.on ? "on" : e.warn ? "warn" : "");
   const item = (e: (typeof entries)[number]) => (
     <button
       key={e.id}
@@ -143,7 +144,7 @@ export function NotificationsView({ selected }: { selected: string | null }) {
         <span className="ch-item-name">{e.name}</span>
         <span className="ch-item-sub mono">{e.sub}</span>
       </span>
-      <span className={`ch-dot ${e.on ? "on" : e.warn ? "warn" : ""}`} aria-label={e.on ? t("ch.enabled") : t("ch.paused")} />
+      <span className={`ch-dot ${tone(e)}`} aria-label={e.on ? t("ch.enabled") : t("ch.paused")} />
     </button>
   );
 
@@ -153,20 +154,28 @@ export function NotificationsView({ selected }: { selected: string | null }) {
         <AddChannel kinds={kinds} onPick={(k) => void add(k)} />
       </HeaderActions>
       <div className="ch-page">
-        <nav className="ch-list" aria-label={t("settings.notifications.title")}>
-          <span className="ch-list-head">{t("ch.builtinSection")}</span>
-          {builtin.map(item)}
-          <span className="ch-list-head">{t("ch.pluginSection")}</span>
-          {plugins.length ? plugins.map(item) : <p className="ch-list-empty">{t("ch.noPluginChannels")}</p>}
-        </nav>
-        <div className="ch-chips" role="tablist">
-          {entries.map((e) => (
-            <button key={e.id} type="button" role="tab" aria-selected={e.id === current} className={`${e.id === current ? "on" : ""} ${e.plugin ? "plugin" : ""}`} onClick={() => navigate("notifications", e.id)}>
-              {e.id === current && <ItemHighlight id="chip-active" />}
-              {e.chip}
-            </button>
-          ))}
-        </div>
+        {collapsed ? (
+          <EntityPicker
+            label={t("settings.notifications.title")}
+            value={current}
+            onPick={(id) => navigate("notifications", id)}
+            items={[...builtin, ...plugins].map((e) => ({
+              value: e.id,
+              label: e.name,
+              description: e.sub,
+              icon: <span className={`ch-dot ${tone(e)}`} />,
+              tag: e.on ? undefined : t("ch.paused"),
+              group: t(e.plugin ? "ch.pluginSection" : "ch.builtinSection"),
+            }))}
+          />
+        ) : (
+          <nav className="ch-list" aria-label={t("settings.notifications.title")}>
+            <span className="ch-list-head">{t("ch.builtinSection")}</span>
+            {builtin.map(item)}
+            <span className="ch-list-head">{t("ch.pluginSection")}</span>
+            {plugins.length ? plugins.map(item) : <p className="ch-list-empty">{t("ch.noPluginChannels")}</p>}
+          </nav>
+        )}
         <div data-pane="">
           {channel && <ChannelEditor key={current} channel={channel} kind={kinds.find((k) => k.kind === channel.kind && k.available)} onSaved={saved} onDelete={() => setDeleting(channel)} />}
         </div>
