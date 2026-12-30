@@ -162,9 +162,9 @@ export function NotificationsView({ selected }: { selected: string | null }) {
             items={[...builtin, ...plugins].map((e) => ({
               value: e.id,
               label: e.name,
-              description: e.sub,
+              keywords: e.sub,
               icon: <span className={`ch-dot ${tone(e)}`} />,
-              tag: e.on ? undefined : t("ch.paused"),
+              state: e.on ? undefined : t("ch.paused"),
               group: t(e.plugin ? "ch.pluginSection" : "ch.builtinSection"),
             }))}
           />

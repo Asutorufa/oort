@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CheckIcon, ChevronDown } from "../../brand/Icons";
-import { Popover, type Placement } from "./Popover";
+import { MENU_CAP, Popover, type Placement } from "./Popover";
 import { useT } from "../../i18n";
 
 export interface Option<T extends string> {
   value: T;
   label: ReactNode;
-  /** One short line under the label. */
+  /** A word or two at the end of the row (a model, "Off"). */
+  tag?: ReactNode;
+  /** One short line under the label, for what has to be explained. */
   description?: ReactNode;
   icon?: ReactNode;
   disabled?: boolean;
@@ -126,7 +128,7 @@ export function Select<T extends string>({
           <ChevronDown size={variant === "tool" ? 12 : 14} />
         </span>
       </button>
-      <Popover anchor={trigger} open={open} onClose={() => setOpen(false)} placement={placement} align={align} className={`menu-pop ${menuClassName}`}>
+      <Popover anchor={trigger} open={open} onClose={() => setOpen(false)} placement={placement} align={align} cap={MENU_CAP} className={`menu-pop ${menuClassName}`}>
         <div
           ref={list}
           id={id}
@@ -157,6 +159,7 @@ export function Select<T extends string>({
                   <span className="menu-item-label">{o.label}</span>
                   {o.description && <span className="menu-item-desc">{o.description}</span>}
                 </span>
+                {o.tag && <span className="pop-tag">{o.tag}</span>}
                 <span className="menu-item-check">{selected && <CheckIcon size={14} stroke={2} />}</span>
               </div>
             );

@@ -230,7 +230,7 @@ function Playground({ server, tools, tool, onTool }: { server: McpServer; tools:
             value={tool ?? null}
             onChange={onTool}
             menuClassName="mono-menu"
-            options={tools.map((x) => ({ value: x.name, label: x.name, description: x.read_only ? undefined : t("mcp.hasSideEffects") }))}
+            options={tools.map((x) => ({ value: x.name, label: x.name, tag: x.read_only ? undefined : t("mcp.hasSideEffects") }))}
           />
         </Field>
         <Field label={t("mcp.timeout")}>
@@ -459,6 +459,7 @@ export function McpView({ selected }: { selected: string | null }) {
                 id: m.id,
                 icon: <ToolIcon size={15} />,
                 title: m.name,
+                tag: m.transport === "stdio" ? "stdio" : "HTTP",
                 sub: m.transport === "stdio" ? `stdio · ${[m.command, ...m.args].join(" ")}` : (m.url ?? ""),
                 mono: true,
                 off: m.is_enabled ? undefined : t("common.disabled"),

@@ -5,6 +5,7 @@ export interface Searchable {
   label: string;
   description?: string;
   tag?: string;
+  state?: string;
   group?: string;
   keywords?: string;
 }
@@ -14,7 +15,7 @@ export function matchItems<T extends Searchable>(items: T[], query: string): T[]
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return items;
   return items.filter((m) => {
-    const text = [m.label, m.description, m.tag, m.group, m.keywords].filter(Boolean).join(" ").toLowerCase();
+    const text = [m.label, m.description, m.tag, m.state, m.group, m.keywords].filter(Boolean).join(" ").toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }

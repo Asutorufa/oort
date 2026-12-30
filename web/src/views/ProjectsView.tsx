@@ -505,7 +505,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                           setNewPath("");
                           pickHost(v);
                         }}
-                        options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
+                        options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), tag: machineHint(t, m) }))}
                       />
                     )}
                   </Field>
@@ -695,7 +695,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                 value={current?.id}
                 placeholder={selected === "new" ? t("picker.newItem") : undefined}
                 onPick={(id) => navigate("projects", id)}
-                items={projectsList.map((p) => ({ value: p.id, label: p.name, description: projectMeta(p), icon: <FolderIcon size={15} />, keywords: p.roots.map((r) => r.path).join(" ") }))}
+                items={projectsList.map((p) => ({ value: p.id, label: p.name, tag: t("projects.rootCount", { count: p.roots.length }), keywords: p.roots.map((r) => r.path).join(" ") }))}
               />
             )
           ) : (

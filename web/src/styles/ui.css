@@ -11,14 +11,16 @@
 .menu-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .menu-item-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu-item.mono .menu-item-label { font-family: var(--mono); font-size: 12.5px; }
-.menu-item-desc { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; white-space: normal; }
-.menu-item-check { width: 14px; flex: none; color: var(--text-primary); display: grid; }
+.menu-item-desc { font-size: 11.5px; color: var(--text-muted); line-height: 16px; white-space: normal; }
+.menu-item-check { width: 14px; flex: none; color: var(--check); display: grid; }
 .menu-empty { padding: 10px; font-size: 12.5px; color: var(--text-muted); }
 
 /* select trigger */
-.select-trigger { justify-content: flex-start; gap: 8px; height: 40px; padding: 0 10px 0 12px; border-radius: 10px; border: 1px solid var(--border-default); background: var(--bg-elevated); font-size: 13.5px; width: 100%; min-width: 0; }
-.select-trigger:hover:not(:disabled) { background: var(--bg-elevated); border-color: var(--border-strong); }
-.select-trigger.open, .select-trigger:focus-visible { border-color: var(--focus-line); }
+.select-trigger { justify-content: flex-start; gap: 8px; height: 36px; padding: 0 10px 0 12px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); font-size: 13px; width: 100%; min-width: 0; max-width: 420px; }
+/* No field, so it has no line of the accent: a tint says that it is pointed at, open or reached with the keyboard. */
+.select-trigger:hover:not(:disabled) { background: var(--bg-surface); border-color: var(--border-default); }
+.select-trigger.open, .select-trigger:focus-visible { background: var(--bg-hover); border-color: var(--border-default); }
+.select-trigger:focus-visible:not(.open) { border-color: var(--border-strong); }
 button.select-trigger:not(.tool, .ghost):focus-visible { outline: none; }
 .select-value { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-value.placeholder { color: var(--text-muted); }
@@ -589,11 +591,8 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 /* Settings control surface hierarchy (elevated controls, accent switches, refined button hierarchy) */
 .settings .segmented { border: 0; border-radius: 10px; padding: 3px; background: var(--seg-track, var(--bg-muted)); }
 .settings .segmented-pill { border: 0; border-radius: 7px; background: var(--seg-pill, var(--bg-elevated)); box-shadow: var(--seg-pill-shadow, 0 1px 2px rgba(15, 23, 42, 0.08)); }
-.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea),
-.settings .select-trigger { border-radius: 10px; border: 1px solid var(--border-subtle); background-color: var(--bg-elevated); }
-.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):focus,
-.settings .select-trigger.open,
-.settings .select-trigger:focus-visible { border-color: var(--focus-line); }
+.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) { border-radius: 10px; border: 1px solid var(--border-subtle); background-color: var(--bg-elevated); }
+.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):focus { border-color: var(--focus-line); }
 .settings .switch { background: var(--border-default); }
 .settings .switch:hover:not(:disabled) { background: color-mix(in srgb, var(--border-default) 82%, var(--text-primary)); }
 .settings .switch.on { background: var(--accent); }

@@ -8,9 +8,14 @@ import { matchItems, stepRow } from "./pickItems";
 export interface PickItem {
   value: string;
   label: string;
+  /** A second line, for what the name alone does not say. */
   description?: string;
+  /** Only where it tells the items apart. */
   icon?: ReactNode;
+  /** A word or two at the end of the row (a model, a count). */
   tag?: string;
+  /** One word that matters more than `tag` and stands in its place, on the button of an `EntityPicker` as well ("Off"). */
+  state?: string;
   /** Titles the run of items that share it. */
   group?: string;
   /** Also found by these words. */
@@ -161,15 +166,11 @@ export function PickList({ label, placeholder, items, value, onPick, source, hea
                     <span className="pop-row-text">
                       <span className="pop-row-title">
                         <span className={custom ? "mono" : undefined}>{m.label}</span>
-                        {m.tag && <span className="pop-tag">{m.tag}</span>}
                       </span>
                       {m.description && <span className="pop-row-sub">{m.description}</span>}
                     </span>
-                    {on && (
-                      <span className="pop-check">
-                        <CheckIcon size={14} stroke={2} />
-                      </span>
-                    )}
+                    {(m.state ?? m.tag) && <span className="pop-tag">{m.state ?? m.tag}</span>}
+                    <span className="pop-check">{on && <CheckIcon size={14} stroke={2} />}</span>
                   </button>
                 </Fragment>
               );

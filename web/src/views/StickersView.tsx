@@ -114,7 +114,7 @@ function TaggingCard({
           value={chosen?.id ?? null}
           ariaLabel={t("stickers.taggingProvider")}
           placeholder={t("stickers.taggingProvider")}
-          options={enabled.map((p) => ({ value: p.id, label: p.name, description: p.default_model }))}
+          options={enabled.map((p) => ({ value: p.id, label: p.name, tag: p.default_model }))}
           onChange={onProvider}
         />
         <input
@@ -415,7 +415,7 @@ export function StickersView({ selected }: { selected: string | null }) {
                 icon: <StickerIcon size={15} />,
                 title: p.name,
                 badge: p.ai_enabled && <span className="sticker-badge ai">{t("stickers.aiOn")}</span>,
-                tag: p.ai_enabled ? t("stickers.aiOn") : undefined,
+                tag: jobs[p.id]?.running ? sub(p) : t("stickers.count", { count: p.sticker_count }),
                 sub: sub(p),
                 off: p.enabled ? undefined : t("stickers.disabled"),
               }))}

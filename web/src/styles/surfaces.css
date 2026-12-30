@@ -58,6 +58,8 @@
 .pop-row:hover, .pop-row.active { background: var(--bg-menu-hover); }
 .menu-item.active:not(.disabled), .menu-pop .menu-item.active:not(.disabled) { background: var(--bg-menu-active); }
 
+.menu-item-check .icon-svg, .pop-check .icon-svg { stroke-width: 2.25; }
+
 /* Icons speak with the label; what stands at the end of a row is an aside. */
 .menu-item-icon, .pop-row-icon, .entity-pop .pop-row-icon, .add-row > svg:first-child, .wb-ctx-ico:not(.accent), .cmdk-item-icon:not(.starred) { color: var(--text-primary); opacity: .88; }
 .danger-item .menu-item-icon, .wb-ctx-item.is-danger .wb-ctx-ico { color: var(--danger); }

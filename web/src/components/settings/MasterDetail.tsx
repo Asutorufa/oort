@@ -153,8 +153,9 @@ export interface MasterItem {
   icon: ReactNode;
   iconTitle?: string;
   title: string;
-  /** Beside the title, in the list only; `tag` says it in the picker. */
+  /** Beside the title, in the list only. */
   badge?: ReactNode;
+  /** The word or two about it in the picker, which has no room for `sub`. */
   tag?: string;
   sub: string;
   /** Drawn in the list instead of `sub`. */
@@ -168,7 +169,7 @@ export interface MasterItem {
 }
 
 /** The items of a master-detail page: a list beside the details or, without room for it, one searchable picker. */
-export function MasterList({ label, items, selected, onSelect, empty }: { label: string; items: MasterItem[]; selected: string | null; onSelect: (id: string) => void; empty?: string }) {
+export function MasterList({ label, items, icons, selected, onSelect, empty }: { label: string; items: MasterItem[]; /** The icons tell the items apart, so that the picker shows them, too. */ icons?: boolean; selected: string | null; onSelect: (id: string) => void; empty?: string }) {
   const t = useT();
   const collapsed = useCollapsedList();
   if (collapsed)
@@ -178,7 +179,7 @@ export function MasterList({ label, items, selected, onSelect, empty }: { label:
         value={selected}
         onPick={onSelect}
         placeholder={selected === "new" ? t("picker.newItem") : undefined}
-        items={items.map((i) => ({ value: i.id, label: i.title, description: i.sub, icon: i.icon, tag: [i.tag, i.off].filter(Boolean).join(" · ") || undefined, group: i.group, keywords: i.keywords }))}
+        items={items.map((i) => ({ value: i.id, label: i.title, icon: icons ? i.icon : undefined, tag: i.tag, state: i.off, group: i.group, keywords: [i.sub, i.keywords].filter(Boolean).join(" ") }))}
       />
     );
   return (

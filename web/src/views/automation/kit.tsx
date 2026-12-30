@@ -33,7 +33,7 @@ export function AuShell({ items, selected, onSelect, label, children }: { items:
             label={label}
             value={selected}
             onPick={onSelect}
-            items={items.map((i) => ({ value: i.id, label: i.title, description: i.sub, icon: <AuDot state={i.state} /> }))}
+            items={items.map((i) => ({ value: i.id, label: i.title, tag: i.sub, icon: <AuDot state={i.state} /> }))}
           />
         ) : (
           <nav className="au-list" aria-label={label}>

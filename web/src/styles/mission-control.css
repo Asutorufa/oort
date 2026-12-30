@@ -73,7 +73,7 @@
 .mc-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 4px; min-width: 0; }
 .mission .mc-filters .entity-pick { height: 24px; border-color: var(--border-subtle); font-size: 11.5px; }
 .mission .mc-filters .entity-pick.on { border-color: transparent; background: var(--accent-soft); color: var(--accent-text); }
-.mission .mc-filters .entity-pick:is(.open, :focus-visible) { border-color: var(--focus-line); }
+.mission .mc-filters .entity-pick:not(.on):is(.open, :focus-visible) { border-color: var(--border-default); }
 .mc-tab-label { position: relative; }
 .mc-divider { flex: none; width: 1px; height: 14px; margin: 0 8px; background: var(--border-default); }
 .mc-tabs { display: flex; align-items: center; gap: 4px; }

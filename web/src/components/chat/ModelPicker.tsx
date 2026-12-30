@@ -102,7 +102,8 @@ export function ModelPicker({ provider, providers = [], onProvider, model, onMod
       return {
         value: `agent:${a.id}`,
         label: a.name,
-        description: about,
+        tag: protocolBadgeLabel(a.options.protocol),
+        keywords: about,
         title: `${a.name} · ${about}`,
         group: t("acp.picker.external"),
         icon: (

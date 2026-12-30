@@ -2,14 +2,14 @@ import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { PickList, type PickItem } from "./PickList";
-import { Popover } from "./Popover";
+import { MENU_CAP, Popover } from "./Popover";
 
 /**
  * One of a list that can grow without end (providers, projects, channels…), where there is no room
  * for the list itself: a button with the current item and a popover with all of them, searchable and
- * grouped. Such lists never become a row of pills that scrolls sideways: a mouse can't reach its end.
+ * grouped. The button says the name and at most one word about it. Such lists never become a row of pills that scrolls sideways: a mouse can't reach its end.
  */
-export function EntityPicker({ label, items, value, onPick, placeholder, action, count = true, compact, align = "stretch", className = "" }: {
+export function EntityPicker({ label, items, value, onPick, placeholder, action, compact, align = "start", className = "" }: {
   /** What is picked here, for screen readers. */
   label: string;
   items: PickItem[];
@@ -19,18 +19,15 @@ export function EntityPicker({ label, items, value, onPick, placeholder, action,
   placeholder?: string;
   /** A row under the list that does something else than pick. */
   action?: { label: string; icon?: ReactNode; onClick: () => void };
-  /** Shows which of how many it is (`4 / 8`). */
-  count?: boolean;
-  /** A filter in a toolbar: as wide as its text, without the line about the item. */
+  /** A filter in a toolbar: as wide as its text, without its state. */
   compact?: boolean;
-  align?: "start" | "end" | "stretch";
+  align?: "start" | "end";
   className?: string;
 }) {
   const t = useT();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const at = items.findIndex((i) => i.value === value);
-  const current = items[at];
+  const current = items.find((i) => i.value === value);
   const close = () => {
     setOpen(false);
     trigger.current?.focus();
@@ -55,16 +52,12 @@ export function EntityPicker({ label, items, value, onPick, placeholder, action,
       >
         {current?.icon && <span className="select-icon">{current.icon}</span>}
         <span className={`select-value ${current ? "" : "placeholder"}`}>{current?.label ?? placeholder ?? t("select.placeholder")}</span>
-        {!compact && current?.description && <span className="entity-pick-sub">{current.description}</span>}
-        {!compact && current?.tag && <span className="pop-tag">{current.tag}</span>}
-        {count && !compact && items.length > 1 && (
-          <span className="entity-pick-count">{current ? `${at + 1} / ${items.length}` : items.length}</span>
-        )}
+        {!compact && current?.state && <span className="pop-tag">{current.state}</span>}
         <span className="select-chev">
           <ChevronDown size={compact ? 12 : 14} />
         </span>
       </button>
-      <Popover anchor={trigger} open={open} onClose={close} align={align} role="dialog" className="entity-pop">
+      <Popover anchor={trigger} open={open} onClose={close} align={align} cap={MENU_CAP} role="dialog" className="entity-pop">
         <PickList
           label={label}
           placeholder={t("picker.search")}

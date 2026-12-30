@@ -261,6 +261,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
             <ErrorBar error={list.error} />
             <MasterList
               label={t("nav.models")}
+              icons={new Set(list.data?.map((p) => (p.kind === "mock" ? "mock" : p.vendor))).size > 1}
               selected={selected}
               onSelect={(id) => navigate("models", id)}
               items={(list.data ?? []).map((p) => ({
@@ -268,6 +269,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
                 title: p.name,
                 sub: p.default_model || t("prov.noDefaultModel"),
+                tag: p.default_model || undefined,
                 mono: true,
                 off: p.is_enabled ? undefined : t("common.disabled"),
               }))}

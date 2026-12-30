@@ -194,6 +194,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
                 icon: k.source.kind !== "db" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />,
                 iconTitle: k.source.kind === "db" ? t("skills.app") : k.source.kind === "mcp" ? `MCP · ${k.source.server}` : "SKILL.md",
                 title: `/${k.name}`,
+                tag: k.source.kind === "db" ? undefined : k.source.kind === "mcp" ? "MCP" : "SKILL.md",
                 sub: k.execution_mode === "subagent" ? `Subagent · ${k.description}` : k.description,
                 keywords: k.tags.join(" "),
               }))}

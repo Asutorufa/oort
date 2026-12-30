@@ -41,7 +41,8 @@ export function presetPage(t: T, { presets, value, projectDefault }: PresetChoic
   const item = (p: Preset): PickItem => ({
     value: p.id,
     label: botName(p),
-    description: p.bio || p.description || p.model || undefined,
+    description: p.bio || p.description || undefined,
+    tag: p.bio || p.description ? undefined : p.model || undefined,
     icon: <PresetIcon preset={p} size={20} />,
     group: t(p.is_bot ? "bots.title" : "presets.title"),
   });

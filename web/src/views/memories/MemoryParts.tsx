@@ -19,7 +19,6 @@ export function CategoryFilter({ value, counts, onChange }: { value: Category | 
       label={t("memnb.category")}
       value={value}
       onPick={(c) => onChange(c as Category | "")}
-      count={false}
       items={[
         { value: "", label: t("memnb.cat.all"), tag: String(total) },
         ...MEMORY_CATEGORIES.filter((c) => c === value || counts.get(c)).map((c) => ({ value: c, label: t(categoryLabel(c)), tag: String(counts.get(c) ?? 0) })),

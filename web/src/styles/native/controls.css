@@ -171,12 +171,12 @@
 
   /* ===== labels ===== */
   /* A state is a word on its own tint; everything else is plain text on gray. */
-  [data-theme="native"] :is(#native, .badge, .pill, .chip, .mc-pill, .mc-live, .mc-quota .acp-quota, .dsk-state-badge, .ch-pill, .mem-scope-badge, .mem-head-scope, .acp-proto-pill, .wb-env-pill, .proj-badge, .dsk-pill, .status-chip, .pop-tag, .hint-chip) {
+  [data-theme="native"] :is(#native, .badge, .pill, .chip, .mc-pill, .mc-live, .mc-quota .acp-quota, .dsk-state-badge, .ch-pill, .mem-scope-badge, .mem-head-scope, .acp-proto-pill, .wb-env-pill, .proj-badge, .dsk-pill, .status-chip, .hint-chip) {
     border-color: transparent;
     border-radius: 5px;
     box-shadow: none;
   }
-  [data-theme="native"] :is(.mem-head-scope, .mem-scope-badge, .hint-chip, .pop-tag, .dsk-pill.muted, .proj-badge.rw) { background: var(--bg-active); color: var(--text-secondary); }
+  [data-theme="native"] :is(.mem-head-scope, .mem-scope-badge, .hint-chip, .dsk-pill.muted, .proj-badge.rw) { background: var(--bg-active); color: var(--text-secondary); }
   [data-theme="native"] :is(.badge, .pill, .chip):where(:not(.ok, .warn, .error, .danger)) { background: var(--bg-active); }
   [data-theme="native"] :is(#native, kbd, .kbd-cap, .mc-kbd, .pop-kbd, .new-chat-shortcut, .sb-shortcut, .wb-search-kbd) {
     border: 0;
@@ -189,15 +189,17 @@
 }
 
 /* ===== focus of fields ===== */
-/* The line is all that changes. Fields and menu buttons have their plain line from a rule with `#native`. */
+/* The line is all that changes. Fields have their plain line from a rule with `#native`. */
 [data-theme="native"] :is(#native,
   :is(.settings, .modal) :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box, .cmdk-search) input), textarea),
   .widget .wfield > input, .wb-commit-box textarea, .wb-branch-create input, .mcp-prompt-arg-field input, .lib-inline-create input, .edit-card .edit-input
 ):focus,
 [data-theme="native"] :is(#native,
   .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .lib-tags-field, .au-box, .ch-box, .winput, .wb-search-box, .wb-history-search, .table-search-box
-):focus-within,
-[data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)):is(.open, :focus-visible) { border-color: var(--focus-line); box-shadow: none; outline: none; }
+):focus-within { border-color: var(--focus-line); box-shadow: none; outline: none; }
+/* A menu button is no field: open, or reached with the keyboard, it is only a little darker. */
+[data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)):is(.open, :focus-visible) { background: var(--bg-hover); box-shadow: none; }
+[data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)):focus-visible:not(.open) { border-color: var(--border-strong); }
 
 /* ===== the button over a list ===== */
 /* It is the first row of the column, like "New chat" in the sidebar. */

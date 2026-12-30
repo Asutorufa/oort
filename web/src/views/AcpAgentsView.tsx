@@ -394,12 +394,11 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
       label={t("acp.presets")}
       placeholder={t("acp.presets")}
       value={null}
-      count={false}
       onPick={(id) => {
         const p = allPresets.find((x) => x.id === id);
         if (p) fromPreset(p);
       }}
-      items={allPresets.map((p) => ({ value: p.id, label: p.name, description: p.description, icon: <PlusIcon size={14} /> }))}
+      items={allPresets.map((p) => ({ value: p.id, label: p.name, description: p.description }))}
       action={{ label: t("acp.presetCustom"), icon: <PlusIcon size={14} />, onClick: () => startNew(null) }}
     />
   ) : (
@@ -677,7 +676,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                             value={form.place || null}
                             placeholder={t("node.root.pick")}
                             onChange={(v) => set("place", v)}
-                            options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
+                            options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), tag: machineHint(t, m) }))}
                           />
                         </Field>
                         <Field label={t("acp.field.remoteCommand")}>

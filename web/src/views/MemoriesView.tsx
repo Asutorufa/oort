@@ -216,9 +216,9 @@ export function MemoriesView({ selected }: { selected: string | null }) {
       .map((m) => ({
         value: m.id,
         label: m.title,
-        description: m.content,
-        icon: m.updated_by === "user" ? <LockIcon size={14} /> : <MemoryIcon size={15} />,
-        tag: [m.scope_type !== "global" && t("memnb.private"), !m.enabled && t("memnb.off")].filter(Boolean).join(" · ") || undefined,
+        keywords: m.content,
+        tag: m.scope_type !== "global" ? t("memnb.private") : undefined,
+        state: m.enabled ? undefined : t("memnb.off"),
         group: t(categoryLabel(c)),
       })),
   );

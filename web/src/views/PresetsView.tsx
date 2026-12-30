@@ -153,6 +153,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
                 id: p.id,
                 icon: <LayersIcon size={15} />,
                 title: p.name,
+                tag: p.model || providerName(p.provider_id),
                 sub: `${providerName(p.provider_id)} / ${p.model || t("presets.defaultModel")}`,
                 mono: true,
               }))}
@@ -191,7 +192,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
                   options={(providerList.data ?? []).map((p) => ({
                     value: p.id,
                     label: p.name,
-                    description: `${p.default_model || t("presets.noDefaultModel")}${p.is_enabled ? "" : ` · ${t("common.disabled")}`}`,
+                    tag: p.is_enabled ? p.default_model || t("presets.noDefaultModel") : t("common.disabled"),
                     icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
                   }))}
                 />
