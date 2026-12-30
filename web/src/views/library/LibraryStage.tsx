@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 import {
   errorText,
   library,
@@ -10,18 +10,11 @@ import {
 import {
   ArrowLeftIcon,
   ChatBubbleIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  FolderIcon,
-  HistoryIcon,
   MaximizeIcon,
   MinimizeIcon,
-  MoreIcon,
-  PencilIcon,
   PinIcon,
-  PlusIcon,
   SidebarIcon,
-  TrashIcon,
+  Spinner,
   XIcon,
 } from "../../brand/Icons";
 import { buildCanvasSrcdoc, type CanvasThemeTokens } from "../../components/canvas/srcdoc";
@@ -29,15 +22,17 @@ import { Markdown } from "../../components/chat/LazyMarkdown";
 import { ConfirmModal, Modal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { CanvasShare } from "../../components/share/CanvasShare";
-import { Popover, SegmentedControl, SlideSwap } from "../../components/ui";
+import { SegmentedControl } from "../../components/ui";
 import { CodeEditor } from "../../components/workspace/workbench/CodeEditor";
+import { useMermaidSvg } from "../../hooks/useMermaidSvg";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
-import { loadMermaid } from "../../lib/mermaid";
+import { hashString } from "../../lib/mermaid";
 import { fade } from "../../lib/motion";
 import { slidePane } from "../../lib/paneSlide";
 import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
+import { LibraryStageMoreMenu } from "./LibraryStageMoreMenu";
 
 function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
   const dark = mode === "dark";
@@ -103,36 +98,111 @@ export function LibraryStage({
   onBackMobile,
 }: Props) {
   const t = useT();
+  if (!item) {
+    return (
+      <main ref={stageRef} className="lib-stage">
+        <div className="lib-stage-bar">
+          <div className="lib-stage-left">
+            <button
+              type="button"
+              className={`insp-icon ${navCollapsed ? "on" : ""}`}
+              title={t("lib.toggleNav")}
+              aria-label={t("lib.toggleNav")}
+              onClick={onToggleNav}
+            >
+              <SidebarIcon size={14} />
+            </button>
+          </div>
+          <div className="lib-stage-right">
+            <button
+              type="button"
+              className={`insp-icon ${maximized ? "on" : ""}`}
+              title={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
+              aria-label={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
+              onClick={onToggleMaximize}
+            >
+              {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+            </button>
+          </div>
+        </div>
+        <div className="lib-empty">{t("lib.emptyStage")}</div>
+      </main>
+    );
+  }
+
+  return (
+    <main ref={stageRef} className="lib-stage">
+      {/* Key by item.id so switching items starts immediately with the new item's title, content, and preview (never a stale frame inside slidePane). */}
+      <LibraryStageContent
+        key={item.id}
+        item={item}
+        tree={tree}
+        navCollapsed={navCollapsed}
+        maximized={maximized}
+        onToggleNav={onToggleNav}
+        onToggleMaximize={onToggleMaximize}
+        onUpdated={onUpdated}
+        onDeleted={onDeleted}
+        onMoveItem={onMoveItem}
+        onAddSubpage={onAddSubpage}
+        onBackMobile={onBackMobile}
+      />
+    </main>
+  );
+}
+
+interface ContentProps extends Omit<Props, "stageRef" | "item"> {
+  item: LibraryItemDetail;
+}
+
+function LibraryStageContent({
+  item,
+  tree,
+  navCollapsed,
+  maximized,
+  onToggleNav,
+  onToggleMaximize,
+  onUpdated,
+  onDeleted,
+  onMoveItem,
+  onAddSubpage,
+  onBackMobile,
+}: ContentProps) {
+  const t = useT();
   const toast = useToast();
   const reactId = useId().replace(/:/g, "");
   const { mode, theme } = useTheme();
-  const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
-  const [tagsText, setTagsText] = useState("");
+  const [editing, setEditing] = useState(() => item.kind === "markdown" && item.content.trim().length === 0);
+  const [title, setTitle] = useState(item.title);
+  const [content, setContent] = useState(item.content);
+  const [tagsText, setTagsText] = useState(() => item.tags.join(", "));
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [versions, setVersions] = useState<LibraryVersionMeta[]>([]);
   const [viewingVersion, setViewingVersion] = useState<number | null>(null);
   const [viewingContent, setViewingContent] = useState<string | null>(null);
-  const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
-  const [mermaidError, setMermaidError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [morePage, setMorePage] = useState<"main" | "versions" | "move-notebooks" | "move-sections">("main");
-  const [moveNotebookId, setMoveNotebookId] = useState<string | null>(null);
   const [tagsModalOpen, setTagsModalOpen] = useState(false);
   const [draftTags, setDraftTags] = useState<string[]>([]);
   const [tagDraftInput, setTagDraftInput] = useState("");
-  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
   const stageBodyRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef<PendingEdit | null>(null);
   const saveTimerRef = useRef<number | null>(null);
-  const itemRef = useRef<LibraryItemDetail | null>(item);
+  const mountedRef = useRef(true);
+  const itemRef = useRef<LibraryItemDetail>(item);
   itemRef.current = item;
+  const lastSyncedRef = useRef({
+    version: item.current_version,
+    updatedAt: item.updated_at,
+    title: item.title,
+    content: item.content,
+    tagsText: item.tags.join(", "),
+  });
 
-  const itemId = item?.id ?? null;
-  const itemKind = item?.kind ?? null;
-  const itemStateJson = item?.state_json ?? null;
+  const itemId = item.id;
+  const itemKind = item.kind;
+  const itemStateJson = item.state_json ?? null;
+  const itemTagsJoined = item.tags.join(", ");
   const themeTokens = useMemo(() => readThemeTokens(mode, theme), [mode, theme]);
 
   const flushPending = useCallback(
@@ -144,8 +214,7 @@ export function LibraryStage({
       const target = explicit ?? pendingRef.current;
       pendingRef.current = null;
       if (!target) return;
-      const isCurrent = itemRef.current?.id === target.id;
-      if (isCurrent) setSaveStatus("saving");
+      if (mountedRef.current && itemRef.current.id === target.id) setSaveStatus("saving");
       try {
         const parsedTags = target.tagsText
           .split(",")
@@ -156,54 +225,81 @@ export function LibraryStage({
           content: target.content,
           tags: parsedTags,
         });
-        if (itemRef.current?.id === target.id) {
+        if (mountedRef.current && itemRef.current.id === target.id) {
+          lastSyncedRef.current = {
+            version: updated.current_version,
+            updatedAt: updated.updated_at,
+            title: updated.title,
+            content: updated.content,
+            tagsText: updated.tags.join(", "),
+          };
           setSaveStatus("saved");
           onUpdated(updated);
         }
       } catch (e) {
-        if (itemRef.current?.id === target.id) setSaveStatus("idle");
+        if (mountedRef.current && itemRef.current.id === target.id) setSaveStatus("idle");
         toast(errorText(e), "error");
       }
     },
     [onUpdated, toast],
   );
 
+  const flushPendingRef = useRef(flushPending);
+  flushPendingRef.current = flushPending;
+
   // Flush any pending unsaved edit when switching items or unmounting so no keystrokes are lost.
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (pendingRef.current) void flushPending();
+      mountedRef.current = false;
+      if (pendingRef.current) void flushPendingRef.current();
     };
-  }, [itemId, flushPending]);
+  }, []);
 
-  // Sync local buffer when switching items.
+  // Load version list for this item.
   useEffect(() => {
-    setSaveStatus("idle");
-    setViewingVersion(null);
-    setViewingContent(null);
-    setMoreOpen(false);
-    setMorePage("main");
-    const cur = itemRef.current;
-    if (!itemId || !cur) {
-      setTitle("");
-      setContent("");
-      setTagsText("");
-      setVersions([]);
-      setEditing(false);
-      return;
-    }
-    setTitle(cur.title);
-    setContent(cur.content);
-    setTagsText(cur.tags.join(", "));
-    setEditing(cur.kind === "markdown" && cur.content.trim().length === 0);
+    let cancelled = false;
     void library
       .listVersions(itemId)
-      .then(setVersions)
-      .catch(() => setVersions([]));
+      .then((list) => {
+        if (!cancelled) setVersions(list);
+      })
+      .catch(() => {
+        if (!cancelled) setVersions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [itemId]);
+
+  // Reflect external server updates to the same item when no local edits are pending.
+  useEffect(() => {
+    const prev = lastSyncedRef.current;
+    if (
+      prev.version === item.current_version &&
+      prev.updatedAt === item.updated_at &&
+      prev.title === item.title &&
+      prev.content === item.content &&
+      prev.tagsText === itemTagsJoined
+    ) {
+      return;
+    }
+    lastSyncedRef.current = {
+      version: item.current_version,
+      updatedAt: item.updated_at,
+      title: item.title,
+      content: item.content,
+      tagsText: itemTagsJoined,
+    };
+    if (pendingRef.current) return;
+    setTitle(item.title);
+    setContent(item.content);
+    setTagsText(itemTagsJoined);
+  }, [item.current_version, item.updated_at, item.title, item.content, itemTagsJoined]);
 
   // Persist window.oort.saveState / handle window.oort.ask from HTML micro-app iframe.
   useEffect(() => {
-    if (!itemId || itemKind !== "html") return;
+    if (itemKind !== "html") return;
     const onMsg = (e: MessageEvent) => {
       const d = e.data;
       if (!d || typeof d !== "object") return;
@@ -229,61 +325,19 @@ export function LibraryStage({
   }, [itemId, itemKind]);
 
   const activeContent = viewingContent ?? content;
-  const deferredContent = useDeferredValue(activeContent);
 
   // Compile Mermaid diagrams with Oort's theme tokens (matching CanvasPane).
-  useEffect(() => {
-    if (!itemId || itemKind !== "mermaid" || editing || !deferredContent.trim()) {
-      setMermaidSvg(null);
-      setMermaidError(null);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const m = await loadMermaid();
-        if (cancelled) return;
-        m.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          suppressErrorRendering: true,
-          theme: "base",
-          themeVariables: {
-            background: themeTokens.bg,
-            edgeLabelBackground: themeTokens.bg,
-            darkMode: mode === "dark",
-            primaryColor: themeTokens.surface,
-            primaryTextColor: themeTokens.text,
-            primaryBorderColor: themeTokens.border,
-            lineColor: themeTokens.textMuted,
-            textColor: themeTokens.text,
-            mainBkg: themeTokens.surface,
-            nodeBorder: themeTokens.border,
-            activeTaskBkgColor: themeTokens.accent,
-            activeTaskBorderColor: themeTokens.accent,
-          },
-        });
-        await m.parse(deferredContent);
-        const { svg } = await m.render(`lib_mmd_${reactId}_${Date.now()}`, deferredContent);
-        if (!cancelled) {
-          setMermaidSvg(svg);
-          setMermaidError(null);
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setMermaidSvg(null);
-          setMermaidError(errorText(e));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [itemId, itemKind, editing, deferredContent, mode, themeTokens, reactId]);
+  const mermaid = useMermaidSvg({
+    enabled: itemKind === "mermaid" && !editing,
+    code: activeContent,
+    mode,
+    theme,
+    tokens: themeTokens,
+    idPrefix: `lib_mmd_${reactId}`,
+  });
 
   const scheduleAutosave = (nextTitle: string, nextContent: string, nextTagsText: string) => {
     const cur = itemRef.current;
-    if (!cur) return;
     pendingRef.current = {
       id: cur.id,
       fallbackTitle: cur.title,
@@ -319,48 +373,25 @@ export function LibraryStage({
 
   const iframeSrcdoc = useMemo(() => {
     if (itemKind !== "html" && itemKind !== "svg" && itemKind !== "mermaid") return null;
+    if (itemKind === "mermaid" && mermaid.loading) return null;
     return buildCanvasSrcdoc({
       kind: itemKind,
-      content: deferredContent,
+      content: activeContent,
       mode,
       tokens: themeTokens,
       initialState: initialAppState,
-      mermaidSvg: itemKind === "mermaid" ? mermaidSvg : null,
-      mermaidError: itemKind === "mermaid" ? mermaidError : null,
+      mermaidSvg: itemKind === "mermaid" ? mermaid.svg : null,
+      mermaidError: itemKind === "mermaid" ? mermaid.error : null,
     });
-  }, [itemKind, deferredContent, mode, themeTokens, initialAppState, mermaidSvg, mermaidError]);
+  }, [itemKind, activeContent, mode, themeTokens, initialAppState, mermaid.loading, mermaid.svg, mermaid.error]);
 
-  if (!item) {
-    return (
-      <main ref={stageRef} className="lib-stage">
-        <div className="lib-stage-bar">
-          <div className="lib-stage-left">
-            <button
-              type="button"
-              className={`insp-icon ${navCollapsed ? "on" : ""}`}
-              title={t("lib.toggleNav")}
-              aria-label={t("lib.toggleNav")}
-              onClick={onToggleNav}
-            >
-              <SidebarIcon size={14} />
-            </button>
-          </div>
-          <div className="lib-stage-right">
-            <button
-              type="button"
-              className={`insp-icon ${maximized ? "on" : ""}`}
-              title={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
-              aria-label={maximized ? t("lib.restoreLayout") : t("lib.maximize")}
-              onClick={onToggleMaximize}
-            >
-              {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
-            </button>
-          </div>
-        </div>
-        <div className="lib-empty">{t("lib.emptyStage")}</div>
-      </main>
-    );
-  }
+  const iframeKey = useMemo(
+    () =>
+      iframeSrcdoc === null
+        ? null
+        : `${item.id}-${viewingVersion ?? item.current_version}-${mode}-${theme}-${hashString(iframeSrcdoc)}`,
+    [item.id, viewingVersion, item.current_version, mode, theme, iframeSrcdoc],
+  );
 
   const handleTogglePin = async () => {
     try {
@@ -430,8 +461,6 @@ export function LibraryStage({
   const openTagsModal = () => {
     setDraftTags(parsedTags);
     setTagDraftInput("");
-    setMoreOpen(false);
-    setMorePage("main");
     setTagsModalOpen(true);
   };
 
@@ -483,7 +512,7 @@ export function LibraryStage({
   };
 
   return (
-    <main ref={stageRef} className="lib-stage">
+    <>
       <div className="lib-stage-bar">
         <div className="lib-stage-left">
           <button
@@ -627,271 +656,20 @@ export function LibraryStage({
             {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
           </button>
 
-          <button
-            ref={moreBtnRef}
-            type="button"
-            className={`insp-icon ${moreOpen ? "on" : ""}`}
-            title={t("lib.more")}
-            aria-label={t("lib.more")}
-            aria-haspopup="menu"
-            aria-expanded={moreOpen}
-            onClick={() => {
-              setMorePage("main");
-              setMoveNotebookId(null);
-              setMoreOpen((o) => !o);
-            }}
-          >
-            <MoreIcon size={14} />
-          </button>
-          <Popover
-            anchor={moreBtnRef}
-            open={moreOpen}
-            onClose={() => {
-              setMoreOpen(false);
-              setMorePage("main");
-              setMoveNotebookId(null);
-            }}
-            placement="bottom"
-            align="end"
-            className="menu-pop lib-slide-pop"
-            role="menu"
-          >
-            <SlideSwap
-              id={`${morePage}:${moveNotebookId ?? ""}`}
-              at={morePage === "move-sections" ? 2 : morePage === "main" ? 0 : 1}
-            >
-              {morePage === "main" ? (
-                <div className="menu-list">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item lib-mobile-only"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      handleEditInChat();
-                    }}
-                  >
-                    <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
-                    <span className="menu-item-label">{t("lib.editInChat")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item lib-mobile-only"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      void handleTogglePin();
-                    }}
-                  >
-                    <span className="menu-item-icon"><PinIcon size={14} /></span>
-                    <span className="menu-item-label">{item.pinned ? t("lib.unpin") : t("lib.pin")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={() => {
-                      setMoveNotebookId(null);
-                      setMorePage("move-notebooks");
-                    }}
-                  >
-                    <span className="menu-item-icon"><FolderIcon size={14} /></span>
-                    <span className="menu-item-label">{t("lib.moveTo")}</span>
-                    <ChevronRightIcon size={13} />
-                  </button>
-                  {versions.length > 0 && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item"
-                      onClick={() => setMorePage("versions")}
-                    >
-                      <span className="menu-item-icon"><HistoryIcon size={14} /></span>
-                      <span className="menu-item-label">
-                        {t("lib.versions")} (v{viewingVersion ?? item.current_version})
-                      </span>
-                      <ChevronRightIcon size={13} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={openTagsModal}
-                  >
-                    <span className="menu-item-icon"><PencilIcon size={14} /></span>
-                    <span className="menu-item-label">
-                      {t("lib.editTags")}
-                      {parsedTags.length > 0 ? ` (${parsedTags.length})` : ""}
-                    </span>
-                  </button>
-                  {!item.parent_id && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        onAddSubpage(item);
-                      }}
-                    >
-                      <span className="menu-item-icon"><PlusIcon size={14} /></span>
-                      <span className="menu-item-label">{t("lib.addSubpage")}</span>
-                    </button>
-                  )}
-                  {item.source_session_id && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        navigate("chat", item.source_session_id!);
-                      }}
-                    >
-                      <span className="menu-item-icon"><ChatBubbleIcon size={14} /></span>
-                      <span className="menu-item-label">{t("lib.openChat")}</span>
-                    </button>
-                  )}
-                  <div className="lib-ctx-divider" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item danger-item"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setConfirmDelete(true);
-                    }}
-                  >
-                    <span className="menu-item-icon"><TrashIcon size={14} /></span>
-                    <span className="menu-item-label">{t("lib.deleteItem")}</span>
-                  </button>
-                </div>
-              ) : morePage === "versions" ? (
-                <div className="menu-list lib-ver-submenu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item lib-ver-back"
-                    onClick={() => setMorePage("main")}
-                  >
-                    <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                    <span className="menu-item-label">{t("lib.versions")}</span>
-                  </button>
-                  <div className="lib-ctx-divider" />
-                  <div className="lib-ver-list">
-                    {versions.map((v) => {
-                      const active = (viewingVersion ?? item.current_version) === v.version;
-                      return (
-                        <button
-                          key={v.version}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className={`menu-item ${active ? "active" : ""}`}
-                          onClick={() => {
-                            setMoreOpen(false);
-                            setMorePage("main");
-                            void handleSelectVersion(v.version);
-                          }}
-                        >
-                          <span className="menu-item-icon">
-                            {active ? <CheckIcon size={13} /> : <HistoryIcon size={13} />}
-                          </span>
-                          <span className="menu-item-label">
-                            v{v.version} · {v.author_kind === "agent" ? "AI" : "You"}
-                            {v.summary ? ` — ${v.summary}` : ""}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : morePage === "move-notebooks" ? (
-                <div className="menu-list lib-ver-submenu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item lib-ver-back"
-                    onClick={() => setMorePage("main")}
-                  >
-                    <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                    <span className="menu-item-label">{t("lib.moveTo")}</span>
-                  </button>
-                  <div className="lib-ctx-divider" />
-                  <div className="lib-ver-list">
-                    {(tree?.notebooks ?? []).map((nb) => (
-                      <button
-                        key={nb.id}
-                        type="button"
-                        role="menuitem"
-                        className="menu-item"
-                        onClick={() => {
-                          if (nb.sections.length === 1) {
-                            const only = nb.sections[0];
-                            onMoveItem(item.id, only.id, nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`);
-                            setMoreOpen(false);
-                            setMorePage("main");
-                          } else {
-                            setMoveNotebookId(nb.id);
-                            setMorePage("move-sections");
-                          }
-                        }}
-                      >
-                        <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
-                        <span className="menu-item-label">{nb.name}</span>
-                        {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                (() => {
-                  const nb = (tree?.notebooks ?? []).find((n) => n.id === moveNotebookId);
-                  return (
-                    <div className="menu-list lib-ver-submenu">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="menu-item lib-ver-back"
-                        onClick={() => {
-                          setMoveNotebookId(null);
-                          setMorePage("move-notebooks");
-                        }}
-                      >
-                        <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                        <span className="menu-item-label">{nb?.name ?? t("lib.notebooks")}</span>
-                      </button>
-                      <div className="lib-ctx-divider" />
-                      <div className="lib-ver-list">
-                        {(nb?.sections ?? []).map((sec) => (
-                          <button
-                            key={sec.id}
-                            type="button"
-                            role="menuitem"
-                            className="menu-item"
-                            onClick={() => {
-                              onMoveItem(item.id, sec.id, `${nb?.name ?? ""} / ${sec.name}`);
-                              setMoreOpen(false);
-                              setMorePage("main");
-                              setMoveNotebookId(null);
-                            }}
-                          >
-                            <span
-                              className="lib-sec-dot"
-                              style={{ background: sec.color || nb?.color || "var(--accent)" }}
-                            />
-                            <span className="menu-item-label">{sec.name}</span>
-                            {sec.id === item.section_id && <CheckIcon size={13} />}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()
-              )}
-            </SlideSwap>
-          </Popover>
+          <LibraryStageMoreMenu
+            item={item}
+            tree={tree}
+            versions={versions}
+            viewingVersion={viewingVersion}
+            tagCount={parsedTags.length}
+            onEditInChat={handleEditInChat}
+            onTogglePin={() => void handleTogglePin()}
+            onSelectVersion={(v) => void handleSelectVersion(v)}
+            onOpenTags={openTagsModal}
+            onAddSubpage={onAddSubpage}
+            onMoveItem={onMoveItem}
+            onRequestDelete={() => setConfirmDelete(true)}
+          />
         </div>
       </div>
 
@@ -917,11 +695,15 @@ export function LibraryStage({
           />
         ) : item.kind === "markdown" ? (
           <div className="lib-preview-wrap markdown">
-            <Markdown text={deferredContent} />
+            <Markdown text={activeContent} />
+          </div>
+        ) : item.kind === "mermaid" && mermaid.loading ? (
+          <div className="lib-empty">
+            <Spinner size={16} />
           </div>
         ) : (
           <iframe
-            key={`${item.id}-${viewingVersion ?? item.current_version}-${mode}-${theme}`}
+            key={iframeKey ?? undefined}
             className="lib-iframe"
             sandbox="allow-scripts"
             title={item.title}
@@ -939,37 +721,52 @@ export function LibraryStage({
             onClose={() => setTagsModalOpen(false)}
           >
             <div className="lib-tags-modal-body">
-              {draftTags.length > 0 && (
-                <div className="lib-tags-modal-chips">
-                  {draftTags.map((tag) => (
-                    <span key={tag} className="lib-tag-chip removable">
-                      #{tag}
-                      <button
-                        type="button"
-                        aria-label={t("common.delete")}
-                        onClick={() => setDraftTags((prev) => prev.filter((x) => x !== tag))}
-                      >
-                        <XIcon size={11} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-              <input
-                autoFocus
-                className="lib-tags-modal-input"
-                value={tagDraftInput}
-                placeholder={t("lib.addTagPlaceholder")}
-                onChange={(e) => setTagDraftInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === ",") {
-                    e.preventDefault();
-                    commitDraftTag();
-                  }
-                }}
-              />
-              <div className="modal-actions">
-                <button type="button" className="btn ghost" onClick={() => setTagsModalOpen(false)}>
+              <div
+                className="lib-tags-field"
+                onClick={() => tagInputRef.current?.focus()}
+              >
+                {draftTags.map((tag) => (
+                  <span key={tag} className="lib-tag-chip removable">
+                    <span className="lib-tag-hash">#</span>
+                    <span>{tag}</span>
+                    <button
+                      type="button"
+                      aria-label={t("common.delete")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDraftTags((prev) => prev.filter((x) => x !== tag));
+                      }}
+                    >
+                      <XIcon size={10} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  ref={tagInputRef}
+                  autoFocus
+                  className="lib-tags-inline-input"
+                  value={tagDraftInput}
+                  placeholder={t("lib.addTagPlaceholder")}
+                  onChange={(e) => setTagDraftInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void saveTagsModal();
+                      return;
+                    }
+                    if (e.key === "Enter" || e.key === ",") {
+                      e.preventDefault();
+                      commitDraftTag();
+                      return;
+                    }
+                    if (e.key === "Backspace" && !tagDraftInput && draftTags.length > 0) {
+                      setDraftTags((prev) => prev.slice(0, -1));
+                    }
+                  }}
+                />
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn" onClick={() => setTagsModalOpen(false)}>
                   {t("common.cancel")}
                 </button>
                 <button type="button" className="btn primary" onClick={() => void saveTagsModal()}>
@@ -993,6 +790,6 @@ export function LibraryStage({
           />
         )}
       </AnimatePresence>
-    </main>
+    </>
   );
 }

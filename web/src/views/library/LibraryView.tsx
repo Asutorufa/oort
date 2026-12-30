@@ -53,7 +53,10 @@ export function LibraryView({
   const searchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (routeId) setSelectedId(routeId);
+    if (!routeId) return;
+    setSelectedId(routeId);
+    const cached = getCachedLibraryItem(routeId);
+    setDetail((prev) => (prev?.id === routeId ? prev : cached));
   }, [routeId]);
 
   const loadTree = useCallback(async () => {
@@ -277,6 +280,7 @@ export function LibraryView({
 
   const handleSelectItem = async (id: string) => {
     if (id === selectedId) return;
+    const seq = ++selectSeqRef.current;
     const prevIdx = selectedId ? items.findIndex((x) => x.id === selectedId) : -1;
     const nextIdx = items.findIndex((x) => x.id === id);
     const desktopSide: Side | undefined =
@@ -288,7 +292,6 @@ export function LibraryView({
       return;
     }
 
-    const seq = ++selectSeqRef.current;
     try {
       const fetched = await library.getItem(id);
       if (selectSeqRef.current !== seq) return;
@@ -329,7 +332,7 @@ export function LibraryView({
   };
 
   const handleUpdated = (updated: LibraryItemDetail) => {
-    setDetail(updated);
+    setDetail((prev) => (prev && prev.id === updated.id ? updated : prev));
     setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
   };
 
@@ -473,6 +476,7 @@ export function LibraryView({
 
       <LibraryList
         listScrollRef={listScrollRef}
+        scopeMode={scope.mode}
         isRecentMode={scope.mode === "recent"}
         scopeLabel={scopeLabel}
         tree={tree}

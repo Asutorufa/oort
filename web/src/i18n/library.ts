@@ -74,6 +74,10 @@ export const libraryEn = {
   "lib.addTagPlaceholder": "Type a tag and press Enter…",
   "lib.backToLatest": "Latest",
   "lib.rename": "Rename",
+  "lib.customize": "Color & icon",
+  "lib.color": "Color",
+  "lib.icon": "Icon",
+  "lib.customColor": "Custom color",
 } as const;
 
 export type LibraryKey = keyof typeof libraryEn;
@@ -151,6 +155,10 @@ export const libraryJa: Record<LibraryKey, Message> = {
   "lib.addTagPlaceholder": "タグを入力して Enter…",
   "lib.backToLatest": "最新へ",
   "lib.rename": "名前を変更",
+  "lib.customize": "カラーとアイコン",
+  "lib.color": "カラー",
+  "lib.icon": "アイコン",
+  "lib.customColor": "カスタムカラー",
 };
 
 export const libraryKo: Record<LibraryKey, Message> = {
@@ -226,4 +234,8 @@ export const libraryKo: Record<LibraryKey, Message> = {
   "lib.addTagPlaceholder": "태그 입력 후 Enter…",
   "lib.backToLatest": "최신으로",
   "lib.rename": "이름 변경",
+  "lib.customize": "색상 및 아이콘",
+  "lib.color": "색상",
+  "lib.icon": "아이콘",
+  "lib.customColor": "사용자 지정 색상",
 };

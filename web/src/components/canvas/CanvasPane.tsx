@@ -19,6 +19,7 @@ import {
   XIcon,
 } from "../../brand/Icons";
 import { availableCanvasPresets, useViewport } from "../../hooks/useViewport";
+import { useMermaidSvg } from "../../hooks/useMermaidSvg";
 import { useT } from "../../i18n";
 import { fade } from "../../lib/motion";
 import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
@@ -27,7 +28,7 @@ import { slidePane } from "../../lib/paneSlide";
 import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
-import { loadMermaid } from "../../lib/mermaid";
+import { hashString } from "../../lib/mermaid";
 import { Collapse, Popover, SegmentedControl, Select } from "../ui";
 import {
   canvasExtension,
@@ -181,9 +182,6 @@ export function CanvasPane({
   const [savingWorkspace, setSavingWorkspace] = useState(false);
   const [reloadingFile, setReloadingFile] = useState(false);
 
-  const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
-  const [mermaidError, setMermaidError] = useState<string | null>(null);
-
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const streamPreRef = useRef<HTMLPreElement | null>(null);
   const wasStreamingRef = useRef(streaming);
@@ -268,58 +266,14 @@ export function CanvasPane({
   const themeTokens = useMemo(() => readThemeTokens(mode, theme), [mode, theme]);
 
   // Compile Mermaid diagrams offline using Oort's bundled mermaid library.
-  useEffect(() => {
-    if (kind !== "mermaid" || streaming || !content.trim()) {
-      setMermaidSvg(null);
-      setMermaidError(null);
-      return;
-    }
-    let cancelled = false;
-    const renderId = `canvas_mmd_${reactId}_${Date.now()}`;
-    (async () => {
-      try {
-        const mermaid = await loadMermaid();
-        if (cancelled) return;
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          suppressErrorRendering: true,
-          theme: "base",
-          themeVariables: {
-            // Mermaid picks readable label colors from the backgrounds, so they are the real ones.
-            background: themeTokens.bg,
-            edgeLabelBackground: themeTokens.bg,
-            darkMode: mode === "dark",
-            primaryColor: themeTokens.surface,
-            primaryTextColor: themeTokens.text,
-            primaryBorderColor: themeTokens.border,
-            lineColor: themeTokens.textMuted,
-            textColor: themeTokens.text,
-            mainBkg: themeTokens.surface,
-            nodeBorder: themeTokens.border,
-            activeTaskBkgColor: themeTokens.accent,
-            activeTaskBorderColor: themeTokens.accent,
-          },
-        });
-        await mermaid.parse(content);
-        const { svg } = await mermaid.render(renderId, content);
-        if (!cancelled) {
-          setMermaidSvg(svg);
-          setMermaidError(null);
-        }
-      } catch (e) {
-        document.getElementById(`d${renderId}`)?.remove();
-        document.getElementById(renderId)?.remove();
-        if (!cancelled) {
-          setMermaidSvg(null);
-          setMermaidError(e instanceof Error ? e.message : String(e));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [kind, content, streaming, mode, themeTokens, reactId]);
+  const mermaid = useMermaidSvg({
+    enabled: kind === "mermaid" && !streaming,
+    code: content,
+    mode,
+    theme,
+    tokens: themeTokens,
+    idPrefix: `canvas_mmd_${reactId}`,
+  });
 
   const handleMarkdownPick = useCallback((p: PickedMarkdownElement) => {
     setPicked({ kind: "element", selector: p.selector, snippet: p.snippet });
@@ -342,16 +296,22 @@ export function CanvasPane({
 
   const srcdoc = useMemo(() => {
     if (streaming || kind === "markdown") return "";
+    if (kind === "mermaid" && mermaid.loading) return "";
     return buildCanvasSrcdoc({
       kind,
       content,
       mode: modeRef.current,
       tokens: readThemeTokens(modeRef.current, themeRef.current),
       initialState: loadCanvasState(sessionId, canvasId),
-      mermaidSvg,
-      mermaidError,
+      mermaidSvg: mermaid.svg,
+      mermaidError: mermaid.error,
     });
-  }, [streaming, kind, content, sessionId, canvasId, mermaidSvg, mermaidError]);
+  }, [streaming, kind, content, sessionId, canvasId, mermaid.loading, mermaid.svg, mermaid.error]);
+
+  const iframeKey = useMemo(
+    () => (srcdoc ? `${canvasId}-${versionNum ?? "adhoc"}-${hashString(srcdoc)}` : ""),
+    [canvasId, versionNum, srcdoc],
+  );
 
   // Sync pick mode state into the iframe.
   const syncPickMode = useCallback((enabled: boolean) => {
@@ -814,8 +774,13 @@ export function CanvasPane({
                   onQuote={onQuote ? handleMarkdownQuote : undefined}
                   onSuggestEdit={handleMarkdownSuggest}
                 />
+              ) : kind === "mermaid" && mermaid.loading ? (
+                <div className="canvas-loading">
+                  <Spinner size={16} />
+                </div>
               ) : (
                 <iframe
+                  key={iframeKey}
                   ref={iframeRef}
                   className="canvas-iframe"
                   title={title}

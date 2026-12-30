@@ -10,15 +10,19 @@ import {
   MenuIcon,
   PinIcon,
   PlusIcon,
+  SearchIcon,
   TrashIcon,
+  XIcon,
 } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
 import { Collapse, Popover, SlideSwap } from "../../components/ui";
 import { useContextMenu } from "../../components/workspace/workbench/useContextMenu";
 import { useT } from "../../i18n";
+import { formatLibraryExcerpt } from "../../lib/libraryExcerpt";
 import { fade, grow, spring } from "../../lib/motion";
 import { useScopeLook } from "../../theme/ThemeProvider";
-import { DRAG_MIME } from "./LibraryNav";
+import { DRAG_MIME, type LibraryScope } from "./LibraryNav";
+import { NotebookGlyph } from "./notebookIcons";
 
 export const LIBRARY_KINDS: {
   id: LibraryKind | "";
@@ -42,8 +46,22 @@ type CtxState = {
   notebookId?: string;
 };
 
+function kindMetaLabel(kind: LibraryKind): string | null {
+  switch (kind) {
+    case "html":
+      return "HTML";
+    case "svg":
+      return "SVG";
+    case "mermaid":
+      return "Mermaid";
+    default:
+      return null;
+  }
+}
+
 interface Props {
   listScrollRef?: RefObject<HTMLDivElement | null>;
+  scopeMode: LibraryScope["mode"];
   isRecentMode: boolean;
   scopeLabel: string;
   tree: LibraryTree | null;
@@ -100,6 +118,7 @@ function formatDate(ts: number): string {
 
 export function LibraryList({
   listScrollRef,
+  scopeMode,
   isRecentMode,
   scopeLabel,
   tree,
@@ -205,6 +224,30 @@ export function LibraryList({
 
   return (
     <section className="lib-list-pane" aria-label={t("lib.title")}>
+      <div className="lib-list-top lib-desktop-only">
+        <div className="lib-list-top-title">
+          <span className="lib-list-scope-name" title={scopeLabel}>
+            {scopeLabel}
+          </span>
+          {!loading && (
+            <span className="lib-list-scope-count">
+              {isRecentMode ? recentCanvases.length : ordered.length}
+            </span>
+          )}
+        </div>
+        {!isRecentMode && (
+          <button
+            type="button"
+            className="insp-icon lib-new-btn"
+            title={t("lib.newNote")}
+            aria-label={t("lib.newNote")}
+            onClick={onNewNote}
+          >
+            <PlusIcon size={15} />
+          </button>
+        )}
+      </div>
+
       <div className="lib-mobile-header">
         {onOpenMenu && (
           <button
@@ -229,34 +272,36 @@ export function LibraryList({
         </button>
         <button
           type="button"
-          className="btn primary sm"
+          className="insp-icon lib-new-btn"
           title={t("lib.newNote")}
+          aria-label={t("lib.newNote")}
           onClick={onNewNote}
         >
-          <PlusIcon size={14} />
-          <span>{t("lib.newNote")}</span>
+          <PlusIcon size={16} />
         </button>
       </div>
 
       {!isRecentMode && (
         <div className="lib-list-head">
-          <div className="lib-search-row">
+          <div className="lib-search-box">
+            <SearchIcon size={13} />
             <input
-              type="search"
+              type="text"
               className="lib-search-input"
               placeholder={t("lib.searchPlaceholder")}
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
             />
-            <button
-              type="button"
-              className="btn primary sm lib-desktop-only"
-              title={t("lib.newNote")}
-              onClick={onNewNote}
-            >
-              <PlusIcon size={13} />
-              <span>{t("lib.newNote")}</span>
-            </button>
+            {search && (
+              <button
+                type="button"
+                className="lib-search-clear"
+                aria-label={t("common.close")}
+                onClick={() => onSearchChange("")}
+              >
+                <XIcon size={12} />
+              </button>
+            )}
           </div>
 
           <LayoutGroup id="lib-kind-pills">
@@ -369,7 +414,7 @@ export function LibraryList({
                               }
                             }}
                           >
-                            <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
+                            <NotebookGlyph icon={nb.icon} color={nb.color} size={13} />
                             <span className="menu-item-label">{nb.name}</span>
                             {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
                           </button>
@@ -464,6 +509,18 @@ export function LibraryList({
               {visible.map((item) => {
                 const active = item.id === selectedId;
                 const checked = checkedSet.has(item.id);
+                const excerpt = formatLibraryExcerpt(item.kind, item.excerpt);
+                const kindLabel = kindMetaLabel(item.kind);
+                const locationLabel =
+                  scopeMode === "section"
+                    ? null
+                    : scopeMode === "notebook"
+                      ? item.section_name
+                      : `${item.notebook_name} / ${item.section_name}`;
+                const metaParts: string[] = [];
+                if (kindLabel) metaParts.push(kindLabel);
+                if (locationLabel) metaParts.push(locationLabel);
+                if (item.current_version > 1) metaParts.push(`v${item.current_version}`);
                 return (
                   <button
                     key={item.id}
@@ -479,17 +536,18 @@ export function LibraryList({
                     <div className="lib-item-top">
                       {item.pinned && <PinIcon size={11} />}
                       <span className="lib-item-title">{item.title}</span>
-                      <span className="lib-kind-badge">{item.kind === "markdown" ? "md" : item.kind}</span>
                     </div>
-                    {item.excerpt && <div className="lib-item-excerpt">{item.excerpt}</div>}
+                    {excerpt && <div className="lib-item-excerpt">{excerpt}</div>}
                     <div className="lib-item-meta">
-                      <span>
-                        {item.notebook_name} / {item.section_name}
+                      <span className="lib-item-meta-left">
+                        {metaParts.map((part, idx) => (
+                          <span key={idx} className={idx === 0 && kindLabel ? "lib-item-kind" : "lib-item-loc"}>
+                            {idx > 0 && <span className="lib-meta-sep">·</span>}
+                            {part}
+                          </span>
+                        ))}
                       </span>
-                      <span>·</span>
-                      <span>v{item.current_version}</span>
-                      <span>·</span>
-                      <span>{formatDate(item.updated_at)}</span>
+                      <span className="lib-item-date">{formatDate(item.updated_at)}</span>
                     </div>
                   </button>
                 );
