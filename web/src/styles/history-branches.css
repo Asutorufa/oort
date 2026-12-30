@@ -138,7 +138,6 @@
   padding: 8px 12px;
   font-size: 14px;
   line-height: 22px;
-  resize: vertical;
 }
 .edit-card .edit-input:focus {
   border-color: var(--focus-line);

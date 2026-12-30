@@ -30,8 +30,6 @@
   width: 100%;
   height: 30px;
   border-radius: 7px;
-  border-color: var(--border-subtle);
-  background: var(--bg-canvas);
   font-size: 12px;
   padding: 0 8px;
 }
@@ -463,7 +461,6 @@ button.wb-wt-item.current { background: var(--accent-soft); color: var(--accent-
 .wb-history-ref-row .select-trigger,
 .wb-compare-base-row .select-trigger {
   width: 100%; height: 28px; border-radius: 7px;
-  border-color: var(--border-subtle); background: var(--bg-canvas);
   font-size: 12px; padding: 0 8px;
 }
 

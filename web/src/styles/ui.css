@@ -16,10 +16,9 @@
 .menu-empty { padding: 10px; font-size: 12.5px; color: var(--text-muted); }
 
 /* select trigger */
-.select-trigger { justify-content: flex-start; gap: 8px; height: 36px; padding: 0 10px 0 12px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); font-size: 13px; width: 100%; min-width: 0; max-width: 420px; }
-/* No field, so it has no line of the accent: a tint says that it is pointed at, open or reached with the keyboard. */
-.select-trigger:hover:not(:disabled) { background: var(--bg-surface); border-color: var(--border-default); }
-.select-trigger.open, .select-trigger:focus-visible { background: var(--bg-hover); border-color: var(--border-default); }
+.select-trigger { justify-content: flex-start; gap: 8px; height: var(--control-h); padding: 0 10px 0 12px; border-radius: var(--control-r); border: 1px solid transparent; background: var(--control-fill); font-size: 13px; width: 100%; min-width: 0; max-width: 420px; }
+/* No field, so no line around it: a tint, and a darker one when it is pointed at or open. */
+.select-trigger:hover:not(:disabled), .select-trigger.open { background: var(--control-fill-hover); }
 .select-trigger:focus-visible:not(.open) { border-color: var(--border-strong); }
 button.select-trigger:not(.tool, .ghost):focus-visible { outline: none; }
 .select-value { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -97,7 +96,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .btn, button.primary, .chip-btn, .toggle-chip { transition: background .15s, border-color .15s, color .15s, transform .08s; }
 
 /* ===== forms: shared details ===== */
-.field input:not([type="range"]), .pf input:not([type="range"]) { height: 40px; border-radius: 10px; }
+.field input:not([type="range"]), .pf input:not([type="range"]) { height: var(--control-h); border-radius: var(--control-r); }
 .tabular { font-variant-numeric: tabular-nums; }
 .input-affix { position: relative; display: flex; align-items: center; width: 100%; }
 .input-affix input { padding-right: 40px; }
@@ -122,7 +121,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .kv-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; align-items: center; overflow: hidden; }
 .kv-row + .kv-row, .kv-empty + .kv-row { margin-top: 0; }
 .kv-row > * { margin: 4px 0; }
-.kv-row input { height: 36px !important; font-size: 12.5px; }
+.kv-row input { height: var(--control-h); font-size: 12.5px; }
 .add-btn { align-self: flex-start; }
 .kv-editor > .add-btn:last-child { margin-top: 6px; }
 
@@ -157,7 +156,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .pf-label label { font-size: 13px; font-weight: 500; color: var(--text-primary); }
 .pf-field .field-hint { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 .pf-temp-value { display: inline-flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--text-secondary); }
-.pf-inline { display: flex; align-items: center; gap: 10px; height: 40px; }
+.pf-inline { display: flex; align-items: center; gap: 10px; height: var(--control-h); }
 .pf-number { display: flex; flex-direction: column; gap: 6px; }
 .pf-disclosure { width: 100%; border: 0; background: transparent; padding: 16px 20px; border-radius: 16px; justify-content: space-between; text-align: left; white-space: normal; }
 .pf-disclosure:hover:not(:disabled) { background: transparent; }
@@ -591,7 +590,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 /* Settings control surface hierarchy (elevated controls, accent switches, refined button hierarchy) */
 .settings .segmented { border: 0; border-radius: 10px; padding: 3px; background: var(--seg-track, var(--bg-muted)); }
 .settings .segmented-pill { border: 0; border-radius: 7px; background: var(--seg-pill, var(--bg-elevated)); box-shadow: var(--seg-pill-shadow, 0 1px 2px rgba(15, 23, 42, 0.08)); }
-.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) { border-radius: 10px; border: 1px solid var(--border-subtle); background-color: var(--bg-elevated); }
+.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) { border-radius: var(--control-r); border: 1px solid var(--border-subtle); background-color: var(--field); }
 .settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):focus { border-color: var(--focus-line); }
 .settings .switch { background: var(--border-default); }
 .settings .switch:hover:not(:disabled) { background: color-mix(in srgb, var(--border-default) 82%, var(--text-primary)); }

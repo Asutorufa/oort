@@ -57,11 +57,9 @@
 .au-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .au-label { min-width: 0; font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .au-label b, .au-match-head b { font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--text-primary); }
-.au-box, .au-field .select-trigger:not(.ghost) { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; height: 36px; padding: 0 8px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-canvas); box-shadow: none; transition: border-color 150ms ease-out; }
-.au-box:hover, .au-box:focus-within, .au-field .select-trigger:not(.ghost):hover { border-color: var(--border-default); background: var(--bg-canvas); }
+.au-box { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; height: var(--control-h); padding: 0 8px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); box-shadow: none; transition: border-color 150ms ease-out; }
+.au-box:hover { border-color: var(--border-default); }
 .au-box:focus-within, .au-text:focus { border-color: var(--focus-line); }
-.au-field .select-trigger:not(.ghost):is(.open, :focus-visible) { border-color: var(--border-default); background: var(--bg-hover); }
-.au-field .select-trigger:not(.ghost):focus-visible:not(.open) { border-color: var(--border-strong); }
 .au-field .select-trigger .select-value { flex: 1; min-width: 0; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--text-primary); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .au-field .select-trigger .select-value.placeholder { color: var(--text-muted); }
 .au-field .select-trigger.mono .select-value { font-family: var(--mono); font-size: 12px; line-height: 18px; }
@@ -75,10 +73,10 @@
 .au-affix.mono { font-size: 12px; font-weight: 400; }
 .au .au-copy { display: grid; place-items: center; width: 24px; height: 24px; margin-right: -4px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); }
 .au .au-copy:hover { color: var(--text-primary); background: var(--bg-hover); }
-.au-text { width: 100%; min-height: 50px; padding: 4px 8px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-canvas); box-shadow: none; font-size: 13px; line-height: 20px; color: var(--text-primary); resize: none; field-sizing: content; max-height: 240px; }
+.au-text { width: 100%; min-height: 50px; padding: 4px 8px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); box-shadow: none; font-size: 13px; line-height: 20px; color: var(--text-primary); resize: none; field-sizing: content; max-height: 240px; }
 .au-text:focus { box-shadow: none; }
 .au-text.mono { font-size: 12px; line-height: 18px; }
-.au-field .wsp-field { min-height: 36px; height: 36px; border-color: var(--border-subtle); border-radius: 12px; background: var(--bg-canvas); }
+.au-field .wsp-field { height: var(--control-h); border-color: var(--border-subtle); border-radius: var(--control-r); background: var(--field); }
 
 /* the line under a section's fields */
 .au-foot { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }

@@ -1,6 +1,6 @@
 /* Settings — Memory (Refined) */
 .mem-list-pane { display: flex; flex-direction: column; gap: 12px; }
-.mem-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
+.mem-search { display: flex; align-items: center; gap: 8px; height: var(--control-h); padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
 .mem-search:focus-within { border-color: var(--focus-line); }
 .mem-search input { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
 .mem-search input:focus { outline: none; border: 0; box-shadow: none; }
@@ -35,17 +35,16 @@
 .mem-card > p.muted { margin: -6px 0 0; font-size: 12.5px; line-height: 18px; }
 .mem-card-head h3 { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
 .mem-card-head p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 18px; }
-.mem-card input, .mem-card textarea { background: var(--bg-elevated); }
 
 .mem-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 
-.mem-tags-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; padding: 5px 10px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); transition: border-color .15s, box-shadow .15s; }
+.mem-tags-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: var(--control-h); padding: 2px 10px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); transition: border-color .15s, box-shadow .15s; }
 .mem-tags-box:focus-within { border-color: var(--focus-line); }
 .mem-tag { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; font-weight: 500; color: var(--text-primary); line-height: 18px; }
 .mem-tag-rm { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .mem-tag-rm:hover { background: var(--bg-hover); color: var(--text-primary); }
-.field .mem-tags-box input { flex: 1 1 72px; min-width: 72px; height: 28px; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
-.field .mem-tags-box input:focus { outline: none; border: 0; box-shadow: none; }
+.field .mem-tags-box > input:not([type="range"]) { flex: 1 1 72px; min-width: 72px; height: 28px; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
+.field .mem-tags-box > input:focus { outline: none; border: 0; box-shadow: none; }
 
 .mem-danger-card { border: 0; border-radius: 16px; background: var(--bg-surface); padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .mem-danger-card h3 { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }

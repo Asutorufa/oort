@@ -409,6 +409,16 @@
   --accent-text: #E9E9E8;
 }
 
+/* ----- fields and menu buttons ----- */
+/* Two materials: a field is a clean sheet with a hairline (`--field`), what opens a menu is a neutral tint
+   without a line. Sizes are for a finger here, and tighter for a mouse. */
+[data-mode] { --field: var(--bg-elevated); --control-fill: rgba(0, 0, 0, 0.05); --control-fill-hover: rgba(0, 0, 0, 0.08); }
+[data-mode="dark"] { --control-fill: rgba(255, 255, 255, 0.07); --control-fill-hover: rgba(255, 255, 255, 0.11); }
+/* The paper is warm: a field is lighter than any sheet on it. */
+[data-mode="light"][data-theme="observatory"] { --field: #FFFDF8; }
+:root { --control-h: 40px; --control-r: 10px; }
+@media (min-width: 768px) and (pointer: fine) { :root { --control-h: 34px; --control-r: 8px; } }
+
 /* ----- aliases used by older rules (again in a `ThemeScope`, whose neutrals differ) ----- */
 :root,
 [data-mode] {

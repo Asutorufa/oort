@@ -59,9 +59,16 @@ Providers, projects, channels and other lists the user makes have no upper size,
 - A picker may open inside another popover (the providers in the model menu on a phone). Esc closes only the topmost one.
 - Rows of a few fixed, short labels stay `SegmentedControl` or tabs.
 
-## Focus of fields
+## Fields and menu buttons
 
-In every theme a field, search box, menu button or the composer in focus changes the color of its line to `--focus-line`, and gets no ring or glow (`box-shadow`) around it. The composer of Native, in focus most of the time, takes a darker gray instead of the blue. A field without a line of its own leaves that to the box it is in (`:focus-within`). Buttons, links, check boxes and sliders keep an outline for the keyboard (`:focus-visible`).
+Two materials, in `theme/tokens.css` for all themes:
+
+- **What is typed into** is a clean sheet, `--field`, with a hairline (`--border-subtle`).
+- **What opens a menu** (`.select-trigger`, `.entity-pick`) has no line: a neutral tint, `--control-fill`, darker when it is pointed at or open (`--control-fill-hover`). Both kinds of button end at 420px, so that those under each other are equally wide.
+
+Both are `--control-h` high with corners of `--control-r`: 34px and 8px with a mouse on a wide window (Native: 30px and 6px), 40px and 10px for touch. A `textarea` has no grip; in forms it grows with its text from the height of its `rows` up to 60% of the window (`field-sizing`, in browsers that have it).
+
+In every theme a field, search box or the composer in focus changes the color of its line to `--focus-line` (`--border-strong`), and gets no ring or glow (`box-shadow`) around it. A field without a line of its own leaves that to the box it is in (`:focus-within`). Buttons, links, check boxes and sliders keep an outline for the keyboard (`:focus-visible`).
 
 ## Settings pages with a list
 
@@ -79,7 +86,7 @@ Projects, Models, Presets, Tools & MCP, Skills and every other settings page wit
 - **Panels.** Popovers, menus, dialogs and the command palette have no border: `--panel-edge` draws a light hairline inside and a dark one outside, in the shadow. They are glass (`--panel-opacity`, `--panel-blur`) where the blur is drawn, and opaque with reduced motion or reduced transparency. What stands at the edge of a panel (its search field, its footer) has no background, or it would paint over the inner hairline.
 - **Corners** are concentric: 13px around a popover, 6px of padding, 7px for a row. Dialogs and the command palette have 14px.
 - **Rows** (`.menu-item`, `.pop-row`, `.add-row`, `.cmdk-item`, `.wb-ctx-item`) are 32px high, 40px for touch. One line each: the name, a word or two in muted text at the end (`tag`, or `state` for "Off"; never a badge) and the check mark, which is `--check`, a color also in themes whose accent is black or white. A second line (`description`) only explains what the name cannot. An icon only where it tells the items apart. The picked one keeps a tint of the accent (`--accent-soft`), the one pointed at takes `--bg-menu-active`. Icons have the color of the label; shortcuts, counts and chevrons are muted. Lines are inset by 10px.
-- **Width and button.** `Select` and `EntityPicker` give their `Popover` a `cap` (`MENU_CAP`, 420px), so a wide field does not stretch the menu; the buttons themselves end at 420px and 360px. The button says the name and at most one word of state. It is no field: open or focused it takes `--bg-hover` and a slightly darker line, never the line of the accent. In light mode panels are 97% opaque (`--panel-opacity`).
+- **Width and button.** `Select` and `EntityPicker` give their `Popover` a `cap` (`MENU_CAP`, 420px), so a wide field does not stretch the menu; so do the buttons themselves. The button says the name and at most one word of state. In light mode panels are 97% opaque (`--panel-opacity`).
 - **Buttons in a bar** are a tint of the bar, without a line or shadow.
 - **Dark neutrals** in `theme/tokens.css` are gray without a tint: a trace of blue reads as violet next to an accent. Observatory has its own warm ones.
 
@@ -99,7 +106,7 @@ Projects, Models, Presets, Tools & MCP, Skills and every other settings page wit
 Accent themes change colors; `native` also changes the layout, in CSS only. It should read as a desktop app: panes meet edge to edge at 1px lines, every bar is 44px high, controls use the system's fonts, the arrow cursor and no text selection.
 
 - **Planes, not cards.** Three planes stand behind the text: the shell (sidebar), the columns beside a page, and the canvas. Groups on settings pages without a list and widgets share one fill, `--bg-surface`, without a frame, and nothing inside a group gets another box.
-- **Black and white.** `--accent` marks what is on or acts: primary buttons, switches, checkboxes, progress. It is black in light and white in dark mode. A selected row is gray. Color only tells a state, such as the green (`--ok`) of something that runs. The one other color is the system blue of the focus (`--focus-line` of fields, `--ring` around buttons). Colors are in `theme/tokens.css` and are the same with every "Shell & surface" tone. A bot with another accent keeps its accent, on the planes of this theme.
+- **Black and white.** `--accent` marks what is on or acts: primary buttons, switches, checkboxes, progress. It is black in light and white in dark mode. A selected row is gray. Color only tells a state, such as the green (`--ok`) of something that runs. The one other color is the system blue around a button in focus (`--ring`) and of the check mark in a menu (`--check`). Colors are in `theme/tokens.css` and are the same with every "Shell & surface" tone. A bot with another accent keeps its accent, on the planes of this theme.
 - **Monospace is for code.** In the interface `--mono` is the system's font with figures of one width; places that show code take `--font-code` back (`styles/native/shell.css`).
 - **Files.** `styles/message.css` has what shared pages need as well: fonts, corners, message bubbles, code, tables. The rest is in `styles/native/`: `shell.css` (planes, bars, sidebar, text and cursor), `controls.css` (buttons, switches, fields), `pages.css` (settings, Mission Control, Library) and `chat.css` (thread, composer, widgets).
 - **Scope.** `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.

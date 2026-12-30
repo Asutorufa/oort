@@ -158,9 +158,9 @@
 .wt-foot-sub { font-size: 12px; color: var(--text-muted); }
 .wt-foot-input {
   width: 100%;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--control-r);
+  background: var(--field);
   color: var(--text-primary);
   padding: 6px 10px;
   font: inherit;

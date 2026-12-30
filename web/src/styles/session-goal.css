@@ -336,9 +336,9 @@ button.goal-danger-btn:hover:not(:disabled) {
   width: 100%;
   min-height: 76px;
   padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
+  border-radius: var(--control-r);
+  border: 1px solid var(--border-subtle);
+  background: var(--field);
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.5;

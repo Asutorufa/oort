@@ -1,6 +1,6 @@
 /* The Native theme, 2 of 4: controls. One material for all of them: a flat face, one hairline, 28px high
    and 6px round; fields are 30px. What is on is the accent, what the pointer is on is a shade of gray,
-   and focus is a thin ring of the accent.
+   and focus is a thin ring for buttons, a darker line for fields.
 
    Sizes apply with a mouse on a wide window; phones keep their large targets. */
 
@@ -35,7 +35,6 @@
 [data-theme="native"] {
   /* The keyboard focus is the system's blue, as in every window beside this one. */
   --ring: rgba(0, 122, 255, 0.55);
-  --focus-line: rgba(0, 122, 255, 0.75);
   --btn-secondary-bg: var(--face);
 }
 
@@ -150,11 +149,13 @@
   [data-theme="native"] :is(.field, .pf) input:where(:not([type="range"], .mem-tags-box input)) { height: 30px; }
   :root[data-theme="native"] :is(
     .wsp-field, .pf-inline, .kv-row input, .mem-search, .u-input-wrap, .mcp-prompt-arg-field input,
-    .au-box, .au-field .select-trigger:not(.ghost), .au-field .wsp-field, .ch-input, .ch-box,
+    .au-box, .au-field .wsp-field, .ch-input, .ch-box,
     .approvals-test-bar input:not([type="checkbox"]), .approvals-test-bar .select-trigger,
     .approvals-form-grid input:not([type="checkbox"]), .approvals-reviewer-grid input:not([type="range"])
   ) { height: 30px; border-radius: 6px; }
   [data-theme="native"] .select-trigger:where(:not(.tool, .ghost)) { height: 30px; font-size: 13px; }
+  [data-theme="native"] .mem-tags-box { min-height: 30px; }
+  [data-theme="native"] .field .mem-tags-box > input:not([type="range"]) { height: 24px; }
   [data-theme="native"] .widget { --control-h: 30px; }
   [data-theme="native"] :is(.au-text, .ch-textarea, .mc-search, .lib-search-box) { border-radius: 6px; }
 
@@ -163,9 +164,7 @@
     .modal :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .cmdk-search) input), textarea),
     .widget .wfield > input:not([type="range"], [type="checkbox"]),
     .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .lib-search-box, .au-box, .ch-box, .wb-commit-box textarea
-  ) { border: 1px solid var(--border-default); border-radius: 6px; background: var(--field); box-shadow: none; }
-  /* A menu button is a button: it has the face of one. */
-  [data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)) { border: 1px solid var(--face-line); background: var(--face); box-shadow: var(--face-shadow); }
+  ) { border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--field); box-shadow: none; }
   /* Search is part of a list, not of a form. */
   :root[data-theme="native"] :is(#native, .mc-search, .lib-search-box, .mem-search, .wb-search-box, .sb-search):not(:focus-within) { border: 1px solid transparent; background: var(--seg-track); box-shadow: none; }
 
@@ -197,9 +196,6 @@
 [data-theme="native"] :is(#native,
   .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .lib-tags-field, .au-box, .ch-box, .winput, .wb-search-box, .wb-history-search, .table-search-box
 ):focus-within { border-color: var(--focus-line); box-shadow: none; outline: none; }
-/* A menu button is no field: open, or reached with the keyboard, it is only a little darker. */
-[data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)):is(.open, :focus-visible) { background: var(--bg-hover); box-shadow: none; }
-[data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)):focus-visible:not(.open) { border-color: var(--border-strong); }
 
 /* ===== the button over a list ===== */
 /* It is the first row of the column, like "New chat" in the sidebar. */

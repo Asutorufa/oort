@@ -114,7 +114,6 @@
 .mem-form textarea {
   flex: 1 0 auto;
   min-height: 180px;
-  resize: vertical;
 }
 
 @media (max-width: 900px) {

@@ -40,17 +40,30 @@ button.link, .text-btn {
 }
 button.link:hover:not(:disabled), .text-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 input, textarea, select {
-  font: inherit; font-size: var(--field-size, 13.5px); line-height: var(--field-line, inherit); width: 100%; padding: var(--field-pad, 8px 11px); border: 1px solid var(--border-default); border-radius: 8px;
-  background: var(--bg-elevated); color: var(--text-primary); transition: border-color .15s, box-shadow .15s;
+  font: inherit; font-size: var(--field-size, 13.5px); line-height: var(--field-line, inherit); width: 100%; padding: var(--field-pad, 8px 11px); border: 1px solid var(--border-subtle); border-radius: var(--control-r);
+  background: var(--field); color: var(--text-primary); transition: border-color .15s;
 }
 input::placeholder, textarea::placeholder { color: var(--text-muted); }
 /* A field in focus changes the color of its line and nothing else: no ring or glow around it, in any
    theme. A field in a box leaves that to the box. */
-:root, [data-theme] { --focus-line: color-mix(in srgb, var(--accent) 65%, transparent); }
+:root, [data-theme] { --focus-line: var(--border-strong); }
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--focus-line); }
 /* These have no line to color. */
-:is(input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
-textarea { resize: vertical; }
+:is(input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent); outline-offset: 2px; }
+/* Without the browser's grip a text field grows with its text instead. There `rows` counts for nothing, so
+   it is said again as the least height; a browser that can't grow it goes by `rows`. */
+textarea { resize: none; }
+@supports (field-sizing: content) {
+  :where(.settings, .modal, .widget, .edit-card, .bubble) textarea:where([rows]) { field-sizing: content; min-height: calc(var(--rows, 3) * 1lh + 18px); max-height: 60dvh; }
+  textarea:where([rows="1"]) { --rows: 1; }
+  textarea:where([rows="2"]) { --rows: 2; }
+  textarea:where([rows="4"]) { --rows: 4; }
+  textarea:where([rows="5"]) { --rows: 5; }
+  textarea:where([rows="6"]) { --rows: 6; }
+  textarea:where([rows="8"]) { --rows: 8; }
+  textarea:where([rows="10"]) { --rows: 10; }
+  textarea:where([rows="16"]) { --rows: 16; }
+}
 textarea.mono { font-size: 12.5px; }
 textarea.invalid { border-color: var(--danger); }
 input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--accent); }

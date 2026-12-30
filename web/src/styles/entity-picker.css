@@ -1,5 +1,4 @@
 /* `EntityPicker`: the current item of a long list on a button, the list in a popover (#327). */
-.entity-pick { max-width: 360px; }
 .entity-pick .select-value { flex: 0 1 auto; font-weight: 500; }
 .entity-pick .select-chev { margin-left: auto; }
 .entity-pick.compact { flex: none; width: auto; max-width: 220px; height: 28px; padding: 0 8px 0 10px; gap: 6px; border-radius: 8px; font-size: 12px; }

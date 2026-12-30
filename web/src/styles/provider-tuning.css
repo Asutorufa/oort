@@ -8,7 +8,7 @@
 .pf-routing-broken { font-size: 12.5px; color: var(--danger); padding: 8px 12px; border-radius: 10px; background: var(--bg-subcard); border: 1px solid var(--border-subtle); }
 .pf-section .input-affix input[inputmode="decimal"] { padding-right: 108px; }
 
-.chip-input { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 38px; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); cursor: text; transition: border-color .15s, box-shadow .15s; }
+.chip-input { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: var(--control-h); padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); cursor: text; transition: border-color .15s, box-shadow .15s; }
 .chip-input:focus-within { border-color: var(--focus-line); }
 .chip-input.disabled { cursor: default; }
 .chip-input input { flex: 1 1 120px; min-width: 80px; width: auto; border: 0; padding: 3px 2px; background: transparent; box-shadow: none; font-size: 13px; }
