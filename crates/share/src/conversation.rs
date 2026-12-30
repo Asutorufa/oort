@@ -679,11 +679,7 @@ impl ConversationSnapshot {
         widgets: &HashMap<String, String>,
         mut tables: HashMap<String, Table>,
     ) {
-        self.diagrams = diagrams
-            .into_iter()
-            .filter(|(_, url)| crate::is_image_data_url(url))
-            .map(|(source, url)| (source.trim().to_string(), url))
-            .collect();
+        self.diagrams = crate::richtext::normalize_diagrams(diagrams);
         for block in self.turns.iter_mut().flat_map(|t| &mut t.blocks) {
             match block {
                 Block::Widget {
@@ -702,7 +698,8 @@ impl ConversationSnapshot {
                         .cloned();
                 }
                 Block::Canvas { canvas, .. } if canvas.kind == "mermaid" => {
-                    canvas.image = self.diagrams.get(canvas.content.trim()).cloned();
+                    let key = canvas.content.replace("\r\n", "\n").replace('\r', "\n");
+                    canvas.image = self.diagrams.get(key.trim()).cloned();
                 }
                 _ => {}
             }

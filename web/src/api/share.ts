@@ -34,8 +34,8 @@ export interface ShareTable {
 /** What to share. The server reads and cleans it itself; only what the browser draws is sent along. */
 export type ShareSource =
   | { type: "conversation"; session_id: string; options: ShareOptions; diagrams?: Record<string, string>; widgets?: Record<string, string>; tables?: Record<string, ShareTable> }
-  | { type: "canvas"; session_id: string; canvas_id: string; version?: number; look?: ShareLook; image?: string }
-  | { type: "inline"; session_id?: string; title?: string; kind: CanvasShareKind; content: string; look?: ShareLook; image?: string }
+  | { type: "canvas"; session_id: string; canvas_id: string; version?: number; look?: ShareLook; image?: string; diagrams?: Record<string, string> }
+  | { type: "inline"; session_id?: string; title?: string; kind: CanvasShareKind; content: string; look?: ShareLook; image?: string; diagrams?: Record<string, string> }
   | { type: "bundle"; bundle: ShareBundle; look?: ShareLook };
 
 export interface CanvasSnapshot {
@@ -46,6 +46,8 @@ export interface CanvasSnapshot {
   content: string;
   look: ShareLook;
   image?: string;
+  diagrams?: Record<string, string>;
+  exported_at?: number;
 }
 
 export type ShareBlock =

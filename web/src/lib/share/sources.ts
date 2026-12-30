@@ -1,9 +1,73 @@
 /** What of a snapshot only a browser can draw, and names for what is made from it. */
 import type { ShareBlock, ShareTurn } from "../../api/share";
 
-/** The Mermaid sources in a Markdown text. */
+/**
+ * The Mermaid sources in a Markdown text, normalized to match CommonMark / `pulldown_cmark`
+ * (`\r\n` → `\n`, blockquote and fence indentation stripped, trimmed).
+ */
 export function mermaidSources(text: string): string[] {
-  return [...text.matchAll(/^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gim)].map((m) => m[2].trim()).filter(Boolean);
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let open: { char: "`" | "~"; len: number; bqDepth: number; indent: number; isMermaid: boolean; buf: string[] } | null = null;
+
+  const stripBlockquotes = (line: string, maxDepth?: number): { depth: number; rest: string } => {
+    let rest = line;
+    let depth = 0;
+    while (maxDepth === undefined || depth < maxDepth) {
+      const m = /^[ ]{0,3}>[ ]?/.exec(rest);
+      if (!m) break;
+      rest = rest.slice(m[0].length);
+      depth += 1;
+    }
+    return { depth, rest };
+  };
+
+  const stripLeadingSpaces = (line: string, max: number): string => {
+    let i = 0;
+    while (i < line.length && i < max && line[i] === " ") i += 1;
+    return line.slice(i);
+  };
+
+  const flush = () => {
+    if (open?.isMermaid) {
+      const body = open.buf.join("\n").trim();
+      if (body) out.push(body);
+    }
+    open = null;
+  };
+
+  for (const line of lines) {
+    if (open) {
+      const { depth, rest } = stripBlockquotes(line, open.bqDepth);
+      if (depth < open.bqDepth) {
+        flush();
+      } else {
+        const afterIndent = stripLeadingSpaces(rest, open.indent);
+        const closeRe = open.char === "`" ? /^[ ]{0,3}(`{3,})[ \t]*$/ : /^[ ]{0,3}(~{3,})[ \t]*$/;
+        const closeMatch = closeRe.exec(afterIndent);
+        if (closeMatch && closeMatch[1].length >= open.len) {
+          flush();
+          continue;
+        }
+        open.buf.push(afterIndent);
+        continue;
+      }
+    }
+
+    const { depth: bqDepth, rest } = stripBlockquotes(line);
+    const fenceLine = /^([ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/.exec(rest);
+    if (!fenceLine) continue;
+    const prefix = fenceLine[1];
+    const fence = fenceLine[2];
+    const info = fenceLine[3];
+    const char = fence[0] as "`" | "~";
+    if (char === "`" && info.includes("`")) continue;
+    const indent = prefix.replace(/\t/g, "    ").length;
+    const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    open = { char, len: fence.length, bqDepth, indent, isMermaid: lang === "mermaid", buf: [] };
+  }
+  flush();
+  return out;
 }
 
 /** Every diagram in `turns`, each source once. */

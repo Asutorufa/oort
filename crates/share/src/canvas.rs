@@ -7,7 +7,8 @@ use oort_llm::{ContentPart, Message, Role, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Look, Sanitizer, escape_html, richtext, style};
+use crate::richtext::Diagrams;
+use crate::{Look, Sanitizer, date, escape_html, richtext, style};
 
 pub const RENDER_CANVAS: &str = "render_canvas";
 pub const CANVAS_KINDS: [&str; 4] = ["html", "svg", "mermaid", "markdown"];
@@ -73,6 +74,20 @@ pub struct CanvasSnapshot {
     /// the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// Drawn Mermaid diagrams inside a `markdown` canvas: trimmed source → picture (data URL).
+    #[serde(default, skip_serializing_if = "Diagrams::is_empty")]
+    pub diagrams: Diagrams,
+    /// When the snapshot was exported, in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exported_at: Option<i64>,
+}
+
+impl CanvasSnapshot {
+    /// Adds drawn Mermaid diagrams for a `markdown` canvas. Anything that is not an image data
+    /// URL is left out.
+    pub fn add_diagrams(&mut self, diagrams: Diagrams) {
+        self.diagrams = richtext::normalize_diagrams(diagrams);
+    }
 }
 
 impl CanvasVersion {
@@ -116,6 +131,8 @@ pub fn freeze(
         },
         look,
         image: None,
+        diagrams: Diagrams::new(),
+        exported_at: None,
     }
 }
 
@@ -348,7 +365,71 @@ pub(crate) fn embedded(canvas: &CanvasSnapshot, fit: Fit) -> String {
     build(canvas, Some(fit))
 }
 
+fn footer_text(exported_at: Option<i64>) -> String {
+    match exported_at.map(date).filter(|d| !d.is_empty()) {
+        Some(d) => format!("Shared from Oort · {d}"),
+        None => "Shared from Oort".to_string(),
+    }
+}
+
+/// A static, script-free HTML document for `markdown` and `mermaid` canvases.
+fn static_document(canvas: &CanvasSnapshot) -> String {
+    let footer = footer_text(canvas.exported_at);
+    let (extra_css, body) = if canvas.kind == "mermaid" {
+        let diagram = match canvas
+            .image
+            .as_deref()
+            .filter(|u| crate::is_image_data_url(u))
+        {
+            Some(url) => format!("<img src=\"{url}\" alt=\"{}\">", escape_html(&canvas.title)),
+            None => format!(
+                "<pre data-canvas-kind=\"mermaid\">{}</pre>",
+                escape_html(&canvas.content)
+            ),
+        };
+        (
+            "body{min-height:100vh;display:flex;flex-direction:column}\
+             main{flex:1;display:flex;flex-direction:column;max-width:960px;width:100%;margin:0 auto;padding:32px 24px 40px;gap:24px}\
+             .diagram{flex:1;display:flex;align-items:center;justify-content:center}\
+             .diagram img{display:block;max-width:100%;height:auto}\
+             .diagram pre{white-space:pre-wrap;margin:0}\
+             footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}\
+             @media (max-width:767px){main{padding:20px 14px 32px}}\
+             @media print{main{max-width:none;padding:0}}",
+            format!("<div class=\"diagram\">{diagram}</div><footer>{footer}</footer>"),
+        )
+    } else {
+        (
+            "main{max-width:760px;margin:0 auto;padding:32px 24px 40px;display:flex;flex-direction:column;gap:24px}\
+             math{font-size:1.2em}\
+             footer{padding-top:14px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}\
+             @media (max-width:767px){main{padding:20px 14px 32px;gap:18px}}\
+             @media print{main{max-width:none;padding:0}}",
+            format!(
+                "<article class=\"markdown\">{}</article>\n<footer>{footer}</footer>",
+                richtext::to_html(&canvas.content, &canvas.diagrams)
+            ),
+        )
+    };
+    format!(
+        "<!doctype html>\n<html lang=\"{lang}\" {attributes}>\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
+         <meta name=\"generator\" content=\"Oort\">\n<meta name=\"referrer\" content=\"no-referrer\">\n\
+         <title>{title}</title>\n<style>:root{{{vars}}}{message}{shared}{extra_css}</style>\n</head>\n<body>\n\
+         <main>\n{body}\n</main>\n</body>\n</html>\n",
+        lang = canvas.look.lang.as_str(),
+        attributes = canvas.look.attributes(),
+        title = escape_html(&canvas.title),
+        vars = canvas.look.variables(),
+        message = style::message_css(),
+        shared = style::PAGE_CSS,
+    )
+}
+
 fn build(canvas: &CanvasSnapshot, fit: Option<Fit>) -> String {
+    if fit.is_none() && !matches!(canvas.kind.as_str(), "html" | "svg") {
+        return static_document(canvas);
+    }
     let snippet = head_snippet(canvas.look, fit);
     if canvas.kind == "html"
         && let Some(doc) = inject_into_document(&canvas.content, &snippet, canvas.look)
@@ -388,7 +469,7 @@ fn build(canvas: &CanvasSnapshot, fit: Option<Fit>) -> String {
                 canvas.look.variables(),
                 style::message_css(),
                 style::PAGE_CSS,
-                richtext::to_html(&canvas.content, &Default::default())
+                richtext::to_html(&canvas.content, &canvas.diagrams)
             ),
         ),
     };
@@ -454,10 +535,14 @@ fn state_key(canvas: &CanvasSnapshot) -> String {
     format!("oort.share.canvas:{}:{hash:08x}", canvas.id)
 }
 
-/// One file that opens offline. The canvas itself runs in an `<iframe sandbox="allow-scripts">`,
-/// so its scripts have an origin of their own wherever the file is opened; the page around it
-/// only keeps what the canvas saves.
+/// One file that opens offline. Interactive (`html` / `svg`) canvases run in an
+/// `<iframe sandbox="allow-scripts">`, so their scripts have an origin of their own wherever the
+/// file is opened; static (`markdown` / `mermaid`) canvases are rendered directly as one inert
+/// script-free page.
 pub fn standalone(canvas: &CanvasSnapshot) -> String {
+    if !matches!(canvas.kind.as_str(), "html" | "svg") {
+        return static_document(canvas);
+    }
     let title = escape_html(&canvas.title);
     format!(
         r##"<!doctype html>
@@ -524,6 +609,8 @@ mod tests {
             content: content.into(),
             look: dark(),
             image: None,
+            diagrams: Diagrams::new(),
+            exported_at: None,
         }
     }
 
@@ -631,8 +718,26 @@ mod tests {
         c.image = Some("data:text/html;base64,PHN2Zy8+".into());
         assert!(document(&c).contains("<pre"));
         c.kind = "markdown".into();
-        c.content = "# Hi\n<script>x</script>".into();
+        c.content = "# Hi\n<script>x</script>\n\n```mermaid\ngraph TD\n  A-->B\n```".into();
         let doc = document(&c);
-        assert!(doc.contains("<h1>Hi</h1>") && !doc.contains("<script>x"));
+        assert!(doc.contains("<h1>Hi</h1>") && !doc.contains("<script"));
+        assert!(doc.contains("<code class=\"hljs language-mermaid\">graph TD"));
+        assert!(doc.contains("<footer>Shared from Oort</footer>"));
+
+        c.add_diagrams(Diagrams::from([
+            (
+                "graph TD\r\n  A-->B\r\n".into(),
+                "data:image/svg+xml;base64,PHN2Zy8+".into(),
+            ),
+            ("bad".into(), "data:text/html;base64,PHNjcmlwdD4=".into()),
+        ]));
+        c.exported_at = Some(0);
+        let page = standalone(&c);
+        assert!(page.contains(
+            "<div class=\"mermaid-card\"><div class=\"mermaid-stage\"><img src=\"data:image/svg+xml;base64,PHN2Zy8+\" alt=\"Diagram\"></div></div>"
+        ));
+        assert!(page.contains("<footer>Shared from Oort · 1970-01-01</footer>"));
+        assert!(!page.contains("<iframe") && !page.contains("<script"));
+        assert!(!c.diagrams.contains_key("bad"));
     }
 }

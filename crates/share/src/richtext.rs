@@ -10,6 +10,25 @@ use crate::{escape_html, highlight, is_image_data_url};
 /// Drawn Mermaid diagrams: trimmed source → data URL of a picture.
 pub type Diagrams = BTreeMap<String, String>;
 
+/// Keeps only valid image data URLs and normalizes diagram source keys (CRLF → LF, trimmed).
+pub(crate) fn normalize_diagrams(diagrams: Diagrams) -> Diagrams {
+    diagrams
+        .into_iter()
+        .filter(|(_, url)| is_image_data_url(url))
+        .map(|(source, url)| {
+            (
+                source
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .trim()
+                    .to_string(),
+                url,
+            )
+        })
+        .filter(|(source, _)| !source.is_empty())
+        .collect()
+}
+
 fn link_allowed(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     ["https://", "http://", "mailto:", "#"]
@@ -223,6 +242,24 @@ mod tests {
         assert!(out.contains("<code class=\"hljs language-mermaid\">graph TD"));
         let drawn = Diagrams::from([("graph TD".into(), "data:image/svg+xml;base64,eA==".into())]);
         assert!(to_html(src, &drawn).contains("<img src=\"data:image/svg+xml;base64,eA==\""));
+
+        let crlf_nested = "- Item\r\n  ```mermaid\r\n  graph TD\r\n    A-->B\r\n  ```\r\n\r\n> ~~~ mermaid\r\n> pie\r\n> ~~~\r\n";
+        let nested_drawn = normalize_diagrams(Diagrams::from([
+            (
+                "graph TD\r\n  A-->B".into(),
+                "data:image/svg+xml;base64,eA==".into(),
+            ),
+            ("pie".into(), "data:image/svg+xml;base64,eQ==".into()),
+        ]));
+        let rendered = to_html(crlf_nested, &nested_drawn);
+        assert!(
+            rendered.contains("data:image/svg+xml;base64,eA=="),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("data:image/svg+xml;base64,eQ=="),
+            "{rendered}"
+        );
     }
 
     #[test]

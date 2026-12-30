@@ -314,7 +314,7 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
           />
         </div>
       ) : (
-        <div className="mermaid-loading">
+        <div className="mermaid-loading" role="status">
           <Spinner size={14} />
           <span>{t("mermaid.drawing")}</span>
         </div>

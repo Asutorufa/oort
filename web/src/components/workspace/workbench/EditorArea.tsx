@@ -1,10 +1,9 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
 import { useT } from "../../../i18n";
 import { ArrowLeftIcon, ArrowRightIcon, EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
+import { Markdown } from "../../chat/LazyMarkdown";
 import { ImageZoomControls, useImageZoom } from "../../common/useImageZoom";
 import { collapse, fade, instantCollapse } from "../../../lib/motion";
 import { paneSliding } from "../../../lib/paneSlide";
@@ -322,8 +321,8 @@ export function EditorArea({
         ) : active.isBinary ? (
           <div className="wb-editor-empty">{t("wb.binaryNotice")}</div>
         ) : mdPreview && isMarkdown ? (
-          <div className="wb-md-preview md">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{active.content}</ReactMarkdown>
+          <div className="wb-md-preview">
+            <Markdown text={active.content} />
           </div>
         ) : (
           <CodeEditor
