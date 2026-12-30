@@ -1,9 +1,8 @@
-/** Chat-side pieces of ACP Phase 3 (#126): the sign-in banner, tool call locations, and the
- * header's Sessions / Fork buttons. */
+/** Chat-side pieces of ACP Phase 3 (#126): the sign-in banner, and tool call locations. */
 import { createContext, useContext, useEffect, useState } from "react";
 import { attachmentUrl, errorText } from "../../api";
 import { acp, type AcpAgent } from "../../api/acp";
-import { HistoryIcon, ImageIcon, KeyIcon, PinIcon, Spinner } from "../../brand/Icons";
+import { ImageIcon, KeyIcon, PinIcon, Spinner } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import type { Delivered } from "../attachments/deliverables";
 import { useLightboxGallery } from "./Lightbox";
@@ -104,16 +103,5 @@ export function AcpAuthBanner({ agentId, onRetry }: { agentId: string; onRetry: 
         ))}
       </div>
     </section>
-  );
-}
-
-/** `session/list` in the header's context row: discover and import the agent's sessions (#126). */
-export function AcpSessionListButton({ onList }: { onList: () => void }) {
-  const t = useT();
-  return (
-    <button type="button" className="ctx-item" title={t("acp3.sessions.open")} onClick={onList}>
-      <HistoryIcon size={13} />
-      <span>session/list</span>
-    </button>
   );
 }

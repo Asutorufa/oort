@@ -22,6 +22,8 @@ export const commandError = (t: T, m: string) =>
   m.startsWith("/approval takes") ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
 
 export const TERMINAL_SHORTCUT = formatShortcut(SHORTCUTS.toggleTerminal.combos[0]);
+export const CHANGES_SHORTCUT = formatShortcut(SHORTCUTS.toggleChanges.combos[0]);
+export const INSPECTOR_SHORTCUT = formatShortcut(SHORTCUTS.toggleInspector.combos[0]);
 
 /** `/home/me/x` → `~/x` is not knowable here; keep the last two path segments. */
 export const shortRoot = (p: string) => {

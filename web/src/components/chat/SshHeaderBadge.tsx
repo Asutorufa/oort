@@ -13,7 +13,7 @@ const POLL_MS = 30_000;
  * `SSH · gpu-box · Connected` in the chat header, with Reconnect (#100). One badge per host the
  * session's workspace uses (a standalone SSH workspace, or a project's SSH roots).
  */
-function SshHeaderBadge({ hostIds, compact }: { hostIds: string[]; compact: boolean }) {
+function SshHeaderBadge({ hostIds }: { hostIds: string[] }) {
   const t = useT();
   const toast = useToast();
   const [hosts, setHosts] = useState<SshHost[]>([]);
@@ -73,10 +73,10 @@ function SshHeaderBadge({ hostIds, compact }: { hostIds: string[]; compact: bool
             <ServerIcon size={12} />
             <span>{t("ssh.root.badge", { host: h.name })}</span>
             <span className={`ssh-dot ${on ? "ok" : "idle"}`} role="img" aria-label={state} />
-            {!compact && <span className="ssh-head-state">{state}</span>}
+            <span className="ssh-head-state">{state}</span>
             <button type="button" disabled={busy === id} onClick={() => void reconnect(h)} title={t("ssh.chat.reconnect")} aria-label={t("ssh.chat.reconnect")}>
               {busy === id ? <Spinner size={11} /> : <RefreshIcon size={11} />}
-              {!compact && t("ssh.chat.reconnect")}
+              {t("ssh.chat.reconnect")}
             </button>
           </span>
         );
@@ -86,7 +86,7 @@ function SshHeaderBadge({ hostIds, compact }: { hostIds: string[]; compact: bool
 }
 
 /** `Node · laptop · Online` (#322). A node connects by itself, so there is nothing to press. */
-function NodeHeaderBadge({ nodeIds, compact }: { nodeIds: string[]; compact: boolean }) {
+function NodeHeaderBadge({ nodeIds }: { nodeIds: string[] }) {
   const t = useT();
   const [list, setList] = useState<RemoteNode[]>([]);
   useEffect(() => {
@@ -110,7 +110,7 @@ function NodeHeaderBadge({ nodeIds, compact }: { nodeIds: string[]; compact: boo
               <ServerIcon size={12} />
               <span>{t("node.badge", { host: n.name })}</span>
               <span className={`ssh-dot ${n.online ? "ok" : "idle"}`} role="img" aria-label={state} />
-              {!compact && <span className="ssh-head-state">{state}</span>}
+              <span className="ssh-head-state">{state}</span>
             </span>
           );
         })}
@@ -119,12 +119,12 @@ function NodeHeaderBadge({ nodeIds, compact }: { nodeIds: string[]; compact: boo
 }
 
 /** A badge for every other machine the session works on. */
-export function RemoteHeaderBadge({ places, compact = false }: { places: Place[]; compact?: boolean }) {
+export function RemoteHeaderBadge({ places }: { places: Place[] }) {
   const nodeIds = places.flatMap((p) => nodeIdOf(p) ?? []);
   return (
     <>
-      <SshHeaderBadge compact={compact} hostIds={places.flatMap((p) => sshIdOf(p) ?? [])} />
-      {nodeIds.length > 0 && <NodeHeaderBadge compact={compact} nodeIds={nodeIds} />}
+      <SshHeaderBadge hostIds={places.flatMap((p) => sshIdOf(p) ?? [])} />
+      {nodeIds.length > 0 && <NodeHeaderBadge nodeIds={nodeIds} />}
     </>
   );
 }

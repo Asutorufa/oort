@@ -220,7 +220,7 @@ function Session({
   /** An Office deliverable previewed beside the chat; it shares the right-hand slot. */
   const [officeFile, setOfficeFile] = useState<Delivered | null>(null);
   // Header "Changes" count: the primary root's Git status (the Git pane refreshes it while open).
-  const [gitChangesCount, setChangesCount] = useGitChangesCount(
+  const [gitChangesCount, setChangesCount, gitBranch, reloadGit] = useGitChangesCount(
     id,
     !!(detail?.lineage.workspace_root || detail?.lineage.project_id),
     detail?.history.total_count ?? 0,
@@ -654,12 +654,12 @@ function Session({
         <ChatHeader
           id={id} detail={detail} project={project} branchCount={branchCount}
           status={status} failed={failed} hasWorkspace={hasWorkspace} canTerminal={canTerminal}
-          planSteps={planSteps} planStreaming={planStreaming} planDeltaIds={planDeltaIds} isPhone={isPhone} isTablet={isTablet}
+          planSteps={planSteps} planStreaming={planStreaming} planDeltaIds={planDeltaIds} isPhone={isPhone}
           title={title} setTitle={setTitle} titleRef={titleRef} thread={thread}
           patch={patch} refresh={refresh} onListChanged={onListChanged} onOpenMenu={onOpenMenu}
           planOpen={planOpen} setPlanOpen={setPlanOpen}
           bgTasksOpen={bgTasksOpen} setBgTasksOpen={setBgTasksOpen} bgTaskCount={bgTaskCount} handleBgTaskCount={handleBgTaskCount}
-          changesCount={gitChangesCount}
+          changesCount={gitChangesCount} gitBranch={gitBranch} reloadGit={reloadGit}
           workbenchMode={workbenchMode} openWorkbench={openWorkbench}
           canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
           libraryOpen={libraryOpen} libraryItemId={libraryItemId}

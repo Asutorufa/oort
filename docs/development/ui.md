@@ -82,9 +82,20 @@ Projects, Models, Presets, Tools & MCP, Skills and every other settings page wit
 - **Buttons in a bar** are a tint of the bar, without a line or shadow.
 - **Dark neutrals** in `theme/tokens.css` are gray without a tint: a trace of blue reads as violet next to an accent. Observatory has its own warm ones.
 
+## Chat header
+
+`views/ChatHeader.tsx` is one row of 48px (44px in Native) in every theme, however narrow the chat gets beside a pane: `title · state · environment ▾ … running work · panes | context · More`. What is new goes into the environment or the More menu, not into the row.
+
+- **State.** One mark at a time: a dot while a turn runs, a dot with words for what waits for the user (approval, plan review, error), which scrolls there. Plan mode is an icon.
+- **Environment** (`components/chat/SessionEnvPopover.tsx`). A button names the project (or folder) and the external agent; its popover has a row for the project and its roots, the Git branch or worktree, remote hosts, the agent with its Stop button, its sessions, each of its modes and options, and the automation that started the chat. It is absent when there is nothing to name.
+- **Running work.** The plan and background tasks show a count while they have something left; afterwards More opens them.
+- **Panes.** Icon buttons of 28px with a small count. The name and shortcut are in the tooltip (`data-tip`, as the count is text) and in `aria-label`.
+- **More** has share, routine, hand off, fork, refresh.
+- Below 640px of chat width the state is only a dot, below 440px the environment is only its icon. Phones show a two-line title and the same content in a `BottomSheet`.
+
 ## The Native theme (#325)
 
-Accent themes change colors; `native` also changes the layout, in CSS only. It should read as a desktop app: panes meet edge to edge at 1px lines, every bar is 44px high (the header of a chat that also names its project has two rows and is 52px), controls use the system's fonts, the arrow cursor and no text selection.
+Accent themes change colors; `native` also changes the layout, in CSS only. It should read as a desktop app: panes meet edge to edge at 1px lines, every bar is 44px high, controls use the system's fonts, the arrow cursor and no text selection.
 
 - **Planes, not cards.** Three planes stand behind the text: the shell (sidebar), the columns beside a page, and the canvas. Groups on settings pages without a list and widgets share one fill, `--bg-surface`, without a frame, and nothing inside a group gets another box.
 - **Black and white.** `--accent` marks what is on or acts: primary buttons, switches, checkboxes, progress. It is black in light and white in dark mode. A selected row is gray. Color only tells a state, such as the green (`--ok`) of something that runs. The one other color is the system blue of the focus (`--focus-line` of fields, `--ring` around buttons). Colors are in `theme/tokens.css` and are the same with every "Shell & surface" tone. A bot with another accent keeps its accent, on the planes of this theme.

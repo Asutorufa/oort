@@ -183,11 +183,9 @@
 
 /* ----- chat ----- */
 .chat .au-muted { font-size: 11px; }
-.ctx-sep:has(+ .au-head-facts:empty) { display: none; }
 .au-head-pill { height: 20px; padding-block: 0; }
 .au-head-facts { font-family: var(--mono); font-size: 11px; line-height: 20px; padding: 0 4px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .au-pill.mono, .pg-card .mono, .pg-card.mono, .pg-approval .mono, .pg-pane .mono, .au-banner .mono, .au-writeback .mono, .au-payload .mono { font-family: var(--mono); }
-.chat-ctx.automated .wt-head-pill { padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; }
 .au-pill.plain.au-head-pill { background: var(--bg-shell); }
 
 .au-banner, .au-writeback { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 8px 12px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); }

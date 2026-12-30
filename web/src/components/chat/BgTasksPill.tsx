@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { sessions } from "../../api";
 import type { BgTaskRead, BgTaskSummary } from "../../api/types";
-import { ChevronDown, RefreshIcon } from "../../brand/Icons";
+import { BoltIcon, RefreshIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { spring } from "../../lib/motion";
 import { Popover } from "../ui";
@@ -178,7 +178,7 @@ export function BgTasksPill({
 
   return (
     <>
-      {!hideTrigger && (
+      {!hideTrigger && (runningCount > 0 || open) && (
         <button
           ref={trigger}
         type="button"
@@ -186,12 +186,12 @@ export function BgTasksPill({
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title={t("obs.bgTasksTitle")}
+        data-tip=""
+        aria-label={t("obs.bgTasksTitle")}
+        title={`${t("obs.bgTasksTitle")} · ${t("obs.bgTasksRunning", { count: runningCount })}`}
       >
-        <span className={`obs-dot ${runningCount > 0 ? "running" : ""}`} />
-        <span>{t("obs.bgTasks")}</span>
+        <BoltIcon size={14} />
         <span className="obs-pill-count">{runningCount > 0 ? runningCount : tasks.length}</span>
-        <ChevronDown size={13} />
         </button>
       )}
 

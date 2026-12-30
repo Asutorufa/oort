@@ -90,41 +90,15 @@
   :root[data-theme="native"] :is(.sb-foot-status, .sb-icon.sb-foot-btn) { height: 28px; }
   :root[data-theme="native"] .sb-icon.sb-foot-btn { width: 28px; }
 
-  /* ----- bars: one height across the window, whatever pane they are of; a chat with two rows is higher ----- */
-  [data-theme="native"] .chat-top { min-height: var(--bar, 44px); gap: 8px; padding-inline: 14px 10px; }
-  /* Two rows (the title, and what the chat works on) take the height they need. */
-  [data-theme="native"] .chat-top.two-row { padding-block: 6px; }
-  [data-theme="native"] .chat-top.two-row .chat-head-main { gap: 2px; }
+  /* ----- bars: one height across the window, whatever pane they are of ----- */
+  [data-theme="native"] .chat-top { height: var(--bar, 44px); gap: 8px; padding-inline: 14px 10px; }
   [data-theme="native"] .chat-title { padding-block: 0; font-size: 13px; line-height: 20px; }
-  [data-theme="native"] .chat-ctx { min-height: 18px; }
-  [data-theme="native"] :is(.ctx-item, .ctx-sep, .chat-ctx .chat-branch-pill, .chat-ctx .wt-head-pill, .chat-ctx .ssh-head-badge) { height: 18px; font-size: 11.5px; }
-  [data-theme="native"] .chat-top-right { flex-shrink: 0; gap: 2px; }
   [data-theme="native"] :is(.inspector-head, .canvas-head, .wb-header) { min-height: var(--bar, 44px); }
   [data-theme="native"] :is(.canvas-head, .wb-header:not(:has(.wb-branch-sync-bar))) { height: var(--bar, 44px); box-sizing: border-box; }
   [data-theme="native"] :is(.inspector-head, .canvas-head) { height: var(--bar, 44px); }
   :root[data-theme="native"] :is(.lib-nav-head, .lib-list-top, .lib-stage-bar) { height: var(--bar); }
   :root[data-theme="native"] :is(.wb-tab-bar, .wb-diff-bar) { height: 36px; }
-
-  /* What a bar holds has no face until the pointer is on it or it is on. */
-  [data-theme="native"] .chat-panes { height: 28px; padding: 0; gap: 1px; background: transparent; }
-  [data-theme="native"] :is(.chat-panes, .chat-pops) > :is(.btn, .plan-pill),
-  [data-theme="native"] .chat-top-right > .btn.ghost { height: 28px; padding: 0 8px; border-radius: 6px; font-size: 12px; }
-  [data-theme="native"] .chat-top-right .insp-icon { width: 28px; height: 28px; border-radius: 6px; }
-  [data-theme="native"] :is(.chat-panes, .chat-pops) > :is(.btn, .plan-pill):hover:not(:disabled) { background: var(--bg-hover); }
-  [data-theme="native"] .chat-panes > .btn.on,
-  [data-theme="native"] .chat-panes > .btn.on:hover:not(:disabled),
-  [data-theme="native"] .chat-pops > :is(.btn.on, .plan-pill.open) { background: var(--bg-active); box-shadow: none; }
-  [data-theme="native"] :is(.chat-panes, .chat-pops, .wb-mode-tabs) :is(.obs-pill-count, .wb-count-pill),
-  [data-theme="native"] .chat-panes > .btn.on .obs-pill-count { padding: 0 1px; background: transparent; color: var(--text-muted); }
-}
-
-/* Beside an open pane the buttons are in the row of the title: both rows stay where they are without one. */
-@media (min-width: 768px) and (pointer: fine) {
-  @container chat-main (max-width: 640px) {
-    [data-theme="native"] .chat-top.two-row { row-gap: 0; padding-block: 4px 6px; }
-    [data-theme="native"] .chat-top.two-row .chat-title-fit { flex: 1 1 0; }
-    [data-theme="native"] .chat-top.two-row :is(.chat-panes, .chat-panes > .btn, .chat-pops > .btn, .chat-pops > .plan-pill, .chat-top-right > .btn.ghost, .ev-ctx-pill, .insp-icon) { height: 24px; }
-  }
+  [data-theme="native"] .wb-mode-tabs :is(.obs-pill-count, .wb-count-pill) { padding: 0 1px; background: transparent; color: var(--text-muted); }
 }
 
 /* ===== 3. Text of the interface ===== */
