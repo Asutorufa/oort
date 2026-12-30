@@ -119,7 +119,7 @@ channels that take webhooks) if the server is reachable from the internet. Featu
 | `GET \| POST /api/library/items` | Keyset-paginated Library item metadata list / create item |
 | `GET /api/library/items/search?q=&kind=&notebook_id=&section_id=&limit=` | FTS5 trigram search over Library items |
 | `GET /api/library/items/by-canvas?session_id=&canvas_id=` | Look up a saved Library item for a session canvas |
-| `GET \| PUT \| DELETE /api/library/items/{id}` | Read (with `ETag`), update (`content` / atomic `patches` / `append` / metadata), or delete an item |
+| `GET \| PUT \| DELETE /api/library/items/{id}` | Read (with `ETag`), update (`content` / atomic `patches` / `append` / metadata; the same content again adds no version), or delete an item |
 | `GET /api/library/items/{id}/versions`, `GET /api/library/items/{id}/versions/{version}`, `POST …/restore` | List, inspect, and restore item versions |
 | `PUT /api/library/items/{id}/state` | Persist `window.oort.saveState` JSON for a saved HTML micro-app |
-| `GET /api/library/recent-canvases`, `POST /api/library/promote-canvas` | List recent indexed session canvases and promote/update one into the Library |
+| `GET /api/library/recent-canvases`, `POST /api/library/promote-canvas` | List recent indexed session canvases and promote/update one into the Library (`version?` picks a canvas version, the latest by default) |

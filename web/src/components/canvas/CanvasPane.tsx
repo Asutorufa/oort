@@ -21,10 +21,9 @@ import { availableCanvasPresets, useViewport } from "../../hooks/useViewport";
 import { useMermaidSvg } from "../../hooks/useMermaidSvg";
 import { useT } from "../../i18n";
 import { fade } from "../../lib/motion";
-import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 import type { Side } from "../../lib/pager";
 import { slidePane } from "../../lib/paneSlide";
-import { token, useTheme, type ThemeName } from "../../theme/ThemeProvider";
+import { useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
 import { hashString } from "../../lib/mermaid";
@@ -40,7 +39,9 @@ import {
   type CanvasDocument,
   type CanvasKind,
 } from "./model";
-import { buildCanvasSrcdoc, type CanvasThemeTokens } from "./srcdoc";
+import { buildCanvasSrcdoc } from "./srcdoc";
+import { readThemeTokens } from "./themeTokens";
+import { AnnotatePopover } from "./AnnotatePopover";
 import { loadCanvasState, saveCanvasState } from "./canvasState";
 import { LiveFileNote } from "./LiveFileNote";
 import { CanvasShare } from "../share/CanvasShare";
@@ -59,22 +60,6 @@ type ViewportPreset = "desktop" | "tablet" | "mobile";
 type AnnotateTarget =
   | { kind: "element"; selector: string; snippet: string }
   | { kind: "selection"; text: string };
-
-function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
-  const dark = mode === "dark";
-  return {
-    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
-    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
-    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
-    textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
-    textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
-    border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
-    accent: token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52"),
-    ok: token("--ok", mode, theme) || (dark ? "#6FCF97" : "#1F7A4C"),
-    warn: token("--warn", mode, theme) || (dark ? "#F2C94C" : "#B45309"),
-    danger: token("--danger", mode, theme) || (dark ? "#F87171" : "#DC2626"),
-  };
-}
 
 export interface CanvasPaneProps {
   sessionId: string;
@@ -199,8 +184,6 @@ export function CanvasPane({
   const [viewport, setViewport] = useState<ViewportPreset>("desktop");
   const [pickMode, setPickMode] = useState(false);
   const [picked, setPicked] = useState<AnnotateTarget | null>(null);
-  const [annotation, setAnnotation] = useState("");
-  const [sendingAnnotation, setSendingAnnotation] = useState(false);
 
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -242,7 +225,6 @@ export function CanvasPane({
 
   const clearPicked = useCallback(() => {
     setPicked(null);
-    setAnnotation("");
     iframeRef.current?.contentWindow?.postMessage({ type: "oort:canvas:clear-pick" }, "*");
   }, []);
 
@@ -274,7 +256,6 @@ export function CanvasPane({
   useEffect(() => {
     setLogs([]);
     setPicked(null);
-    setAnnotation("");
     setSaveOpen(false);
   }, [canvasId, versionNum]);
 
@@ -307,12 +288,10 @@ export function CanvasPane({
 
   const handleMarkdownPick = useCallback((p: PickedMarkdownElement) => {
     setPicked({ kind: "element", selector: p.selector, snippet: p.snippet });
-    setAnnotation("");
   }, []);
 
   const handleMarkdownSuggest = useCallback((text: string) => {
     setPicked({ kind: "selection", text });
-    setAnnotation("");
   }, []);
 
   const handleMarkdownQuote = useCallback(
@@ -378,7 +357,6 @@ export function CanvasPane({
         const selector = typeof d.selector === "string" ? d.selector : "element";
         const snippet = typeof d.snippet === "string" ? d.snippet : "";
         setPicked({ kind: "element", selector, snippet });
-        setAnnotation("");
       } else if (d.type === "oort:canvas:ask") {
         const prompt = typeof d.prompt === "string" ? d.prompt.trim() : "";
         if (prompt) {
@@ -438,20 +416,14 @@ export function CanvasPane({
     }
   };
 
-  const handleSubmitAnnotation = async () => {
-    if (!picked || !annotation.trim() || sendingAnnotation) return;
-    setSendingAnnotation(true);
-    try {
-      const msg =
-        picked.kind === "selection"
-          ? formatCanvasSelectionSuggestion(canvasId, versionNum, picked.text, annotation)
-          : formatCanvasAnnotation(canvasId, versionNum, picked.selector, picked.snippet, annotation);
-      await onAsk(msg);
-      clearPicked();
-      setPickMode(false);
-    } finally {
-      setSendingAnnotation(false);
-    }
+  const handleSubmitAnnotation = async (note: string) => {
+    if (!picked) return;
+    await onAsk(
+      picked.kind === "selection"
+        ? formatCanvasSelectionSuggestion(canvasId, versionNum, picked.text, note)
+        : formatCanvasAnnotation(canvasId, versionNum, picked.selector, picked.snippet, note),
+    );
+    setPickMode(false);
   };
 
   const handleFixWithAgent = async () => {
@@ -547,7 +519,7 @@ export function CanvasPane({
         </div>
 
         <div className="canvas-head-right">
-          <CanvasSaveToLibrary sessionId={sessionId} canvasId={canvasId} title={title} kind={kind} content={content} inline={adhoc !== null} disabled={streaming || contentLoading || !!currentLoadError || !content.trim()} />
+          <CanvasSaveToLibrary key={adhoc ? `inline:${adhoc.path ?? hashString(adhoc.content)}` : canvasId} sessionId={sessionId} canvasId={canvasId} title={title} kind={kind} version={versionNum} content={content} inline={adhoc !== null} disabled={streaming || contentLoading || !!currentLoadError || !content.trim()} />
           <CanvasShare sessionId={sessionId} canvasId={canvasId} version={versionNum} inline={adhoc !== null} kind={kind} title={title} content={content} disabled={streaming || contentLoading || !!currentLoadError || !content.trim()} />
           {!isPhone && isTablet && onToggleMaximize && (
             <button
@@ -848,65 +820,22 @@ export function CanvasPane({
               ))}
             </div>
 
-            {picked && (
-              <div
-                className="canvas-annotate-popover"
-                role="dialog"
-                aria-label={t(picked.kind === "selection" ? "canvas.suggestTitle" : "canvas.annotateTitle")}
-              >
-                <div className="canvas-annotate-head">
-                  <span
-                    className="canvas-annotate-target"
-                    title={picked.kind === "selection" ? picked.text : picked.snippet}
-                  >
-                    {picked.kind === "selection" ? t("canvas.suggestTitle") : picked.selector}
-                  </span>
-                  <button
-                    type="button"
-                    className="insp-icon"
-                    aria-label={t("common.close")}
-                    onClick={clearPicked}
-                  >
-                    <XIcon size={13} />
-                  </button>
-                </div>
-                {picked.kind === "selection" ? (
-                  <blockquote className="canvas-annotate-quote">{picked.text}</blockquote>
-                ) : (
-                  picked.snippet && <code className="canvas-annotate-snippet">{picked.snippet}</code>
-                )}
-                <textarea
-                  autoFocus
-                  {...NO_AUTOFILL_PROPS}
-                  className="canvas-annotate-input"
-                  rows={2}
-                  value={annotation}
+            <AnimatePresence>
+              {picked && (
+                <AnnotatePopover
+                  // Another pick starts a new note.
+                  key={picked.kind === "selection" ? picked.text : picked.selector}
+                  title={t(picked.kind === "selection" ? "canvas.suggestTitle" : "canvas.annotateTitle")}
+                  target={picked.kind === "selection" ? undefined : picked.selector}
+                  hint={picked.kind === "selection" ? picked.text : picked.snippet}
+                  quote={picked.kind === "selection" ? picked.text : undefined}
+                  snippet={picked.kind === "selection" ? undefined : picked.snippet}
                   placeholder={t(picked.kind === "selection" ? "canvas.suggestPlaceholder" : "canvas.annotatePlaceholder")}
-                  disabled={sendingAnnotation}
-                  onChange={(e) => setAnnotation(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") clearPicked();
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void handleSubmitAnnotation();
-                    }
-                  }}
+                  onSubmit={handleSubmitAnnotation}
+                  onClose={clearPicked}
                 />
-                <div className="canvas-annotate-actions">
-                  <button type="button" className="btn ghost small" onClick={clearPicked}>
-                    {t("common.cancel")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary small"
-                    disabled={sendingAnnotation || !annotation.trim()}
-                    onClick={() => void handleSubmitAnnotation()}
-                  >
-                    {t("canvas.annotateSend")}
-                  </button>
-                </div>
-              </div>
-            )}
+              )}
+            </AnimatePresence>
           </div>
         )}
 

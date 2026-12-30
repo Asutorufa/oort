@@ -2,7 +2,7 @@ import type { LibraryKind } from "../api";
 import type { RawMessage, ToolResult } from "../api/types";
 import type { LiveStep } from "../hooks/useSessionStream";
 
-export const SAVE_LIBRARY_ITEM = "save_library_item";
+const SAVE_LIBRARY_ITEM = "save_library_item";
 
 export interface ParsedLibrarySaveResult {
   id: string;
@@ -14,8 +14,8 @@ export interface ParsedLibrarySaveResult {
 
 const VALID_KINDS = new Set<string>(["markdown", "html", "svg", "mermaid"]);
 
-const SAVE_RESULT_RE =
-  /^(Created|Updated)\s+Library item\s+"((?:[^"\\]|\\.)*)"\s+\(([^)]+)\)\./;
+// Greedy on purpose: titles may hold quotes, and notebook names (in `path=`) parentheses and commas.
+const SAVE_RESULT_RE = /^(Created|Updated)\s+Library item\s+"(.*)"\s+\(id=([^,\s]+)(.*?)(?:,\s*version=v(\d+))?\)\.\s*$/;
 
 /** Unwraps MCP CallToolResult JSON (`{ content: [{ type: "text", text }] }`) from Codex / ACP bridges. */
 function unwrapToolResultText(raw: string): string {
@@ -55,21 +55,15 @@ export function parseSaveLibraryToolResult(text: string): ParsedLibrarySaveResul
   const match = SAVE_RESULT_RE.exec(firstLine);
   if (!match) return null;
 
-  const updated = match[1] === "Updated";
-  const title = match[2];
-  const meta = match[3];
-
-  const idMatch = /(?:^|,\s*)id=([^,\s]+)/.exec(meta);
-  if (!idMatch) return null;
-
-  const kindMatch = /(?:^|,\s*)kind=([^,\s]+)/.exec(meta);
-  const rawKind = kindMatch?.[1];
-  const kind = rawKind && VALID_KINDS.has(rawKind) ? (rawKind as LibraryKind) : undefined;
-
-  const verMatch = /(?:^|,\s*)version=v(\d+)/.exec(meta);
-  const version = verMatch ? Number(verMatch[1]) : undefined;
-
-  return { id: idMatch[1], title, kind, version, updated };
+  const [, verb, title, id, meta, version] = match;
+  const rawKind = /^,\s*kind=([^,\s]+)/.exec(meta)?.[1];
+  return {
+    id,
+    title,
+    kind: rawKind && VALID_KINDS.has(rawKind) ? (rawKind as LibraryKind) : undefined,
+    version: version ? Number(version) : undefined,
+    updated: verb === "Updated",
+  };
 }
 
 export interface LibrarySaveEvent {
@@ -131,14 +125,8 @@ export function collectLibrarySaveEvents(
     if (!res || res.is_error) continue;
     const parsed = parseSaveLibraryToolResult(res.content);
     if (!parsed) continue;
-    events.push({
-      callId,
-      itemId: parsed.id,
-      title: parsed.title,
-      kind: parsed.kind,
-      version: parsed.version,
-      updated: parsed.updated,
-    });
+    const { id, ...rest } = parsed;
+    events.push({ callId, itemId: id, ...rest });
   }
   return events;
 }
@@ -154,6 +142,14 @@ function formatLineTag(startLine?: number, endLine?: number): string {
   return endLine && endLine !== startLine ? `, L${startLine}-L${endLine}` : `, L${startLine}`;
 }
 
+function quoteBody(text: string): string {
+  return text
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => (line.trim() ? `> ${line}` : ">"))
+    .join("\n");
+}
+
 /** Formats a quoted excerpt from a Library item for insertion into the active chat composer. */
 export function formatLibraryQuote(
   title: string,
@@ -161,11 +157,7 @@ export function formatLibraryQuote(
   selectedText: string,
   range?: { startLine?: number; endLine?: number },
 ): string {
-  const body = selectedText
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => (line.trim() ? `> ${line}` : ">"))
-    .join("\n");
+  const body = quoteBody(selectedText);
   const lines = formatLineTag(range?.startLine, range?.endLine);
   return `> *From Library “${title}” (v${version}${lines})*\n>\n${body}`;
 }
@@ -179,11 +171,7 @@ export function formatLibrarySuggestion(
   note: string,
   range?: { startLine?: number; endLine?: number },
 ): string {
-  const quoted = selectedText
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => (line.trim() ? `> ${line}` : ">"))
-    .join("\n");
+  const quoted = quoteBody(selectedText);
   const lines = formatLineTag(range?.startLine, range?.endLine);
   return `Regarding Library item "${title}" (id=${id}, v${version}${lines}):\n${quoted}\n\nRequest: ${note.trim()}\n(Please update this item in place using save_library_item with id="${id}".)`;
 }

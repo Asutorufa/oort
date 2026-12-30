@@ -119,9 +119,33 @@ export interface LibraryListParams {
   limit?: number;
 }
 
-/** Dispatched whenever library items/tree change so views stay in sync. */
-export const LIBRARY_CHANGED = "oort:library-changed";
-export const notifyLibraryChanged = () => window.dispatchEvent(new Event(LIBRARY_CHANGED));
+const LIBRARY_CHANGED = "oort:library-changed";
+/** What changed: a list of items, or also the tree (notebooks, sections and their counts). */
+export interface LibraryChange {
+  tree: boolean;
+}
+let pendingChange: LibraryChange | null = null;
+
+/** Tells every view that the library changed. A batch of moves or deletes is one change. */
+export function notifyLibraryChanged(tree = true) {
+  if (pendingChange) {
+    pendingChange.tree ||= tree;
+    return;
+  }
+  pendingChange = { tree };
+  window.setTimeout(() => {
+    const detail = pendingChange;
+    pendingChange = null;
+    window.dispatchEvent(new CustomEvent(LIBRARY_CHANGED, { detail }));
+  }, 80);
+}
+
+/** Calls back on every change; returns the way to stop. */
+export function onLibraryChanged(cb: (change: LibraryChange) => void): () => void {
+  const listener = (e: Event) => cb((e as CustomEvent<LibraryChange>).detail);
+  window.addEventListener(LIBRARY_CHANGED, listener);
+  return () => window.removeEventListener(LIBRARY_CHANGED, listener);
+}
 
 // Small client-side LRU cache keyed by item id with ETag for instant re-opens.
 const MAX_CACHE = 30;
@@ -303,7 +327,7 @@ export const library = {
   ) =>
     request<LibraryItemDetail>("PUT", `/library/items/${encodeURIComponent(id)}`, body).then((detail) => {
       cachePut(detail.id, null, detail);
-      notifyLibraryChanged();
+      notifyLibraryChanged("section_id" in body || "pinned" in body);
       return detail;
     }),
 
@@ -321,7 +345,7 @@ export const library = {
   restoreVersion: (id: string, version: number) =>
     request<LibraryItemDetail>("POST", `/library/items/${encodeURIComponent(id)}/versions/${version}/restore`).then((detail) => {
       cachePut(detail.id, null, detail);
-      notifyLibraryChanged();
+      notifyLibraryChanged(false);
       return detail;
     }),
 
@@ -339,6 +363,8 @@ export const library = {
   promoteCanvas: (body: {
     session_id: string;
     canvas_id: string;
+    /** The version to save; the latest when left out. */
+    version?: number;
     section_id?: string;
     notebook?: string;
     section?: string;

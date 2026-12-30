@@ -1,5 +1,13 @@
-import { slugifyHeading } from "../../lib/libraryLinks";
+import { headingMatcher, markdownHeadings } from "../../lib/libraryLinks";
 import type { LibraryScrollTarget } from "./LibraryLinkContext";
+
+function findHeading(container: HTMLElement, wanted: string): HTMLElement | null {
+  const matches = headingMatcher(wanted);
+  for (const h of container.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
+    if (matches(h.textContent ?? "")) return h;
+  }
+  return null;
+}
 
 /**
  * Scrolls a rendered Markdown preview container to the heading or line-range target referenced by
@@ -11,20 +19,7 @@ export function scrollPreviewToTarget(
   target: LibraryScrollTarget,
 ): () => void {
   if (!container) return () => {};
-  let el: HTMLElement | null = null;
-
-  if (target.heading) {
-    const rawNeedle = target.heading.trim().toLowerCase();
-    const slugNeedle = slugifyHeading(target.heading);
-    const headings = container.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6");
-    for (const h of headings) {
-      const text = (h.textContent ?? "").trim();
-      if (text.toLowerCase() === rawNeedle || (slugNeedle && slugifyHeading(text) === slugNeedle)) {
-        el = h;
-        break;
-      }
-    }
-  }
+  let el = target.heading ? findHeading(container, target.heading) : null;
 
   if (!el && target.lineStart != null) {
     const lines = markdownSource.replace(/\r\n/g, "\n").split("\n");
@@ -47,30 +42,17 @@ export function scrollPreviewToTarget(
 
     // Fallback: locate the nearest preceding heading above `lineStart`.
     if (!el) {
-      let nearestHeading = "";
-      for (let i = Math.min(lines.length - 1, target.lineStart - 1); i >= 0; i--) {
-        const m = /^(#{1,6})\s+(.+?)\s*#*$/.exec(lines[i].trim());
-        if (m) {
-          nearestHeading = m[2].trim();
-          break;
-        }
+      let nearest = "";
+      for (const heading of markdownHeadings(lines)) {
+        if (heading.index >= target.lineStart) break;
+        nearest = heading.text;
       }
-      if (nearestHeading) {
-        const slugNeedle = slugifyHeading(nearestHeading);
-        const headings = container.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6");
-        for (const h of headings) {
-          const text = (h.textContent ?? "").trim();
-          if (text.toLowerCase() === nearestHeading.toLowerCase() || (slugNeedle && slugifyHeading(text) === slugNeedle)) {
-            el = h;
-            break;
-          }
-        }
-      }
+      if (nearest) el = findHeading(container, nearest);
     }
   }
 
   if (!el) return () => {};
-  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  el.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   el.classList.remove("lib-ref-flash");
   // Force reflow so repeated jumps to the same heading replay the pulse.
   void el.offsetWidth;

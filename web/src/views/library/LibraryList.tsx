@@ -1,9 +1,8 @@
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { LibraryItemSummary, LibraryKind, LibraryTree, RecentCanvasEntry } from "../../api";
 import {
-  ArrowLeftIcon,
   ChevronDown,
   ChevronRightIcon,
   FolderIcon,
@@ -15,14 +14,16 @@ import {
   XIcon,
 } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
-import { Collapse, Popover, SlideSwap } from "../../components/ui";
+import { Collapse, Fold, Popover, Rolling, SlideSwap } from "../../components/ui";
 import { useContextMenu } from "../../components/workspace/workbench/useContextMenu";
 import { useT } from "../../i18n";
 import { formatLibraryExcerpt } from "../../lib/libraryExcerpt";
-import { fade, grow, spring } from "../../lib/motion";
+import { fade, fadeSlow, glide, grow, spring } from "../../lib/motion";
+import { paneSliding } from "../../lib/paneSlide";
 import { useScopeLook } from "../../theme/ThemeProvider";
 import { DRAG_MIME, type LibraryScope } from "./LibraryNav";
-import { NotebookGlyph } from "./notebookIcons";
+import { LibraryMoveMenu } from "./LibraryMoveMenu";
+import { SearchClear } from "./SearchClear";
 
 export const LIBRARY_KINDS: {
   id: LibraryKind | "";
@@ -35,15 +36,21 @@ export const LIBRARY_KINDS: {
   { id: "svg", label: "lib.kind.svg" },
 ];
 
-const ROW_HEIGHT = 74;
+/** With its margin; a row of a virtual list is as high as one with an excerpt. */
+const ROW_HEIGHT = 84;
 const OVERSCAN = 8;
+/** Longer lists only draw what is seen, and nothing in them moves by itself. */
+const VIRTUAL_FROM = 80;
+/** About as many rows as are seen at once: those below fold at once (`far`). */
+const NEAR = 16;
 
 type CtxState = {
   x: number;
   y: number;
   targetIds: string[];
-  page: "main" | "notebooks" | "sections";
-  notebookId?: string;
+  page: "main" | "move";
+  /** On the "move" page: the notebook whose sections are listed. */
+  notebookId: string | null;
 };
 
 function kindMetaLabel(kind: LibraryKind): string | null {
@@ -66,6 +73,8 @@ interface Props {
   isRecentMode: boolean;
   scopeLabel: string;
   tree: LibraryTree | null;
+  /** Changes when `items` answer another question; as long as it stays, rows come, go and trade places. */
+  listKey: string;
   items: LibraryItemSummary[];
   recentCanvases: RecentCanvasEntry[];
   selectedId: string | null;
@@ -124,6 +133,7 @@ export function LibraryList({
   isRecentMode,
   scopeLabel,
   tree,
+  listKey,
   items,
   recentCanvases,
   selectedId,
@@ -146,6 +156,8 @@ export function LibraryList({
   const t = useT();
   const reduced = useReducedMotion();
   const look = useScopeLook();
+  // Not while the whole list slides in: that is its entrance.
+  const arrive = { initial: reduced || paneSliding() ? (false as const) : { opacity: 0 }, animate: { opacity: 1 }, transition: fadeSlow };
   const localScrollRef = useRef<HTMLDivElement>(null);
   const scrollRef = listScrollRef ?? localScrollRef;
   const batchMoveBtnRef = useRef<HTMLButtonElement>(null);
@@ -160,14 +172,6 @@ export function LibraryList({
 
   const ordered = useMemo(() => orderWithSubpages(items), [items]);
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
-  const notebooks = tree?.notebooks ?? [];
-  const ctxNotebook = ctxMenu?.notebookId
-    ? (notebooks.find((n) => n.id === ctxMenu.notebookId) ?? null)
-    : null;
-  const batchNotebook = batchMoveNotebookId
-    ? (notebooks.find((n) => n.id === batchMoveNotebookId) ?? null)
-    : null;
-
   // Clear stale checked ids when items list changes.
   useEffect(() => {
     const valid = new Set(items.map((i) => i.id));
@@ -205,7 +209,7 @@ export function LibraryList({
   const handleRowContextMenu = (e: React.MouseEvent, item: LibraryItemSummary) => {
     e.preventDefault();
     const targetIds = checkedSet.has(item.id) ? checkedIds : [item.id];
-    setCtxMenu({ x: e.clientX, y: e.clientY, targetIds, page: "main" });
+    setCtxMenu({ x: e.clientX, y: e.clientY, targetIds, page: "main", notebookId: null });
   };
 
   const handleDragStart = (e: React.DragEvent, item: LibraryItemSummary) => {
@@ -214,15 +218,80 @@ export function LibraryList({
     e.dataTransfer.effectAllowed = "move";
   };
 
-  const useVirtual = ordered.length > 80;
+  const useVirtual = ordered.length > VIRTUAL_FROM;
+  // Another list, or another search in it, starts at its top.
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [listKey, search, scrollRef]);
+  // Only followed while it matters, so it has to be caught up with.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!useVirtual || !el) return;
+    setScrollTop(el.scrollTop);
+    setViewportH(el.clientHeight);
+  }, [useVirtual, listKey, scrollRef]);
   const startIdx = useVirtual ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN) : 0;
   const endIdx = useVirtual
     ? Math.min(ordered.length, Math.ceil((scrollTop + viewportH) / ROW_HEIGHT) + OVERSCAN)
     : ordered.length;
   const visible = ordered.slice(startIdx, endIdx);
 
-  const ctxSlideId = ctxMenu ? `${ctxMenu.page}:${ctxMenu.notebookId ?? ""}` : "main:";
-  const ctxSlideAt = ctxMenu?.page === "sections" ? 2 : ctxMenu?.page === "notebooks" ? 1 : 0;
+  const order = useMemo(() => ordered.map((item) => item.id).join(" "), [ordered]);
+  const count = isRecentMode ? recentCanvases.length : ordered.length;
+
+  const moveItems = (ids: string[], sectionId: string, label: string) => {
+    onMoveItems(ids, sectionId, label);
+    setCheckedIds([]);
+    setBatchMoveOpen(false);
+    setCtxMenu(null);
+  };
+
+  const row = (item: LibraryItemSummary) => {
+    const active = item.id === selectedId;
+    const checked = checkedSet.has(item.id);
+    const excerpt = formatLibraryExcerpt(item.kind, item.excerpt);
+    const kindLabel = kindMetaLabel(item.kind);
+    const locationLabel =
+      scopeMode === "section"
+        ? null
+        : scopeMode === "notebook"
+          ? item.section_name
+          : `${item.notebook_name} / ${item.section_name}`;
+    const metaParts: string[] = [];
+    if (kindLabel) metaParts.push(kindLabel);
+    if (locationLabel) metaParts.push(locationLabel);
+    if (item.current_version > 1) metaParts.push(`v${item.current_version}`);
+    return (
+      <button
+        key={item.id}
+        type="button"
+        draggable
+        aria-current={active ? "page" : undefined}
+        className={`lib-item-row ${active ? "active" : ""} ${checked ? "multi-selected" : ""} ${item.parent_id ? "subpage" : ""}`}
+        style={useVirtual ? { height: ROW_HEIGHT - 2 } : undefined}
+        onClick={(e) => handleRowClick(e, item)}
+        onContextMenu={(e) => handleRowContextMenu(e, item)}
+        onDragStart={(e) => handleDragStart(e, item)}
+      >
+        <div className="lib-item-top">
+          {item.pinned && <PinIcon size={11} />}
+          <span className="lib-item-title">{item.title}</span>
+        </div>
+        {excerpt && <div className="lib-item-excerpt">{excerpt}</div>}
+        <div className="lib-item-meta">
+          <span className="lib-item-meta-left">
+            {metaParts.map((part, idx) => (
+              <span key={idx} className={idx === 0 && kindLabel ? "lib-item-kind" : "lib-item-loc"}>
+                {idx > 0 && <span className="lib-meta-sep">·</span>}
+                {part}
+              </span>
+            ))}
+          </span>
+          <span className="lib-item-date">{formatDate(item.updated_at)}</span>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <section className="lib-list-pane" aria-label={t("lib.title")} inert={collapsed || undefined}>
@@ -232,11 +301,7 @@ export function LibraryList({
           <span className="lib-list-scope-name" title={scopeLabel}>
             {scopeLabel}
           </span>
-          {!loading && (
-            <span className="lib-list-scope-count">
-              {isRecentMode ? recentCanvases.length : ordered.length}
-            </span>
-          )}
+          {!loading && <Rolling className="lib-list-scope-count" text={String(count)} at={count} />}
         </div>
         {!isRecentMode && (
           <button
@@ -295,16 +360,7 @@ export function LibraryList({
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
             />
-            {search && (
-              <button
-                type="button"
-                className="lib-search-clear"
-                aria-label={t("common.close")}
-                onClick={() => onSearchChange("")}
-              >
-                <XIcon size={12} />
-              </button>
-            )}
+            <SearchClear shown={search !== ""} onClear={() => onSearchChange("")} />
           </div>
 
           <LayoutGroup id="lib-kind-pills">
@@ -330,7 +386,7 @@ export function LibraryList({
 
           <Collapse open={checkedIds.length > 0}>
             <div className="lib-batch-bar">
-            <span className="lib-batch-count">{t("lib.selectedCount", { count: checkedIds.length })}</span>
+            <Rolling className="lib-batch-count" text={t("lib.selectedCount", { count: checkedIds.length })} at={checkedIds.length} />
             <div className="lib-batch-actions">
               <button
                 ref={batchMoveBtnRef}
@@ -347,90 +403,26 @@ export function LibraryList({
               <Popover
                 anchor={batchMoveBtnRef}
                 open={batchMoveOpen}
-                onClose={() => {
-                  setBatchMoveOpen(false);
-                  setBatchMoveNotebookId(null);
-                }}
+                onClose={() => setBatchMoveOpen(false)}
                 placement="bottom"
                 align="end"
                 className="menu-pop lib-slide-pop"
                 role="menu"
               >
-                <SlideSwap id={batchNotebook ? `sec:${batchNotebook.id}` : "nbs"} at={batchNotebook ? 1 : 0}>
-                  {batchNotebook ? (
-                    <div className="menu-list">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="menu-item lib-ver-back"
-                        onClick={() => setBatchMoveNotebookId(null)}
-                      >
-                        <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                        <span className="menu-item-label">{batchNotebook.name}</span>
-                      </button>
-                      <div className="lib-ctx-divider" />
-                      <div className="lib-ctx-sections">
-                        {batchNotebook.sections.map((sec) => (
-                          <button
-                            key={sec.id}
-                            type="button"
-                            role="menuitem"
-                            className="menu-item"
-                            onClick={() => {
-                              onMoveItems(checkedIds, sec.id, `${batchNotebook.name} / ${sec.name}`);
-                              setCheckedIds([]);
-                              setBatchMoveOpen(false);
-                              setBatchMoveNotebookId(null);
-                            }}
-                          >
-                            <span
-                              className="lib-sec-dot"
-                              style={{ background: sec.color || batchNotebook.color || "var(--accent)" }}
-                            />
-                            <span className="menu-item-label">{sec.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="menu-list">
-                      <div className="lib-ctx-sections">
-                        {notebooks.map((nb) => (
-                          <button
-                            key={nb.id}
-                            type="button"
-                            role="menuitem"
-                            className="menu-item"
-                            onClick={() => {
-                              if (nb.sections.length === 1) {
-                                const only = nb.sections[0];
-                                onMoveItems(
-                                  checkedIds,
-                                  only.id,
-                                  nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`,
-                                );
-                                setCheckedIds([]);
-                                setBatchMoveOpen(false);
-                                setBatchMoveNotebookId(null);
-                              } else {
-                                setBatchMoveNotebookId(nb.id);
-                              }
-                            }}
-                          >
-                            <NotebookGlyph icon={nb.icon} color={nb.color} size={13} />
-                            <span className="menu-item-label">{nb.name}</span>
-                            {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                <SlideSwap id={batchMoveNotebookId ?? "notebooks"} at={batchMoveNotebookId ? 1 : 0}>
+                  <LibraryMoveMenu
+                    tree={tree}
+                    notebookId={batchMoveNotebookId}
+                    onNotebook={setBatchMoveNotebookId}
+                    onPick={(sectionId, label) => moveItems(checkedIds, sectionId, label)}
+                  />
                 </SlideSwap>
               </Popover>
 
               <button
                 type="button"
                 className="btn ghost xs"
+                title={t("lib.deleteSelected", { count: checkedIds.length })}
                 aria-label={t("lib.deleteSelected", { count: checkedIds.length })}
                 onClick={() => setConfirmBatchDelete(checkedIds)}
               >
@@ -439,12 +431,14 @@ export function LibraryList({
               <button
                 type="button"
                 className="btn ghost xs"
+                title={t("lib.clearSelection")}
+                aria-label={t("lib.clearSelection")}
                 onClick={() => {
                   setCheckedIds([]);
                   setBatchMoveOpen(false);
                 }}
               >
-                {t("lib.clearSelection")}
+                <XIcon size={12} />
               </button>
             </div>
           </div>
@@ -456,106 +450,69 @@ export function LibraryList({
         ref={scrollRef}
         className="lib-list-scroll"
         onScroll={(e) => {
+          if (!useVirtual) return;
           const el = e.currentTarget;
           setScrollTop(el.scrollTop);
           if (el.clientHeight !== viewportH) setViewportH(el.clientHeight);
         }}
       >
         {isRecentMode ? (
-          recentCanvases.length === 0 ? (
-            <div className="lib-empty">{t("lib.emptyRecent")}</div>
-          ) : (
-            recentCanvases.map((entry) => (
-              <div key={`${entry.session_id}:${entry.canvas_id}`} className="lib-recent-card">
-                <div className="lib-recent-info">
-                  <div className="lib-recent-title">
-                    <span className="lib-kind-badge" style={{ marginRight: 6 }}>
-                      {entry.kind}
-                    </span>
-                    {entry.title}
+          <motion.div {...arrive} key="recent">
+            {recentCanvases.length === 0 && !loading && <motion.div {...arrive} className="lib-empty">{t("lib.emptyRecent")}</motion.div>}
+            <AnimatePresence initial={false}>
+              {recentCanvases.map((entry, idx) => (
+                <Fold key={`${entry.session_id}:${entry.canvas_id}`} far={idx >= NEAR}>
+                  <div className="lib-recent-card">
+                    <div className="lib-recent-info">
+                      <div className="lib-recent-title">
+                        <span className="lib-kind-badge">{entry.kind}</span>
+                        {entry.title}
+                      </div>
+                      <div className="lib-recent-sub">
+                        {entry.session_title || entry.session_id} · v{entry.latest_version} · {formatDate(entry.updated_at)}
+                      </div>
+                    </div>
+                    {entry.library_item_id ? (
+                      <button type="button" className="btn ghost sm" onClick={() => onOpenLibraryItem(entry.library_item_id!)}>
+                        {t("lib.openInLibrary")}
+                      </button>
+                    ) : (
+                      <button type="button" className="btn primary sm" onClick={() => onPromoteRecent(entry)}>
+                        {t("lib.promote")}
+                      </button>
+                    )}
                   </div>
-                  <div className="lib-recent-sub">
-                    {entry.session_title || entry.session_id} · v{entry.latest_version} · {formatDate(entry.updated_at)}
-                  </div>
-                </div>
-                {entry.library_item_id ? (
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    onClick={() => onOpenLibraryItem(entry.library_item_id!)}
-                  >
-                    {t("lib.openInLibrary")}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn primary sm"
-                    onClick={() => onPromoteRecent(entry)}
-                  >
-                    {t("lib.promote")}
-                  </button>
-                )}
-              </div>
-            ))
-          )
-        ) : ordered.length === 0 && !loading ? (
-          <div className="lib-empty">
-            <span>{t("lib.emptyList")}</span>
-            <button type="button" className="btn primary sm" onClick={onNewNote}>
-              <PlusIcon size={13} />
-              <span>{t("lib.newNote")}</span>
-            </button>
-          </div>
+                </Fold>
+              ))}
+            </AnimatePresence>
+          </motion.div>
         ) : (
-          <div style={useVirtual ? { position: "relative", height: ordered.length * ROW_HEIGHT } : undefined}>
-            <div style={useVirtual ? { transform: `translateY(${startIdx * ROW_HEIGHT}px)` } : undefined}>
-              {visible.map((item) => {
-                const active = item.id === selectedId;
-                const checked = checkedSet.has(item.id);
-                const excerpt = formatLibraryExcerpt(item.kind, item.excerpt);
-                const kindLabel = kindMetaLabel(item.kind);
-                const locationLabel =
-                  scopeMode === "section"
-                    ? null
-                    : scopeMode === "notebook"
-                      ? item.section_name
-                      : `${item.notebook_name} / ${item.section_name}`;
-                const metaParts: string[] = [];
-                if (kindLabel) metaParts.push(kindLabel);
-                if (locationLabel) metaParts.push(locationLabel);
-                if (item.current_version > 1) metaParts.push(`v${item.current_version}`);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    draggable
-                    aria-current={active ? "page" : undefined}
-                    className={`lib-item-row ${active ? "active" : ""} ${checked ? "multi-selected" : ""} ${item.parent_id ? "subpage" : ""}`}
-                    style={useVirtual ? { height: ROW_HEIGHT - 2 } : undefined}
-                    onClick={(e) => handleRowClick(e, item)}
-                    onContextMenu={(e) => handleRowContextMenu(e, item)}
-                    onDragStart={(e) => handleDragStart(e, item)}
-                  >
-                    <div className="lib-item-top">
-                      {item.pinned && <PinIcon size={11} />}
-                      <span className="lib-item-title">{item.title}</span>
-                    </div>
-                    {excerpt && <div className="lib-item-excerpt">{excerpt}</div>}
-                    <div className="lib-item-meta">
-                      <span className="lib-item-meta-left">
-                        {metaParts.map((part, idx) => (
-                          <span key={idx} className={idx === 0 && kindLabel ? "lib-item-kind" : "lib-item-loc"}>
-                            {idx > 0 && <span className="lib-meta-sep">·</span>}
-                            {part}
-                          </span>
-                        ))}
-                      </span>
-                      <span className="lib-item-date">{formatDate(item.updated_at)}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+          <motion.div {...arrive} key={listKey}>
+            {ordered.length === 0 && !loading && (
+              <motion.div {...arrive} className="lib-empty">
+                <span>{t("lib.emptyList")}</span>
+                <button type="button" className="btn primary sm" onClick={onNewNote}>
+                  <PlusIcon size={13} />
+                  <span>{t("lib.newNote")}</span>
+                </button>
+              </motion.div>
+            )}
+            {useVirtual ? (
+              <div style={{ position: "relative", height: ordered.length * ROW_HEIGHT }}>
+                <div style={{ transform: `translateY(${startIdx * ROW_HEIGHT}px)` }}>{visible.map(row)}</div>
+              </div>
+            ) : (
+              <AnimatePresence initial={false}>
+                {ordered.map((item, idx) => (
+                  <Fold key={item.id} far={idx >= NEAR}>
+                    {/* A saved note goes to the top: it travels there, and the others make room. */}
+                    <motion.div layout="position" layoutDependency={order} transition={glide}>
+                      {row(item)}
+                    </motion.div>
+                  </Fold>
+                ))}
+              </AnimatePresence>
+            )}
             {hasMore && !search.trim() && (
               <button
                 type="button"
@@ -566,7 +523,7 @@ export function LibraryList({
                 {t("lib.loadMore")}
               </button>
             )}
-          </div>
+          </motion.div>
         )}
       </div>
       </div>
@@ -588,16 +545,17 @@ export function LibraryList({
               onPointerDown={(e) => e.stopPropagation()}
               onContextMenu={(e) => e.preventDefault()}
             >
-              <SlideSwap id={ctxSlideId} at={ctxSlideAt}>
+              <SlideSwap
+                id={`${ctxMenu.page}:${ctxMenu.notebookId ?? ""}`}
+                at={ctxMenu.page === "main" ? 0 : ctxMenu.notebookId ? 2 : 1}
+              >
                 {ctxMenu.page === "main" ? (
                   <div className="menu-list">
                     <button
                       type="button"
                       role="menuitem"
                       className="menu-item"
-                      onClick={() =>
-                        setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))
-                      }
+                      onClick={() => setCtxMenu((prev) => prev && { ...prev, page: "move" })}
                     >
                       <span className="menu-item-icon"><FolderIcon size={14} /></span>
                       <span className="menu-item-label">
@@ -625,91 +583,14 @@ export function LibraryList({
                       </span>
                     </button>
                   </div>
-                ) : ctxMenu.page === "notebooks" ? (
-                  <div className="menu-list">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item lib-ver-back"
-                      onClick={() =>
-                        setCtxMenu((prev) => (prev ? { ...prev, page: "main", notebookId: undefined } : null))
-                      }
-                    >
-                      <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                      <span className="menu-item-label">{t("lib.moveTo")}</span>
-                    </button>
-                    <div className="lib-ctx-divider" />
-                    <div className="lib-ctx-sections">
-                      {notebooks.map((nb) => (
-                        <button
-                          key={nb.id}
-                          type="button"
-                          role="menuitem"
-                          className="menu-item"
-                          onClick={() => {
-                            if (nb.sections.length === 1) {
-                              const only = nb.sections[0];
-                              onMoveItems(
-                                ctxMenu.targetIds,
-                                only.id,
-                                nb.is_inbox ? nb.name : `${nb.name} / ${only.name}`,
-                              );
-                              setCheckedIds([]);
-                              setCtxMenu(null);
-                            } else {
-                              setCtxMenu((prev) =>
-                                prev ? { ...prev, page: "sections", notebookId: nb.id } : null,
-                              );
-                            }
-                          }}
-                        >
-                          <span className="lib-sec-dot" style={{ background: nb.color || "var(--accent)" }} />
-                          <span className="menu-item-label">{nb.name}</span>
-                          {nb.sections.length > 1 && <ChevronRightIcon size={13} />}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 ) : (
-                  <div className="menu-list">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item lib-ver-back"
-                      onClick={() =>
-                        setCtxMenu((prev) => (prev ? { ...prev, page: "notebooks", notebookId: undefined } : null))
-                      }
-                    >
-                      <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
-                      <span className="menu-item-label">{ctxNotebook?.name ?? t("lib.notebooks")}</span>
-                    </button>
-                    <div className="lib-ctx-divider" />
-                    <div className="lib-ctx-sections">
-                      {(ctxNotebook?.sections ?? []).map((sec) => (
-                        <button
-                          key={sec.id}
-                          type="button"
-                          role="menuitem"
-                          className="menu-item"
-                          onClick={() => {
-                            onMoveItems(
-                              ctxMenu.targetIds,
-                              sec.id,
-                              `${ctxNotebook?.name ?? ""} / ${sec.name}`,
-                            );
-                            setCheckedIds([]);
-                            setCtxMenu(null);
-                          }}
-                        >
-                          <span
-                            className="lib-sec-dot"
-                            style={{ background: sec.color || ctxNotebook?.color || "var(--accent)" }}
-                          />
-                          <span className="menu-item-label">{sec.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  <LibraryMoveMenu
+                    tree={tree}
+                    notebookId={ctxMenu.notebookId}
+                    onNotebook={(notebookId) => setCtxMenu((prev) => prev && { ...prev, notebookId })}
+                    onBack={() => setCtxMenu((prev) => prev && { ...prev, page: "main" })}
+                    onPick={(sectionId, label) => moveItems(ctxMenu.targetIds, sectionId, label)}
+                  />
                 )}
               </SlideSwap>
             </motion.div>

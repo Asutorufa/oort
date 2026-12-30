@@ -38,6 +38,15 @@ test("parseSaveLibraryToolResult parses created and updated outputs", () => {
   assert.equal(parseSaveLibraryToolResult("Error: item not found"), null);
 });
 
+test("parseSaveLibraryToolResult copes with quotes, parentheses and commas in names", () => {
+  assert.deepEqual(
+    parseSaveLibraryToolResult(
+      'Created Library item "The "big" plan (draft)" (id=lib_1, kind=markdown, path=Work (2026), Q1 / A, B (old), version=v3).',
+    ),
+    { id: "lib_1", title: 'The "big" plan (draft)', kind: "markdown", version: 3, updated: false },
+  );
+});
+
 test("collectLibrarySaveEvents merges raw history and live steps while skipping errored calls", () => {
   const events = collectLibrarySaveEvents(
     [

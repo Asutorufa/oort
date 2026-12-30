@@ -418,24 +418,17 @@ export const presets = {
 
 export {
   library,
-  LIBRARY_CHANGED,
   notifyLibraryChanged,
+  onLibraryChanged,
   invalidateLibraryCache,
   getCachedLibraryItem,
 } from "./library";
 export type {
   LibraryKind,
-  LibraryNotebook,
   LibrarySection,
-  LibraryNotebookNode,
   LibraryTree,
   LibraryItemSummary,
   LibraryItemDetail,
   LibraryVersionMeta,
-  LibraryVersionDetail,
-  LibrarySearchHit,
-  LibraryItemPage,
   RecentCanvasEntry,
-  LibraryPatch,
-  LibraryListParams,
 } from "./library";

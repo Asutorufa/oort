@@ -1,55 +1,67 @@
+import { motion } from "motion/react";
 import { useState } from "react";
 import { XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { popover } from "../../lib/motion";
 import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 
 interface Props {
-  selection: string;
-  lineRange?: { startLine?: number; endLine?: number };
-  onSubmit: (note: string) => Promise<void>;
+  title: string;
+  /** What the note is about, in the head; the title when left out. */
+  target?: string;
+  /** Hint of the head: the whole of what was picked. */
+  hint?: string;
+  quote?: string;
+  snippet?: string;
+  placeholder: string;
+  /** False keeps the note open: it could not be sent. */
+  onSubmit: (note: string) => Promise<boolean | void>;
   onClose: () => void;
 }
 
-/** Inline suggest-edit popover reusing Canvas's `.canvas-annotate-popover` design. */
-export function LibrarySuggestPopover({ selection, lineRange, onSubmit, onClose }: Props) {
+/** A note to the agent about one element or passage; rises from the bottom of its stage. Goes in an `AnimatePresence`. */
+export function AnnotatePopover({ title, target, hint, quote, snippet, placeholder, onSubmit, onClose }: Props) {
   const t = useT();
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
-  const rangeTag = lineRange?.startLine
-    ? lineRange.endLine && lineRange.endLine !== lineRange.startLine
-      ? `L${lineRange.startLine}-L${lineRange.endLine}`
-      : `L${lineRange.startLine}`
-    : null;
 
   const send = async () => {
     if (!note.trim() || sending) return;
     setSending(true);
     try {
-      await onSubmit(note);
-      onClose();
+      if ((await onSubmit(note)) !== false) onClose();
     } finally {
       setSending(false);
     }
   };
 
   return (
-    <div className="canvas-annotate-popover" role="dialog" aria-label={t("canvas.suggestTitle")}>
+    <motion.div
+      className="canvas-annotate-popover"
+      role="dialog"
+      aria-label={title}
+      variants={popover("bottom")}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
+    >
       <div className="canvas-annotate-head">
-        <span className="canvas-annotate-target" title={selection}>
-          {rangeTag ? `${t("canvas.suggestTitle")} · ${rangeTag}` : t("canvas.suggestTitle")}
+        <span className="canvas-annotate-target" title={hint}>
+          {target ?? title}
         </span>
         <button type="button" className="insp-icon" aria-label={t("common.close")} onClick={onClose}>
           <XIcon size={13} />
         </button>
       </div>
-      <blockquote className="canvas-annotate-quote">{selection}</blockquote>
+      {quote && <blockquote className="canvas-annotate-quote">{quote}</blockquote>}
+      {snippet && <code className="canvas-annotate-snippet">{snippet}</code>}
       <textarea
         autoFocus
         {...NO_AUTOFILL_PROPS}
         className="canvas-annotate-input"
         rows={2}
         value={note}
-        placeholder={t("canvas.suggestPlaceholder")}
+        placeholder={placeholder}
         disabled={sending}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
@@ -64,15 +76,10 @@ export function LibrarySuggestPopover({ selection, lineRange, onSubmit, onClose 
         <button type="button" className="btn ghost small" onClick={onClose}>
           {t("common.cancel")}
         </button>
-        <button
-          type="button"
-          className="btn primary small"
-          disabled={sending || !note.trim()}
-          onClick={() => void send()}
-        >
+        <button type="button" className="btn primary small" disabled={sending || !note.trim()} onClick={() => void send()}>
           {t("canvas.annotateSend")}
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 }

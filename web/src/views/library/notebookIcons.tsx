@@ -31,7 +31,7 @@ export const LIBRARY_COLORS = [
   "#52525b", // graphite
 ] as const;
 
-export interface NotebookIconOption {
+interface NotebookIconOption {
   id: string;
   label: string;
 }
@@ -57,6 +57,8 @@ export const NOTEBOOK_ICONS: NotebookIconOption[] = [
 
 function renderPresetIcon(id: string, size: number): ReactNode {
   switch (id) {
+    // The built-in notebook's, not one to pick.
+    case "inbox":
     case "folder":
       return <FolderIcon size={size} />;
     case "layers":

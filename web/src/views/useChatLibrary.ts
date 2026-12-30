@@ -4,8 +4,8 @@ import {
   getCachedLibraryItem,
   invalidateLibraryCache,
   library,
-  LIBRARY_CHANGED,
   notifyLibraryChanged,
+  onLibraryChanged,
   type LibraryItemDetail,
   type LibraryTree,
 } from "../api";
@@ -52,7 +52,8 @@ export function useChatLibrary({
   const [libraryScrollTarget, setLibraryScrollTarget] = useState<LibraryScrollTarget | null>(null);
   const loadSeqRef = useRef(0);
   const pushedHistoryRef = useRef(false);
-  const seededSaveCallsRef = useRef(false);
+  /** Where this chat stood when it was opened: only saves after that are news. */
+  const sinceSeqRef = useRef<number | null>(null);
   const seenSaveCallsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -188,12 +189,11 @@ export function useChatLibrary({
         const updated = await library.updateItem(itemId, { section_id: sectionId });
         setLibraryItem((prev) => (prev && prev.id === updated.id ? updated : prev));
         toast(t("lib.movedToast", { count: 1, section: sectionLabel }));
-        ensureTree();
       } catch (e) {
         toast(errorText(e), "error");
       }
     },
-    [ensureTree, t, toast],
+    [t, toast],
   );
 
   // Auto-open when arriving from Library's "Edit in chat" button.
@@ -204,18 +204,22 @@ export function useChatLibrary({
     }
   }, [id, openLibraryItem]);
 
-  // Reset per-session tool tracking when switching chats.
-  useEffect(() => {
-    seededSaveCallsRef.current = false;
-    seenSaveCallsRef.current = new Set();
-  }, [id]);
-
-  // Auto-refresh (and auto-open on desktop/tablet) when the agent finishes `save_library_item`.
+  // Auto-refresh (and auto-open on desktop/tablet) when the agent finishes `save_library_item`. The
+  // view is keyed by the chat, so what is remembered here is about this one alone.
   useEffect(() => {
     if (!detail) return;
-    const events = collectLibrarySaveEvents(detail.raw, steps, finishedTools);
-    if (!seededSaveCallsRef.current) {
-      seededSaveCallsRef.current = true;
+    const { raw } = detail;
+    const seeding = sinceSeqRef.current === null;
+    if (sinceSeqRef.current === null) {
+      // From the last reply on: a call in there may still be running. Older messages may load later.
+      let i = raw.length - 1;
+      while (i > 0 && raw[i].role !== "assistant") i--;
+      sinceSeqRef.current = raw[i]?.seq ?? 0;
+    }
+    let from = raw.length;
+    while (from > 0 && raw[from - 1].seq >= sinceSeqRef.current) from--;
+    const events = collectLibrarySaveEvents(raw.slice(from), steps, finishedTools);
+    if (seeding) {
       for (const ev of events) seenSaveCallsRef.current.add(ev.callId);
       return;
     }
@@ -239,12 +243,14 @@ export function useChatLibrary({
   // Keep open item fresh if modified elsewhere (e.g. another tab or save).
   useEffect(() => {
     if (!libraryOpen || !libraryItemId) return;
-    const onChanged = () => {
-      void fetchItem(libraryItemId);
-    };
-    window.addEventListener(LIBRARY_CHANGED, onChanged);
-    return () => window.removeEventListener(LIBRARY_CHANGED, onChanged);
-  }, [libraryOpen, libraryItemId, fetchItem]);
+    return onLibraryChanged((change) => {
+      if (change.tree) ensureTree();
+      // What was saved from here is in the cache already.
+      const cached = getCachedLibraryItem(libraryItemId);
+      if (cached) setLibraryItem(cached);
+      else void fetchItem(libraryItemId);
+    });
+  }, [libraryOpen, libraryItemId, fetchItem, ensureTree]);
 
   return {
     libraryOpen,

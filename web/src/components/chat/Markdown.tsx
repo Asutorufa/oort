@@ -1,5 +1,5 @@
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
@@ -300,6 +300,8 @@ const components = {
   ),
 };
 
+/** Links to Library items have a scheme of their own, which the default takes out like any it does not know. */
+const urlTransform: UrlTransform = (url, key) => (key === "href" && parseLibraryHref(url) ? url : defaultUrlTransform(url));
 const REMARK_PLUGINS: ComponentProps<typeof ReactMarkdown>["remarkPlugins"] = [
   remarkGfm,
   [remarkMath, { singleDollarTextMath: false }],
@@ -316,7 +318,7 @@ export default memo(function Markdown({ text, streaming = false }: { text: strin
   return (
     <StreamingCtx.Provider value={ctxValue}>
       <div className="markdown">
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} urlTransform={urlTransform} components={components}>
           {prepareMath(text)}
         </ReactMarkdown>
       </div>

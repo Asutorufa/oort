@@ -1,7 +1,7 @@
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useState, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { errorText, library, type LibraryTree } from "../../api";
+import { errorText, library, type LibrarySection, type LibraryTree } from "../../api";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -18,10 +18,10 @@ import {
 } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
-import { Collapse, SlideSwap } from "../../components/ui";
+import { Collapse, Fold, Rolling, SlideSwap } from "../../components/ui";
 import { useContextMenu } from "../../components/workspace/workbench/useContextMenu";
 import { useT } from "../../i18n";
-import { glide, grow, unfold } from "../../lib/motion";
+import { glide, grow, snappy, unfold } from "../../lib/motion";
 import { useScopeLook } from "../../theme/ThemeProvider";
 import { LIBRARY_COLORS, NOTEBOOK_ICONS, NotebookGlyph } from "./notebookIcons";
 
@@ -45,12 +45,90 @@ interface Props {
   tree: LibraryTree | null;
   scope: LibraryScope;
   onSelectScope: (scope: LibraryScope, trigger?: HTMLElement | null) => void;
-  onReloadTree: () => void;
   onDropItems: (itemIds: string[], sectionId: string, sectionLabel: string) => void;
   onCloseMobile?: () => void;
 }
 
-export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectScope, onReloadTree, onDropItems, onCloseMobile }: Props) {
+/** The name of a new or renamed notebook or section: Enter or leaving it takes the name, Esc does not. */
+function NameField({ initial = "", placeholder, onDone }: { initial?: string; placeholder?: string; onDone: (name: string | null) => void }) {
+  const [value, setValue] = useState(initial);
+  // The field also loses the focus as it closes.
+  const done = useRef(false);
+  const finish = (name: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(name);
+  };
+  return (
+    <div className="lib-inline-create">
+      <input
+        autoFocus
+        value={value}
+        placeholder={placeholder}
+        // Opened again while it was still closing.
+        onFocus={() => {
+          done.current = false;
+        }}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          // Enter also picks the candidate of an input method.
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") finish(value.trim() || null);
+          if (e.key === "Escape") finish(null);
+        }}
+        onBlur={() => finish(value.trim() || null)}
+      />
+    </div>
+  );
+}
+
+/** Any color. The picker reports every step of a drag; only where it comes to rest is saved. */
+function CustomColor({ color, custom, onPick }: { color: string; custom: boolean; onPick: (color: string) => void }) {
+  const t = useT();
+  const [draft, setDraft] = useState<string | null>(null);
+  const pick = useRef(onPick);
+  pick.current = onPick;
+  useEffect(() => {
+    if (draft === null) return;
+    const timer = window.setTimeout(() => {
+      pick.current(draft);
+      setDraft(null);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+  const shown = draft ?? color;
+  const selected = custom || draft !== null;
+  return (
+    <label
+      className={`lib-swatch-btn lib-swatch-custom ${selected ? "selected" : ""}`}
+      style={selected ? { background: shown } : undefined}
+      title={t("lib.customColor")}
+    >
+      <PaletteIcon size={11} />
+      <input
+        type="color"
+        value={/^#[0-9a-fA-F]{6}$/.test(shown) ? shown : "#6366f1"}
+        aria-label={t("lib.customColor")}
+        onChange={(e) => setDraft(e.target.value)}
+      />
+    </label>
+  );
+}
+
+const Tick = ({ on }: { on: boolean }) => (
+  <AnimatePresence initial={false}>
+    {on && (
+      <motion.span className="lib-swatch-tick" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={snappy}>
+        <CheckIcon size={11} />
+      </motion.span>
+    )}
+  </AnimatePresence>
+);
+const Highlight = () => <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />;
+/** Rolls when it changes; empty until the tree is loaded. */
+const Count = ({ n }: { n?: number }) => n !== undefined && <Rolling className="lib-nav-count" text={String(n)} at={n} />;
+
+export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectScope, onDropItems, onCloseMobile }: Props) {
   const t = useT();
   const toast = useToast();
   const reduced = useReducedMotion();
@@ -58,11 +136,9 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [dragOverSec, setDragOverSec] = useState<string | null>(null);
   const [creatingNb, setCreatingNb] = useState(false);
-  const [newNbName, setNewNbName] = useState("");
   const [creatingSecFor, setCreatingSecFor] = useState<string | null>(null);
-  const [newSecName, setNewSecName] = useState("");
   const [renaming, setRenaming] = useState<
-    { kind: "notebook" | "section"; id: string; value: string } | null
+    { kind: "notebook" | "section"; id: string } | null
   >(null);
   const [confirmDelete, setConfirmDelete] = useState<
     { kind: "notebook"; id: string; name: string } | { kind: "section"; id: string; name: string } | null
@@ -72,82 +148,39 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
   const isExpanded = (id: string) => expanded[id] !== false;
   const toggleExpanded = (id: string) => setExpanded((prev) => ({ ...prev, [id]: !isExpanded(id) }));
 
-  const pickScope = (next: LibraryScope, trigger?: HTMLElement | null) => {
-    onSelectScope(next, trigger ?? null);
+  const attempt = async (act: () => Promise<unknown>) => {
+    try {
+      await act();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   };
 
-  const handleCreateNotebook = async () => {
-    if (!creatingNb) return;
-    const name = newNbName.trim();
+  const handleCreateNotebook = (name: string | null) => {
     setCreatingNb(false);
     if (!name) return;
-    try {
+    void attempt(async () => {
       const color = LIBRARY_COLORS[(tree?.notebooks.length ?? 0) % LIBRARY_COLORS.length];
-      const created = await library.createNotebook({ name, color });
-      setNewNbName("");
-      onReloadTree();
-      const firstSec = created.sections[0];
-      if (firstSec) {
-        pickScope({ mode: "section", notebookId: created.id, sectionId: firstSec.id });
-      } else {
-        pickScope({ mode: "notebook", notebookId: created.id });
-      }
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+      const { id, sections } = await library.createNotebook({ name, color });
+      onSelectScope(sections[0] ? { mode: "section", notebookId: id, sectionId: sections[0].id } : { mode: "notebook", notebookId: id });
+    });
   };
 
-  const handleCreateSection = async (notebookId: string, existingCount: number) => {
-    if (creatingSecFor !== notebookId) return;
-    const name = newSecName.trim();
+  const handleCreateSection = (notebookId: string, existing: LibrarySection[], name: string | null) => {
     setCreatingSecFor(null);
     if (!name) return;
-    try {
-      const color = LIBRARY_COLORS[existingCount % LIBRARY_COLORS.length];
+    void attempt(async () => {
+      const color = LIBRARY_COLORS[existing.length % LIBRARY_COLORS.length];
       const created = await library.createSection({ notebook_id: notebookId, name, color });
-      setNewSecName("");
-      setExpanded((prev) => ({ ...prev, [notebookId]: true }));
-      onReloadTree();
-      pickScope({ mode: "section", notebookId, sectionId: created.id });
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+      onSelectScope({ mode: "section", notebookId, sectionId: created.id });
+    });
   };
 
-  const handleRenameSubmit = async () => {
-    if (!renaming) return;
-    const { kind, id, value } = renaming;
+  const handleRename = (before: string, name: string | null) => {
     setRenaming(null);
-    const trimmed = value.trim();
-    if (!trimmed) return;
-    try {
-      if (kind === "notebook") {
-        await library.updateNotebook(id, { name: trimmed });
-      } else {
-        await library.updateSection(id, { name: trimmed });
-      }
-      onReloadTree();
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
-
-  const handleUpdateNotebookStyle = async (id: string, patch: { color?: string; icon?: string }) => {
-    try {
-      await library.updateNotebook(id, patch);
-      onReloadTree();
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
-
-  const handleUpdateSectionColor = async (id: string, color: string) => {
-    try {
-      await library.updateSection(id, { color });
-      onReloadTree();
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+    if (!renaming || !name || name === before) return;
+    const { kind, id } = renaming;
+    void attempt(() => (kind === "notebook" ? library.updateNotebook(id, { name }) : library.updateSection(id, { name })));
   };
 
   const handleConfirmDelete = async () => {
@@ -167,7 +200,6 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
           onSelectScope({ mode: "all" });
         }
       }
-      onReloadTree();
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -223,8 +255,27 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
     ctxMenu?.kind === "notebook"
       ? (ctxNotebook?.color || "")
       : (ctxSection?.color || ctxNotebook?.color || "");
+  const setColor = (color: string) => {
+    if (ctxMenu?.kind === "notebook") void attempt(() => library.updateNotebook(ctxMenu.notebookId, { color }));
+    else if (ctxMenu) void attempt(() => library.updateSection(ctxMenu.sectionId, { color }));
+  };
   const activeIcon = ctxMenu?.kind === "notebook" ? (ctxNotebook?.icon?.trim() ?? "") : "";
   const isPresetColor = LIBRARY_COLORS.some((c) => c.toLowerCase() === activeColor.toLowerCase());
+
+  const view = (mode: "all" | "pinned" | "inbox" | "recent", icon: ReactNode, label: string, count: number | undefined, extra = {}, className = "") => (
+    <button
+      type="button"
+      className={`lib-nav-btn ${scope.mode === mode ? "active" : ""} ${className}`}
+      aria-current={scope.mode === mode ? "page" : undefined}
+      onClick={(e) => onSelectScope({ mode }, e.currentTarget)}
+      {...extra}
+    >
+      {scope.mode === mode && <Highlight />}
+      {icon}
+      <span className="lib-nav-btn-label">{label}</span>
+      <Count n={count} />
+    </button>
+  );
 
   return (
     <aside ref={navRef} className="lib-nav" aria-label={t("lib.title")} inert={collapsed || undefined}>
@@ -246,54 +297,17 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
       <LayoutGroup id="lib-nav">
         <div className="lib-nav-scroll">
           <div className="lib-nav-group">
-            <button
-              type="button"
-              className={`lib-nav-btn ${scope.mode === "all" ? "active" : ""}`}
-              aria-current={scope.mode === "all" ? "page" : undefined}
-              onClick={(e) => pickScope({ mode: "all" }, e.currentTarget)}
-            >
-              {scope.mode === "all" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
-              <LayersIcon size={14} />
-              <span className="lib-nav-btn-label">{t("lib.view.all")}</span>
-              <span className="lib-nav-count">{tree?.total_items ?? 0}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`lib-nav-btn ${scope.mode === "pinned" ? "active" : ""}`}
-              aria-current={scope.mode === "pinned" ? "page" : undefined}
-              onClick={(e) => pickScope({ mode: "pinned" }, e.currentTarget)}
-            >
-              {scope.mode === "pinned" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
-              <PinIcon size={14} />
-              <span className="lib-nav-btn-label">{t("lib.view.pinned")}</span>
-              <span className="lib-nav-count">{tree?.pinned_items ?? 0}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`lib-nav-btn ${scope.mode === "inbox" ? "active" : ""} ${dragOverSec === inboxSectionId ? "drop-target" : ""}`}
-              aria-current={scope.mode === "inbox" ? "page" : undefined}
-              onClick={(e) => pickScope({ mode: "inbox" }, e.currentTarget)}
-              {...dropHandlers(inboxSectionId, t("lib.view.inbox"))}
-            >
-              {scope.mode === "inbox" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
-              <FolderIcon size={14} />
-              <span className="lib-nav-btn-label">{t("lib.view.inbox")}</span>
-              <span className="lib-nav-count">{inboxNb?.item_count ?? 0}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`lib-nav-btn ${scope.mode === "recent" ? "active" : ""}`}
-              aria-current={scope.mode === "recent" ? "page" : undefined}
-              onClick={(e) => pickScope({ mode: "recent" }, e.currentTarget)}
-            >
-              {scope.mode === "recent" && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
-              <LayersIcon size={14} />
-              <span className="lib-nav-btn-label">{t("lib.view.recentCanvases")}</span>
-              <span className="lib-nav-count">{tree?.recent_canvases_count ?? 0}</span>
-            </button>
+            {view("all", <LayersIcon size={14} />, t("lib.view.all"), tree?.total_items)}
+            {view("pinned", <PinIcon size={14} />, t("lib.view.pinned"), tree?.pinned_items)}
+            {view(
+              "inbox",
+              <FolderIcon size={14} />,
+              t("lib.view.inbox"),
+              inboxNb?.item_count,
+              dropHandlers(inboxSectionId, t("lib.view.inbox")),
+              dragOverSec === inboxSectionId ? "drop-target" : "",
+            )}
+            {view("recent", <LayersIcon size={14} />, t("lib.view.recentCanvases"), tree?.recent_canvases_count)}
           </div>
 
           <div className="lib-nav-heading">
@@ -303,174 +317,136 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
               className="lib-row-act"
               title={t("lib.newNotebook")}
               aria-label={t("lib.newNotebook")}
-              onClick={() => {
-                setCreatingNb(true);
-                setNewNbName("");
-              }}
+              onClick={() => setCreatingNb(true)}
             >
               <PlusIcon size={13} />
             </button>
           </div>
 
           <Collapse open={creatingNb}>
-            <div className="lib-inline-create">
-              <input
-                autoFocus={creatingNb}
-                value={newNbName}
-                placeholder={t("lib.notebookPlaceholder")}
-                onChange={(e) => setNewNbName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleCreateNotebook();
-                  if (e.key === "Escape") setCreatingNb(false);
-                }}
-                onBlur={() => void handleCreateNotebook()}
-              />
-            </div>
+            <NameField placeholder={t("lib.notebookPlaceholder")} onDone={handleCreateNotebook} />
           </Collapse>
 
           <div className="lib-nav-group">
-            {userNotebooks.map((nb) => {
-              const open = isExpanded(nb.id);
-              const nbActive = scope.mode === "notebook" && scope.notebookId === nb.id;
-              const isCtxTarget = ctxMenu?.kind === "notebook" && ctxMenu.notebookId === nb.id;
-              const defaultSec = nb.sections[0];
-              const isRenamingNb = renaming?.kind === "notebook" && renaming.id === nb.id;
-              return (
-                <div key={nb.id} className="lib-nb-block">
-                  {isRenamingNb ? (
-                    <div className="lib-inline-create">
-                      <input
-                        autoFocus
-                        value={renaming.value}
-                        onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void handleRenameSubmit();
-                          if (e.key === "Escape") setRenaming(null);
-                        }}
-                        onBlur={() => void handleRenameSubmit()}
-                      />
-                    </div>
-                  ) : (
-                    <div className="lib-nb-row">
-                      <button
-                        type="button"
-                        className={`lib-nav-btn ${nbActive ? "active" : ""} ${isCtxTarget ? "ctx-target" : ""} ${dragOverSec === `nb:${nb.id}` ? "drop-target" : ""}`}
-                        aria-expanded={open}
-                        aria-current={nbActive ? "page" : undefined}
-                        onClick={() => toggleExpanded(nb.id)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          openNotebookMenu(e.clientX, e.clientY, nb.id);
-                        }}
-                        {...(defaultSec
-                          ? dropHandlers(defaultSec.id, `${nb.name} / ${defaultSec.name}`, `nb:${nb.id}`)
-                          : {})}
-                      >
-                        {nbActive && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
-                        <motion.span
-                          className="lib-nb-chev"
-                          aria-hidden="true"
-                          initial={false}
-                          animate={{ rotate: open ? 90 : 0 }}
-                          transition={unfold}
-                        >
-                          <ChevronRightIcon size={12} />
-                        </motion.span>
-                        <NotebookGlyph icon={nb.icon} color={nb.color} size={13} />
-                        <span className="lib-nav-btn-label">{nb.name}</span>
-                        <span className="lib-nav-count">{nb.item_count}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="lib-row-act lib-touch-more"
-                        aria-label={t("lib.more")}
-                        onClick={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          openNotebookMenu(r.right, r.bottom + 4, nb.id);
-                        }}
-                      >
-                        <MoreIcon size={13} />
-                      </button>
-                    </div>
-                  )}
-
-                  <Collapse open={open}>
-                    <div className="lib-sec-list">
-                      {nb.sections.map((sec) => {
-                        const secActive = scope.mode === "section" && scope.sectionId === sec.id;
-                        const isSecCtxTarget = ctxMenu?.kind === "section" && ctxMenu.sectionId === sec.id;
-                        const isRenamingSec = renaming?.kind === "section" && renaming.id === sec.id;
-                        if (isRenamingSec) {
-                          return (
-                            <div key={sec.id} className="lib-inline-create">
-                              <input
-                                autoFocus
-                                value={renaming.value}
-                                onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") void handleRenameSubmit();
-                                  if (e.key === "Escape") setRenaming(null);
-                                }}
-                                onBlur={() => void handleRenameSubmit()}
-                              />
-                            </div>
-                          );
-                        }
-                        return (
-                          <div key={sec.id} className="lib-sec-row">
-                            <button
-                              type="button"
-                              className={`lib-nav-btn ${secActive ? "active" : ""} ${isSecCtxTarget ? "ctx-target" : ""} ${dragOverSec === sec.id ? "drop-target" : ""}`}
-                              aria-current={secActive ? "page" : undefined}
-                              onClick={(e) => pickScope({ mode: "section", notebookId: nb.id, sectionId: sec.id }, e.currentTarget)}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                openSectionMenu(e.clientX, e.clientY, nb.id, sec.id);
-                              }}
-                              {...dropHandlers(sec.id, `${nb.name} / ${sec.name}`)}
-                            >
-                              {secActive && <motion.span layoutId="lib-nav-active" className="lib-nav-highlight" transition={glide} />}
-                              <span
-                                className="lib-sec-dot"
-                                style={{ background: sec.color || nb.color || "var(--accent)" }}
-                              />
-                              <span className="lib-nav-btn-label">{sec.name}</span>
-                              <span className="lib-nav-count">{sec.item_count}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="lib-row-act lib-touch-more"
-                              aria-label={t("lib.more")}
-                              onClick={(e) => {
-                                const r = e.currentTarget.getBoundingClientRect();
-                                openSectionMenu(r.right, r.bottom + 4, nb.id, sec.id);
-                              }}
-                            >
-                              <MoreIcon size={13} />
-                            </button>
-                          </div>
-                        );
-                      })}
-                      <Collapse open={creatingSecFor === nb.id}>
-                        <div className="lib-inline-create">
-                          <input
-                            autoFocus={creatingSecFor === nb.id}
-                            value={newSecName}
-                            placeholder={t("lib.sectionPlaceholder")}
-                            onChange={(e) => setNewSecName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") void handleCreateSection(nb.id, nb.sections.length);
-                              if (e.key === "Escape") setCreatingSecFor(null);
+            {/* The first notebooks are simply there; only later ones fold in. */}
+            <AnimatePresence key={tree ? "tree" : "none"} initial={false}>
+              {userNotebooks.map((nb) => {
+                const open = isExpanded(nb.id);
+                const nbActive = scope.mode === "notebook" && scope.notebookId === nb.id;
+                const isCtxTarget = ctxMenu?.kind === "notebook" && ctxMenu.notebookId === nb.id;
+                const defaultSec = nb.sections[0];
+                const isRenamingNb = renaming?.kind === "notebook" && renaming.id === nb.id;
+                return (
+                  <Fold key={nb.id}>
+                    <div className="lib-nb-block">
+                      {isRenamingNb ? (
+                        <NameField initial={nb.name} onDone={(name) => handleRename(nb.name, name)} />
+                      ) : (
+                        <div className="lib-nb-row">
+                          <button
+                            type="button"
+                            className={`lib-nav-btn ${nbActive ? "active" : ""} ${isCtxTarget ? "ctx-target" : ""} ${dragOverSec === `nb:${nb.id}` ? "drop-target" : ""}`}
+                            aria-expanded={open}
+                            aria-current={nbActive ? "page" : undefined}
+                            onClick={() => toggleExpanded(nb.id)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              openNotebookMenu(e.clientX, e.clientY, nb.id);
                             }}
-                            onBlur={() => void handleCreateSection(nb.id, nb.sections.length)}
-                          />
+                            {...(defaultSec
+                              ? dropHandlers(defaultSec.id, `${nb.name} / ${defaultSec.name}`, `nb:${nb.id}`)
+                              : {})}
+                          >
+                            {nbActive && <Highlight />}
+                            <motion.span
+                              className="lib-nb-chev"
+                              aria-hidden="true"
+                              initial={false}
+                              animate={{ rotate: open ? 90 : 0 }}
+                              transition={unfold}
+                            >
+                              <ChevronRightIcon size={12} />
+                            </motion.span>
+                            <NotebookGlyph icon={nb.icon} color={nb.color} size={13} />
+                            <span className="lib-nav-btn-label">{nb.name}</span>
+                            <Count n={nb.item_count} />
+                          </button>
+                          <button
+                            type="button"
+                            className="lib-row-act lib-touch-more"
+                            aria-label={t("lib.more")}
+                            onClick={(e) => {
+                              const r = e.currentTarget.getBoundingClientRect();
+                              openNotebookMenu(r.right, r.bottom + 4, nb.id);
+                            }}
+                          >
+                            <MoreIcon size={13} />
+                          </button>
+                        </div>
+                      )}
+
+                      <Collapse open={open}>
+                        <div className="lib-sec-list">
+                          <AnimatePresence initial={false}>
+                            {nb.sections.map((sec) => {
+                              const secActive = scope.mode === "section" && scope.sectionId === sec.id;
+                              const isSecCtxTarget = ctxMenu?.kind === "section" && ctxMenu.sectionId === sec.id;
+                              const isRenamingSec = renaming?.kind === "section" && renaming.id === sec.id;
+                              return (
+                                <Fold key={sec.id}>
+                                  {isRenamingSec ? (
+                                    <NameField initial={sec.name} onDone={(name) => handleRename(sec.name, name)} />
+                                  ) : (
+                                    <div className="lib-sec-row">
+                                      <button
+                                        type="button"
+                                        className={`lib-nav-btn ${secActive ? "active" : ""} ${isSecCtxTarget ? "ctx-target" : ""} ${dragOverSec === sec.id ? "drop-target" : ""}`}
+                                        aria-current={secActive ? "page" : undefined}
+                                        onClick={(e) => onSelectScope({ mode: "section", notebookId: nb.id, sectionId: sec.id }, e.currentTarget)}
+                                        onContextMenu={(e) => {
+                                          e.preventDefault();
+                                          openSectionMenu(e.clientX, e.clientY, nb.id, sec.id);
+                                        }}
+                                        {...dropHandlers(sec.id, `${nb.name} / ${sec.name}`)}
+                                      >
+                                        {secActive && <Highlight />}
+                                        <span
+                                          className="lib-sec-dot"
+                                          style={{ background: sec.color || nb.color || "var(--accent)" }}
+                                        />
+                                        <span className="lib-nav-btn-label">{sec.name}</span>
+                                        <Count n={sec.item_count} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="lib-row-act lib-touch-more"
+                                        aria-label={t("lib.more")}
+                                        onClick={(e) => {
+                                          const r = e.currentTarget.getBoundingClientRect();
+                                          openSectionMenu(r.right, r.bottom + 4, nb.id, sec.id);
+                                        }}
+                                      >
+                                        <MoreIcon size={13} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </Fold>
+                              );
+                            })}
+                          </AnimatePresence>
+                          <Collapse open={creatingSecFor === nb.id}>
+                            <NameField
+                              placeholder={t("lib.sectionPlaceholder")}
+                              onDone={(name) => handleCreateSection(nb.id, nb.sections, name)}
+                            />
+                          </Collapse>
                         </div>
                       </Collapse>
                     </div>
-                  </Collapse>
-                </div>
-              );
-            })}
+                  </Fold>
+                );
+              })}
+            </AnimatePresence>
           </div>
         </div>
       </LayoutGroup>
@@ -505,7 +481,6 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
                           const nbId = ctxNotebook.id;
                           setCtxMenu(null);
                           setCreatingSecFor(nbId);
-                          setNewSecName("");
                           setExpanded((prev) => ({ ...prev, [nbId]: true }));
                         }}
                       >
@@ -533,9 +508,9 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
                       className="menu-item"
                       onClick={() => {
                         if (ctxMenu.kind === "notebook") {
-                          setRenaming({ kind: "notebook", id: ctxNotebook.id, value: ctxNotebook.name });
+                          setRenaming({ kind: "notebook", id: ctxNotebook.id });
                         } else if (ctxSection) {
-                          setRenaming({ kind: "section", id: ctxSection.id, value: ctxSection.name });
+                          setRenaming({ kind: "section", id: ctxSection.id });
                         }
                         setCtxMenu(null);
                       }}
@@ -572,7 +547,7 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
                     <button
                       type="button"
                       role="menuitem"
-                      className="menu-item lib-ver-back"
+                      className="menu-item lib-menu-back"
                       onClick={() => setCtxMenu((prev) => (prev ? { ...prev, page: "main" } : null))}
                     >
                       <span className="menu-item-icon"><ArrowLeftIcon size={13} /></span>
@@ -595,38 +570,13 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
                               style={{ background: c }}
                               aria-label={c}
                               aria-pressed={selected}
-                              onClick={() => {
-                                if (ctxMenu.kind === "notebook") {
-                                  void handleUpdateNotebookStyle(ctxNotebook.id, { color: c });
-                                } else if (ctxSection) {
-                                  void handleUpdateSectionColor(ctxSection.id, c);
-                                }
-                              }}
+                              onClick={() => setColor(c)}
                             >
-                              {selected && <CheckIcon size={11} />}
+                              <Tick on={selected} />
                             </button>
                           );
                         })}
-                        <label
-                          className={`lib-swatch-btn lib-swatch-custom ${activeColor && !isPresetColor ? "selected" : ""}`}
-                          style={activeColor && !isPresetColor ? { background: activeColor } : undefined}
-                          title={t("lib.customColor")}
-                        >
-                          <PaletteIcon size={11} />
-                          <input
-                            type="color"
-                            value={/^#[0-9a-fA-F]{6}$/.test(activeColor) ? activeColor : "#6366f1"}
-                            aria-label={t("lib.customColor")}
-                            onChange={(e) => {
-                              const next = e.target.value;
-                              if (ctxMenu.kind === "notebook") {
-                                void handleUpdateNotebookStyle(ctxNotebook.id, { color: next });
-                              } else if (ctxSection) {
-                                void handleUpdateSectionColor(ctxSection.id, next);
-                              }
-                            }}
-                          />
-                        </label>
+                        <CustomColor color={activeColor} custom={Boolean(activeColor) && !isPresetColor} onPick={setColor} />
                       </div>
                     </div>
 
@@ -644,7 +594,7 @@ export function LibraryNav({ navRef, collapsed = false, tree, scope, onSelectSco
                                 title={opt.label}
                                 aria-label={opt.label}
                                 aria-pressed={selected}
-                                onClick={() => void handleUpdateNotebookStyle(ctxNotebook.id, { icon: opt.id })}
+                                onClick={() => void attempt(() => library.updateNotebook(ctxNotebook.id, { icon: opt.id }))}
                               >
                                 <NotebookGlyph icon={opt.id} color={selected ? activeColor : undefined} size={14} />
                               </button>

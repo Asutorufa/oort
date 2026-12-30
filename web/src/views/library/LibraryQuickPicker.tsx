@@ -1,9 +1,10 @@
 import { useEffect, useState, type RefObject } from "react";
-import { library, type LibraryItemSummary } from "../../api";
-import { CheckIcon, PinIcon, PlusIcon, SearchIcon, Spinner, XIcon } from "../../brand/Icons";
+import { CheckIcon, PinIcon, PlusIcon, SearchIcon, Spinner } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { useT } from "../../i18n";
 import { formatLibraryExcerpt } from "../../lib/libraryExcerpt";
+import { SearchClear } from "./SearchClear";
+import { useLibrarySearch } from "./useLibrarySearch";
 
 interface Props {
   anchor: RefObject<HTMLElement | null>;
@@ -27,38 +28,11 @@ export function LibraryQuickPicker({
 }: Props) {
   const t = useT();
   const [query, setQuery] = useState("");
-  const [items, setItems] = useState<LibraryItemSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const items = useLibrarySearch(query, { limit: 25, delay: 140, enabled: open });
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      return;
-    }
-    const ctrl = new AbortController();
-    const q = query.trim();
-    const delay = q ? 140 : 0;
-    setLoading(true);
-    const timer = window.setTimeout(() => {
-      const req = q
-        ? library.searchItems({ q, limit: 25 }, ctrl.signal)
-        : library.listItems({ limit: 25 }, ctrl.signal).then((p) => p.items);
-      void req
-        .then((rows) => {
-          if (!ctrl.signal.aborted) setItems(rows);
-        })
-        .catch(() => {
-          if (!ctrl.signal.aborted) setItems([]);
-        })
-        .finally(() => {
-          if (!ctrl.signal.aborted) setLoading(false);
-        });
-    }, delay);
-    return () => {
-      window.clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [open, query]);
+    if (!open) setQuery("");
+  }, [open]);
 
   return (
     <Popover
@@ -81,28 +55,19 @@ export function LibraryQuickPicker({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && items.length > 0) {
+              if (e.key === "Enter" && items?.length) {
                 e.preventDefault();
                 onSelect(items[0].id);
                 onClose();
               }
             }}
           />
-          {query && (
-            <button
-              type="button"
-              className="lib-search-clear"
-              aria-label={t("common.close")}
-              onClick={() => setQuery("")}
-            >
-              <XIcon size={12} />
-            </button>
-          )}
+          <SearchClear shown={query !== ""} onClear={() => setQuery("")} />
         </div>
       </div>
 
       <div className="lib-quick-list">
-        {loading && items.length === 0 ? (
+        {!items ? (
           <div className="lib-quick-empty">
             <Spinner size={14} />
           </div>

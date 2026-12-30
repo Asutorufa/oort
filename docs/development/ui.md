@@ -193,6 +193,8 @@ A Bot is a preset with `is_bot` (`views/bots/`: roster, editor and starter templ
 
 - **Hot/cold SQLite storage:** `library_items` stores compact metadata and a short excerpt; versioned bodies live in `library_versions` (manual edits within 5 minutes coalesce into the current version), indexed by FTS5 `trigram` (`library_items_fts`) and paginated by keyset cursor.
 - **Chat & Canvas integration:** Canvas headers offer **Save to Library / Update in Library** (`CanvasSaveToLibrary.tsx`); message actions offer **Save as note**; Composer `@` mentions resolve `@library:<id>` / `@note:<id>` into `<referenced_library_item>` blocks; HTML micro-apps persist `window.oort.saveState` per `library_item_id`; `session_canvas_index` backs the **Recent Canvases** recovery view without scanning `messages`.
+- **Private chats:** their canvases stay out of `session_canvas_index` and their agent has no `save_library_item`; only the user's own **Save to Library** writes anything.
+- **Editing:** `useItemDraft.ts` autosaves only the fields that changed, one request at a time, and keeps a failed edit for the next save. `notifyLibraryChanged` / `onLibraryChanged` (`api/library.ts`) tell the other views, with bursts merged into one refresh. `useAppBridge.ts` is the `postMessage` side of saved micro-apps and only listens to its own frame.
 - **Agent tools:** Sessions with discovery enabled get `list_library_notebooks`, `search_library`, `read_library_item` (line ranges + outline), and `save_library_item` (Create, atomic `patches`, `append`/`prepend`, metadata-only, or Replace, with `base_version` optimistic locking and `updated_by: user` overwrite protection; read-only in private chats).
 
 ## Code navigation and language servers (#268)

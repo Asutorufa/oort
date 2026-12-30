@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
-import { library, type LibraryItemSummary } from "../../api";
+import { motion } from "motion/react";
+import { useEffect, useMemo } from "react";
+import type { LibraryItemSummary } from "../../api";
 import { PinIcon, Spinner } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { popover } from "../../lib/motion";
+import { useLibrarySearch } from "./useLibrarySearch";
 
 interface Props {
   query: string;
@@ -13,7 +16,7 @@ interface Props {
 }
 
 /**
- * Floating `[[` reference autocomplete inside the Library Markdown editor.
+ * Floating `[[` reference autocomplete inside the Library Markdown editor, in an `AnimatePresence`.
  * Inserts a standard Markdown `[Title](library:<id>)` link when an item is chosen.
  */
 export function LibraryWikiSuggest({
@@ -25,48 +28,25 @@ export function LibraryWikiSuggest({
   onHoverIndex,
 }: Props) {
   const t = useT();
-  const [items, setItems] = useState<LibraryItemSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const found = useLibrarySearch(query, { limit: 12, delay: 100 });
+  const items = useMemo(() => found?.filter((r) => r.id !== excludeId) ?? null, [found, excludeId]);
 
   useEffect(() => {
-    const ctrl = new AbortController();
-    const q = query.trim();
-    const delay = q ? 100 : 0;
-    setLoading(true);
-    const timer = window.setTimeout(() => {
-      const req = q
-        ? library.searchItems({ q, limit: 12 }, ctrl.signal)
-        : library.listItems({ limit: 12 }, ctrl.signal).then((p) => p.items);
-      void req
-        .then((rows) => {
-          if (ctrl.signal.aborted) return;
-          const filtered = excludeId ? rows.filter((r) => r.id !== excludeId) : rows;
-          setItems(filtered);
-          onItemsChange(filtered);
-        })
-        .catch(() => {
-          if (ctrl.signal.aborted) return;
-          setItems([]);
-          onItemsChange([]);
-        })
-        .finally(() => {
-          if (!ctrl.signal.aborted) setLoading(false);
-        });
-    }, delay);
-    return () => {
-      window.clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [query, excludeId, onItemsChange]);
+    onItemsChange(items ?? []);
+  }, [items, onItemsChange]);
 
   return (
-    <div
+    <motion.div
       className="menu-pop lib-wiki-suggest"
       role="listbox"
       aria-label={t("lib.insertLink")}
+      variants={popover("bottom")}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
       onMouseDown={(e) => e.preventDefault()}
     >
-      {loading && items.length === 0 ? (
+      {!items ? (
         <div className="lib-quick-empty">
           <Spinner size={13} />
         </div>
@@ -95,6 +75,6 @@ export function LibraryWikiSuggest({
           </button>
         ))
       )}
-    </div>
+    </motion.div>
   );
 }

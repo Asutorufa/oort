@@ -1,4 +1,5 @@
 export { Fold } from "./Fold";
+export { IconSwap } from "./IconSwap";
 export { Morph } from "./Morph";
 export { PickList, type PickItem } from "./PickList";
 export { Popover, type Placement } from "./Popover";

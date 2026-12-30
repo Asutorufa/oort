@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { LibraryItemSummary, LibraryKind } from "../../api";
 import {
@@ -159,16 +160,19 @@ export function LibraryEditor({
             : undefined
         }
       />
-      {trigger && (
-        <LibraryWikiSuggest
-          query={trigger.query}
-          activeIndex={activeIndex}
-          excludeId={itemId}
-          onItemsChange={handleItemsChange}
-          onPick={pickItem}
-          onHoverIndex={setActiveIndex}
-        />
-      )}
+      <AnimatePresence>
+        {trigger && (
+          <LibraryWikiSuggest
+            key="suggest"
+            query={trigger.query}
+            activeIndex={activeIndex}
+            excludeId={itemId}
+            onItemsChange={handleItemsChange}
+            onPick={pickItem}
+            onHoverIndex={setActiveIndex}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

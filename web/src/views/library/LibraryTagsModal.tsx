@@ -1,7 +1,11 @@
+import { AnimatePresence, motion } from "motion/react";
 import { useRef, useState } from "react";
 import { XIcon } from "../../brand/Icons";
 import { Modal } from "../../components/common";
 import { useT } from "../../i18n";
+import { snappy } from "../../lib/motion";
+
+const away = { opacity: 0, scale: 0.8 };
 
 interface Props {
   initialTags: string[];
@@ -15,54 +19,47 @@ export function LibraryTagsModal({ initialTags, onSave, onClose }: Props) {
   const [tagDraftInput, setTagDraftInput] = useState("");
   const tagInputRef = useRef<HTMLInputElement>(null);
 
-  const commitDraftTag = () => {
-    const parts = tagDraftInput
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (parts.length === 0) return;
-    setDraftTags((prev) => {
-      const next = [...prev];
-      for (const p of parts) {
-        if (!next.some((x) => x.toLowerCase() === p.toLowerCase())) next.push(p);
-      }
-      return next;
-    });
-    setTagDraftInput("");
+  /** The tags with those typed in the field, each once. */
+  const withInput = () => {
+    const next = [...draftTags];
+    for (const tag of tagDraftInput.split(",").map((s) => s.trim())) {
+      if (tag && !next.some((x) => x.toLowerCase() === tag.toLowerCase())) next.push(tag);
+    }
+    return next;
   };
 
-  const submit = () => {
-    const extra = tagDraftInput
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const merged = [...draftTags];
-    for (const p of extra) {
-      if (!merged.some((x) => x.toLowerCase() === p.toLowerCase())) merged.push(p);
-    }
-    void onSave(merged);
-  };
+  const submit = () => void onSave(withInput());
 
   return (
     <Modal title={t("lib.editTags")} size="sm" onClose={onClose}>
       <div className="lib-tags-modal-body">
         <div className="lib-tags-field" onClick={() => tagInputRef.current?.focus()}>
-          {draftTags.map((tag) => (
-            <span key={tag} className="lib-tag-chip removable">
-              <span className="lib-tag-hash">#</span>
-              <span>{tag}</span>
-              <button
-                type="button"
-                aria-label={t("common.delete")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDraftTags((prev) => prev.filter((x) => x !== tag));
-                }}
+          <AnimatePresence initial={false} mode="popLayout">
+            {draftTags.map((tag) => (
+              <motion.span
+                key={tag}
+                layout="position"
+                className="lib-tag-chip removable"
+                initial={away}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={away}
+                transition={snappy}
               >
-                <XIcon size={10} />
-              </button>
-            </span>
-          ))}
+                <span className="lib-tag-hash">#</span>
+                <span>{tag}</span>
+                <button
+                  type="button"
+                  aria-label={t("common.delete")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDraftTags((prev) => prev.filter((x) => x !== tag));
+                  }}
+                >
+                  <XIcon size={10} />
+                </button>
+              </motion.span>
+            ))}
+          </AnimatePresence>
           <input
             ref={tagInputRef}
             autoFocus
@@ -71,6 +68,8 @@ export function LibraryTagsModal({ initialTags, onSave, onClose }: Props) {
             placeholder={t("lib.addTagPlaceholder")}
             onChange={(e) => setTagDraftInput(e.target.value)}
             onKeyDown={(e) => {
+              // Enter also picks the candidate of an input method.
+              if (e.nativeEvent.isComposing) return;
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                 e.preventDefault();
                 submit();
@@ -78,7 +77,8 @@ export function LibraryTagsModal({ initialTags, onSave, onClose }: Props) {
               }
               if (e.key === "Enter" || e.key === ",") {
                 e.preventDefault();
-                commitDraftTag();
+                setDraftTags(withInput());
+                setTagDraftInput("");
                 return;
               }
               if (e.key === "Backspace" && !tagDraftInput && draftTags.length > 0) {

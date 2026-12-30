@@ -72,6 +72,34 @@ export function slugifyHeading(text: string): string {
     .replace(/^-|-$/g, "");
 }
 
+/** Tells whether a heading's text is the one a `#Heading` link names: as written, or by its slug. */
+export function headingMatcher(wanted: string): (heading: string) => boolean {
+  const text = wanted.trim().toLowerCase();
+  const slug = slugifyHeading(wanted);
+  return (heading) => heading.trim().toLowerCase() === text || (slug !== "" && slugifyHeading(heading) === slug);
+}
+
+interface MarkdownHeading {
+  /** 0-based line. */
+  index: number;
+  level: number;
+  text: string;
+}
+
+/** The ATX headings of a Markdown source, leaving out what only looks like one inside a code fence. */
+export function* markdownHeadings(lines: string[]): Generator<MarkdownHeading> {
+  let inFence = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim();
+    if (line.startsWith("```")) {
+      inFence = !inFence;
+      continue;
+    }
+    const m = inFence ? null : /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
+    if (m) yield { index, level: m[1].length, text: m[2].trim() };
+  }
+}
+
 /** Builds a Markdown-safe `library:<id>#...` href (encoding spaces and parens in fragments). */
 export function buildLibraryHref(
   id: string,
@@ -145,57 +173,23 @@ export function extractLibrarySection(
   }
 
   if (ref.heading) {
-    const targetRaw = ref.heading.trim().toLowerCase();
-    const targetSlug = slugifyHeading(ref.heading);
-    let inFence = false;
-    let foundIdx = -1;
-    let foundLevel = 0;
-    let foundHeadingText = "";
-
-    for (let i = 0; i < lines.length; i++) {
-      const trimmed = lines[i].trim();
-      if (trimmed.startsWith("```")) {
-        inFence = !inFence;
-        continue;
-      }
-      if (inFence) continue;
-      const m = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
-      if (!m) continue;
-      const level = m[1].length;
-      const headingText = m[2].trim();
-      if (
-        headingText.toLowerCase() === targetRaw ||
-        (targetSlug && slugifyHeading(headingText) === targetSlug)
-      ) {
-        foundIdx = i;
-        foundLevel = level;
-        foundHeadingText = headingText;
+    const matches = headingMatcher(ref.heading);
+    let found: MarkdownHeading | null = null;
+    let endIdx = lines.length;
+    for (const heading of markdownHeadings(lines)) {
+      if (!found) {
+        if (matches(heading.text)) found = heading;
+      } else if (heading.level <= found.level) {
+        endIdx = heading.index;
         break;
       }
     }
-
-    if (foundIdx >= 0) {
-      let endIdx = lines.length;
-      inFence = false;
-      for (let i = foundIdx + 1; i < lines.length; i++) {
-        const trimmed = lines[i].trim();
-        if (trimmed.startsWith("```")) {
-          inFence = !inFence;
-          continue;
-        }
-        if (inFence) continue;
-        const m = /^(#{1,6})\s+/.exec(trimmed);
-        if (m && m[1].length <= foundLevel) {
-          endIdx = i;
-          break;
-        }
-      }
-      const sectionText = lines.slice(foundIdx, endIdx).join("\n");
-      const clamped = clampPreview(sectionText, maxChars, DEFAULT_PREVIEW_LINES);
+    if (found) {
+      const clamped = clampPreview(lines.slice(found.index, endIdx).join("\n"), maxChars, DEFAULT_PREVIEW_LINES);
       return {
         text: clamped.text,
-        heading: foundHeadingText,
-        lineStart: foundIdx + 1,
+        heading: found.text,
+        lineStart: found.index + 1,
         lineEnd: endIdx,
         truncated: clamped.truncated,
       };
@@ -220,21 +214,9 @@ export function locateSelectionAnchor(
   const lines = normalized.split("\n");
 
   // 1. Check if selection matches a heading text directly.
-  const needleSlug = slugifyHeading(needle);
-  let inFence = false;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("```")) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    const m = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
-    if (!m) continue;
-    const headingText = m[2].trim();
-    if (headingText.toLowerCase() === needle.toLowerCase() || (needleSlug && slugifyHeading(headingText) === needleSlug)) {
-      return { heading: headingText };
-    }
+  const matches = headingMatcher(needle);
+  for (const heading of markdownHeadings(lines)) {
+    if (matches(heading.text)) return { heading: heading.text };
   }
 
   // 2. Exact substring match -> 1-based line range.

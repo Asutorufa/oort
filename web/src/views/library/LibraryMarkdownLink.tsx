@@ -3,7 +3,7 @@ import { getCachedLibraryItem, library, type LibraryItemDetail } from "../../api
 import { ExternalLinkIcon, LayersIcon, Spinner } from "../../brand/Icons";
 import { Markdown } from "../../components/chat/LazyMarkdown";
 import { Popover } from "../../components/ui";
-import { navigate } from "../../hooks/useHashRoute";
+import { href, navigate } from "../../hooks/useHashRoute";
 import { useHoverCard } from "../../hooks/useHoverCard";
 import { useT } from "../../i18n";
 import { formatLibraryExcerpt } from "../../lib/libraryExcerpt";
@@ -100,7 +100,7 @@ export function LibraryMarkdownLink({
       <a
         {...rest}
         ref={anchorRef}
-        href={`#library/${encodeURIComponent(parsed.id)}`}
+        href={href("library", parsed.id)}
         className={`lib-ref-link ${rest.className ?? ""}`.trim()}
         onMouseEnter={() => {
           if (inPreview) return;
@@ -132,7 +132,6 @@ export function LibraryMarkdownLink({
           anchor={anchorRef}
           open={card.open}
           onClose={card.close}
-          placement="top"
           align="start"
           role="tooltip"
           className="lib-ref-pop"

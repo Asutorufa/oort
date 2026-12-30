@@ -3,7 +3,7 @@ import {
   errorText,
   getCachedLibraryItem,
   library,
-  LIBRARY_CHANGED,
+  onLibraryChanged,
   type LibraryItemDetail,
   type LibraryItemSummary,
   type LibraryKind,
@@ -26,6 +26,8 @@ import {
 import { LibraryNav, type LibraryScope } from "./LibraryNav";
 import { LibraryStage } from "./LibraryStage";
 
+const PAGE = 50;
+
 export function LibraryView({
   selectedId: routeId,
   onOpenMenu,
@@ -46,6 +48,7 @@ export function LibraryView({
   const [scope, setScope] = useState<LibraryScope>({ mode: "all" });
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<LibraryKind | "">("");
+  const [listKey, setListKey] = useState("");
   const [items, setItems] = useState<LibraryItemSummary[]>([]);
   const [recentCanvases, setRecentCanvases] = useState<RecentCanvasEntry[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -84,14 +87,19 @@ export function LibraryView({
     }
   }, [toast]);
 
+  /** `refresh`: how many rows are shown and only have to be brought up to date. */
   const loadItems = useCallback(
-    async (nextCursor?: string | null) => {
+    async (nextCursor?: string | null, refresh = 0) => {
       searchAbortRef.current?.abort();
       const ctrl = new AbortController();
       searchAbortRef.current = ctrl;
-      setLoadingList(true);
+      if (!refresh) setLoadingList(true);
       try {
-        const applyListUpdate = (change: () => void) => {
+        const applyListUpdate = (update: () => void) => {
+          const change = () => {
+            setListKey(JSON.stringify([scope, kindFilter]));
+            update();
+          };
           const slideDir = pendingListSlideRef.current;
           pendingListSlideRef.current = null;
           if (!nextCursor && slideDir && listScrollRef.current) {
@@ -147,7 +155,7 @@ export function LibraryView({
             pinned: scope.mode === "pinned",
             kind: kindFilter,
             cursor: nextCursor ?? undefined,
-            limit: 50,
+            limit: Math.min(Math.max(refresh, PAGE), 200),
           },
           ctrl.signal,
         );
@@ -178,15 +186,17 @@ export function LibraryView({
     return () => window.clearTimeout(timer);
   }, [loadItems, search]);
 
-  // Live refresh when items are saved from Canvas/Chat or updated elsewhere.
-  useEffect(() => {
-    const onChanged = () => {
-      void loadTree();
-      void loadItems(null);
-    };
-    window.addEventListener(LIBRARY_CHANGED, onChanged);
-    return () => window.removeEventListener(LIBRARY_CHANGED, onChanged);
-  }, [loadTree, loadItems]);
+  // Live refresh when items are saved from Canvas/Chat or updated elsewhere. The rows that "Load more" brought stay.
+  const shownRef = useRef(0);
+  shownRef.current = items.length;
+  useEffect(
+    () =>
+      onLibraryChanged((change) => {
+        if (change.tree) void loadTree();
+        void loadItems(null, Math.max(shownRef.current, 1));
+      }),
+    [loadTree, loadItems],
+  );
 
   // Fetch selected item detail on demand (with ETag + LRU cache inside library.getItem).
   useEffect(() => {
@@ -398,31 +408,25 @@ export function LibraryView({
   const handleMoveItems = async (itemIds: string[], sectionId: string, sectionLabel: string) => {
     try {
       const results = await Promise.all(itemIds.map((id) => library.updateItem(id, { section_id: sectionId })));
-      if (detail && itemIds.includes(detail.id)) {
-        const updated = results.find((r) => r.id === detail.id);
-        if (updated) setDetail(updated);
-      }
+      const updated = results.find((r) => r.id === detail?.id);
+      if (updated) setDetail(updated);
       toast(t("lib.movedToast", { count: itemIds.length, section: sectionLabel }));
-      void loadTree();
-      void loadItems(null);
     } catch (e) {
       toast(errorText(e), "error");
     }
   };
 
   const handleDeleteItems = async (itemIds: string[]) => {
-    try {
-      await Promise.all(itemIds.map((id) => library.deleteItem(id)));
-      setItems((prev) => prev.filter((it) => !itemIds.includes(it.id)));
-      if (selectedId && itemIds.includes(selectedId)) {
-        setSelectedId(null);
-        setDetail(null);
-        navigate("library");
-      }
-      void loadTree();
-    } catch (e) {
-      toast(errorText(e), "error");
+    const results = await Promise.allSettled(itemIds.map((id) => library.deleteItem(id)));
+    const gone = new Set(itemIds.filter((_, i) => results[i].status === "fulfilled"));
+    setItems((prev) => prev.filter((it) => !gone.has(it.id)));
+    if (selectedId && gone.has(selectedId)) {
+      setSelectedId(null);
+      setDetail(null);
+      navigate("library");
     }
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) toast(errorText(failed.reason), "error");
   };
 
   const scopeLabel = (() => {
@@ -508,7 +512,6 @@ export function LibraryView({
             apply();
           }
         }}
-        onReloadTree={() => void loadTree()}
         onDropItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}
         onCloseMobile={mobileNavOpen ? handleCloseMobileNav : undefined}
       />
@@ -520,6 +523,7 @@ export function LibraryView({
         isRecentMode={scope.mode === "recent"}
         scopeLabel={scopeLabel}
         tree={tree}
+        listKey={listKey}
         items={items}
         recentCanvases={recentCanvases}
         selectedId={selectedId}
@@ -529,12 +533,16 @@ export function LibraryView({
         hasMore={hasMore}
         onSearchChange={setSearch}
         onKindChange={handleKindChange}
-        onSelectItem={(id) => void handleSelectItem(id)}
+        onSelectItem={(id) => {
+          setScrollTarget(null);
+          void handleSelectItem(id);
+        }}
         onNewNote={() => void handleNewNote()}
         onLoadMore={() => cursor && void loadItems(cursor)}
         onPromoteRecent={(entry) => void handlePromoteRecent(entry)}
         onOpenLibraryItem={(id) => {
           setScope({ mode: "all" });
+          setScrollTarget(null);
           void handleSelectItem(id);
         }}
         onMoveItems={(ids, sectionId, label) => void handleMoveItems(ids, sectionId, label)}

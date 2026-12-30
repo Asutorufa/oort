@@ -1,21 +1,26 @@
 import type { Ref } from "react";
 import type { LibraryItemDetail } from "../../api";
 import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, SidebarIcon, Spinner, XIcon } from "../../brand/Icons";
-import type { CanvasThemeTokens } from "../../components/canvas/srcdoc";
+import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
-import { token, type ThemeName } from "../../theme/ThemeProvider";
+import { NEW_DRAFT, updateDraft } from "../../lib/drafts";
+import { setPendingChatLibraryItem } from "../../lib/libraryChat";
 
-export function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
-  const dark = mode === "dark";
-  return {
-    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
-    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
-    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
-    textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
-    textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
-    border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
-    accent: token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52"),
-  };
+/** Takes an item to a new chat: mentioned in its draft, and open beside it. */
+export function openInNewChat(id: string, text?: string) {
+  const ref = `library:${id}`;
+  setPendingChatLibraryItem(id);
+  updateDraft(NEW_DRAFT, (cur) => ({
+    ...(text ? { text } : {}),
+    mentions: cur.mentions.includes(ref) ? cur.mentions : [...cur.mentions, ref],
+  }));
+  navigate("chat", "new");
+}
+
+/** A selected passage as the label of a link to it. */
+export function linkLabel(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 40 ? `${line.slice(0, 39)}…` : line;
 }
 
 export function extForKind(kind: LibraryItemDetail["kind"]): string {
