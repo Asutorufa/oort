@@ -367,8 +367,6 @@
 }
 .regen-popover {
   width: 260px;
-  padding: 6px !important;
-  border-radius: 12px !important;
 }
 .regen-popover-head {
   display: flex;

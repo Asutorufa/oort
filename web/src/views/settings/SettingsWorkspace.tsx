@@ -9,6 +9,7 @@ import { usePaneSlide } from "../../hooks/usePaneSlide";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
 import { PagerPane, SlidingPage, usePagePresent, useSlide } from "../../layout/Pager";
+import { useTheme } from "../../theme/ThemeProvider";
 import { fade, glide } from "../../lib/motion";
 import { selectedIn, sideOfNext } from "../../lib/paneSlide";
 import { useSimplified } from "../../lib/uiMode";
@@ -201,6 +202,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       ref={root}
       from={100}
       to={100}
+      fade={useTheme().theme === "native"}
       className="settings"
       role="dialog"
       aria-modal="true"

@@ -328,7 +328,7 @@ body > .wsp-backdrop { z-index: 1001; }
 .btn.send.stop, .btn.send.stop:hover:not(:disabled) { background: var(--text-primary); color: var(--bg-canvas); }
 .btn.send:disabled { background: var(--bg-muted); color: var(--text-tertiary); opacity: 1; cursor: not-allowed; }
 /* The popover takes the room there is; the list scrolls inside it. */
-.pop.slash-pop { display: flex; flex-direction: column; border-radius: var(--radius-lg); overflow: hidden; }
+.pop.slash-pop { display: flex; flex-direction: column; overflow: hidden; }
 .slash-menu { min-height: 0; max-height: 360px; margin: 0; padding: 6px; overflow: auto; }
 .slash-menu ul { list-style: none; margin: 0; padding: 0; }
 .slash-menu li { display: grid; grid-template-columns: 120px 136px minmax(0, 1fr); gap: 12px; align-items: center; padding: 7px 10px; border-radius: 8px; cursor: pointer; min-height: 34px; }

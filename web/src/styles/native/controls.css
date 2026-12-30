@@ -19,16 +19,16 @@
   --choice: #FFFFFF;
 }
 [data-theme="native"][data-mode="dark"] {
-  --face: #333335;
-  --face-hover: #3B3B3E;
-  --face-press: #2C2C2E;
+  --face: #333333;
+  --face-hover: #3B3B3B;
+  --face-press: #2C2C2C;
   --face-shadow: none;
   --face-line: rgba(255, 255, 255, 0.075);
   --field: rgba(0, 0, 0, 0.18);
   --fill-line: rgba(255, 255, 255, 0.09);
   --switch-off: rgba(255, 255, 255, 0.17);
   --seg-track: rgba(255, 255, 255, 0.06);
-  --seg-pill: #424245;
+  --seg-pill: #424242;
   --seg-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   --choice: rgba(255, 255, 255, 0.07);
 }
@@ -43,7 +43,7 @@
 /* No stronger than the plain rules for these elements: many buttons are round, or parts of a strip. */
 :where([data-theme="native"]) :is(button, input, textarea, select) { border-radius: 6px; }
 [data-theme="native"] :is(.btn, .button):where(:not(.send, [class*="pill"], [class*="chip"])) { border-radius: 6px; }
-[data-theme="native"] :is(.select-trigger, .head-action, .accent-card, .menu-item, .add-row, .model-source, .modal-close, .pop-row, .cmdk-item) { border-radius: 6px; }
+[data-theme="native"] :is(.select-trigger, .head-action, .accent-card, .modal-close) { border-radius: 6px; }
 [data-theme="native"] .settings :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: 6px; }
 
 /* ===== focus ===== */
@@ -99,7 +99,7 @@
     .fork-lineage-action, .goal-danger-btn, .wb-wt-banner-btn:not(.is-primary), .canvas-tool-btn, .cv-btn, .insp-action,
     :is(.goal-bar, .ho-bar, .private-bar) .btn, :is(.wb-branch-sync-bar, .wb-find-bar, .wb-diff-bar, .wb-hunk-head) :is(.wb-btn-outline, .wb-btn-soft, .wb-btn-danger)
   ) { --face: var(--bg-hover); --face-hover: var(--bg-active); --face-press: var(--bg-selected); --face-line: transparent; --face-shadow: none; }
-  [data-theme="native"] :is(#native, .fork-lineage-pill.active) { border-color: transparent; background: var(--bg-active); }
+  [data-theme="native"] :is(#native, .fork-lineage-pill.active) { background: var(--bg-active); }
   /* Several of these can be on at once, side by side: the tint tells them apart from the raised ones. */
   [data-theme="native"] :is(#native, .toggle-chip):is(.on, .active, [aria-pressed="true"], :has(input:checked)) {
     border-color: var(--accent-border);
@@ -204,43 +204,7 @@
 [data-theme="native"] :is(#native, .split-list-head .primary-action) { justify-content: flex-start; gap: 8px; padding: 0 8px; border-color: transparent; background: transparent; box-shadow: none; color: var(--text-primary); font-weight: 400; }
 [data-theme="native"] :is(#native, .split-list-head .primary-action):hover:not(:disabled) { background: var(--bg-hover); }
 
-/* ===== floating panels ===== */
-/* A layer opened in a bot's chat stands on the body and has the theme itself. The hairline of all of
-   them is in their shadow, so it does not add to what is under it. */
-:is([data-theme="native"] :is(.pop, .picker-pop, .plan-pop), [data-theme="native"]:is(.pop, .picker-pop, .plan-pop)) {
-  border-color: var(--border-subtle);
-  border-radius: 9px;
-  box-shadow: var(--shadow-pop);
-}
+/* The board stays in sight beside its drawer: neither dimmed nor frosted. */
 @media (min-width: 768px) {
-  [data-theme="native"] :is(.modal, .cmdk-dialog, .shortcuts-dialog, .side-ask) { border: 1px solid var(--border-subtle); border-radius: 12px; box-shadow: var(--shadow-modal); }
-  /* The window behind a dialog is dimmed, not frosted. */
-  :root[data-theme="native"] :is(.modal-backdrop, .mc-drawer-backdrop) { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  :root[data-theme="native"] .mc-drawer-backdrop { background: transparent; }
-}
-/* Only where the blur is drawn: reduced-motion.css takes it away, and text would show through. */
-@media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) {
-  :is([data-theme="native"] :is(.pop, .picker-pop, .plan-pop), [data-theme="native"]:is(.pop, .picker-pop, .plan-pop)) {
-    background-color: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
-    -webkit-backdrop-filter: blur(24px) saturate(1.6);
-    backdrop-filter: blur(24px) saturate(1.6);
-  }
-}
-@media (min-width: 768px) and (pointer: fine) {
-  /* A layer is outside the page, and in a bot's chat it has the theme itself. */
-  :is([data-theme="native"] .menu-pop, [data-theme="native"].menu-pop) { padding: 4px; }
-  [data-theme="native"] .menu-list { gap: 0; }
-  :is([data-theme="native"] .pop, [data-theme="native"].pop) .menu-item { gap: 7px; min-height: 26px; padding: 4px 8px; border-radius: 5px; font-size: 12.5px; line-height: 18px; }
-  [data-theme="native"] .menu-item-desc { font-size: 11px; line-height: 15px; }
-  /* What is picked has its mark in front, in a column of its own, and keeps a face while another row is
-     pointed at. */
-  [data-theme="native"] .menu-item-check { order: -1; width: 13px; }
-  :is([data-theme="native"] .pop, [data-theme="native"].pop) .menu-item.selected { background-color: var(--bg-hover); }
-  :is([data-theme="native"] .pop, [data-theme="native"].pop) .menu-item.active:not(.disabled) { background-color: var(--bg-menu-active); }
-  [data-theme="native"] .pop-row { gap: 8px; min-height: 26px; padding: 4px 8px; border-radius: 5px; }
-  [data-theme="native"] .pop-row-title { font-size: 12.5px; line-height: 18px; font-weight: 400; }
-  [data-theme="native"] .pop-row-sub { font-size: 11px; line-height: 15px; }
-  [data-theme="native"] .pop-row-text { gap: 0; }
-  [data-theme="native"] .pop-row.on { background: var(--bg-selected); }
-  [data-theme="native"] .pop-list { gap: 0; padding-inline: 4px; }
+  :root[data-theme="native"] .mc-drawer-backdrop { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }

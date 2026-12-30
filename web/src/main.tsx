@@ -64,6 +64,7 @@ import "./styles/library-refs.css";
 import "./styles/chat-scene.css";
 import "./styles/skill-history.css";
 import "./styles/split-view.css";
+import "./styles/surfaces.css";
 import "./styles/pane-slide.css";
 import "./styles/native/shell.css";
 import "./styles/native/controls.css";

@@ -251,19 +251,19 @@ mod tests {
             (look(Light, Terracotta, Tinted), "#F3EAE5", "#C2593E"),
             (look(Light, Terracotta, Crisp), "#F2F4F7", "#C2593E"),
             (look(Light, Observatory, Mist), "#EBF1F8", "#1C1B18"),
-            (look(Dark, Forest, Crisp), "#232327", "#5FA987"),
+            (look(Dark, Forest, Crisp), "#252525", "#5FA987"),
             (look(Dark, Observatory, Tinted), "#262420", "#EAE4D6"),
             (look(Light, Native, Tinted), "#F1F1F3", "#1D1D20"),
             (look(Light, Native, Crisp), "#F1F1F3", "#1D1D20"),
             (look(Light, Native, Mist), "#F1F1F3", "#1D1D20"),
-            (look(Dark, Native, Tinted), "#2D2D2F", "#EDEDEF"),
+            (look(Dark, Native, Tinted), "#2D2D2D", "#EDEDEC"),
         ] {
             assert_eq!(value(l, "--bg-user-bubble"), bubble, "{l:?}");
             assert_eq!(value(l, "--accent"), accent, "{l:?}");
         }
         let dark = look(Dark, Lunar, Tinted).canvas_variables();
         assert!(
-            dark.starts_with("--bg:#141416;") && dark.contains("--accent:#F4F4F5;"),
+            dark.starts_with("--bg:#161616;") && dark.contains("--accent:#F4F4F5;"),
             "{dark}"
         );
         assert!(dark.ends_with("color-scheme:dark;") && !dark.contains("var("));

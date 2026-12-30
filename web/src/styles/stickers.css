@@ -179,7 +179,7 @@
   background-position: 0 0, 0 10px, 10px -10px, -10px 0;
 }
 .sticker-lightbox-stage.bg-light { background: #f5f5f7; }
-.sticker-lightbox-stage.bg-dark { background: #141416; }
+.sticker-lightbox-stage.bg-dark { background: #161616; }
 .sticker-lightbox-media { display: flex; align-items: center; justify-content: center; max-width: 100%; }
 .sticker-lightbox-nav {
   position: absolute; top: 50%; transform: translateY(-50%);

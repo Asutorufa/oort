@@ -81,7 +81,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     el.dataset.mode = mode;
     el.dataset.surface = surface;
     // Sync mobile browser & PWA status bar color with the active chrome surface.
-    const chrome = getComputedStyle(el).getPropertyValue("--bg-canvas").trim() || (mode === "dark" ? "#141416" : "#FFFFFF");
+    const chrome = getComputedStyle(el).getPropertyValue("--bg-canvas").trim() || (mode === "dark" ? "#161616" : "#FFFFFF");
     let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!meta) {
       meta = document.createElement("meta");

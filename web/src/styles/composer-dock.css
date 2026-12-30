@@ -24,7 +24,7 @@
 .dock-level { flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border-radius: 999px; background: var(--bg-active); color: var(--text-secondary); font-size: 11px; font-weight: 500; line-height: 18px; }
 .dock .dock-end > .adv-ctl { gap: 4px; }
 
-.model-pop { display: flex; flex-direction: column; width: min(340px, calc(100vw - 32px)); padding: 0; overflow: hidden; border-radius: 14px; }
+.model-pop { display: flex; flex-direction: column; width: min(340px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
 .model-pop.with-side { width: min(520px, calc(100vw - 32px)); }
 .model-pop-body { display: flex; flex: 0 1 auto; min-height: 0; }
 .model-pop-side { display: flex; flex-direction: column; gap: 1px; flex: none; width: 176px; max-height: 340px; padding: 4px 6px 8px; overflow-y: auto; border-right: 1px solid var(--border-subtle); }
@@ -64,7 +64,7 @@
 
 /* ----- the `+` menu ----- */
 /* One panel: the menu turns into the stickers (`Morph`). */
-.pop.add-pop { display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; }
+.pop.add-pop { display: flex; flex-direction: column; overflow: hidden; }
 .add-menu { width: 268px; padding: 6px; overflow-y: auto; }
 .add-btn .icon-svg { transition: rotate 240ms cubic-bezier(.22, 1, .36, 1); }
 .add-btn.open .icon-svg { rotate: 45deg; }

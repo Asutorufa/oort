@@ -1,0 +1,94 @@
+/* Material that all themes share: floating panels with their rows, and the buttons in a bar. After the
+   files of the single panels, whose own rules only say how large they are and what is in them. */
+
+/* ===== floating panels ===== */
+/* A double edge, both hairlines in the shadow (`--panel-edge`): light inside, dark outside. A border
+   would add a third line and take the rows off the corner they are concentric with. */
+.pop, .picker-pop, .plan-pop, .wb-ctx-menu, .lib-ctx-menu, .modal, .cmdk-dialog, .shortcuts-dialog {
+  border: 0;
+  background: var(--bg-elevated);
+  box-shadow: var(--panel-edge), var(--shadow-pop);
+}
+/* 13px outside, 6px of padding, 7px for a row. */
+.pop, .picker-pop, .plan-pop, .wb-ctx-menu, .lib-ctx-menu { border-radius: 13px; }
+.menu-pop, .picker-pop, .plan-pop, .tools-pop, .wsp-pop, .wb-ctx-menu, .lib-ctx-menu, .plan-approve-menu, .regen-popover { padding: 6px; }
+.modal { box-shadow: var(--panel-edge), var(--shadow-modal); }
+.u-tip { box-shadow: var(--panel-edge), var(--shadow-pop); }
+@media (min-width: 768px) {
+  .modal, .cmdk-dialog, .shortcuts-dialog, .side-ask, .session-mention-modal, .cv-modal, .mermaid-modal {
+    border: 0;
+    border-radius: 14px;
+    box-shadow: var(--panel-edge), var(--shadow-modal);
+  }
+}
+/* The window behind a dialog is dimmed, not frosted: the dialog itself is the glass, and an element
+   with a blur would be all that a dialog inside of it can see through to. Viewers keep theirs. */
+.modal-backdrop:where(:not(.cv-backdrop, .pdf-backdrop)) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* Only where the blur is drawn: reduced-motion.css takes it away, and text would show through. */
+@media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) {
+  .pop, .picker-pop, .plan-pop, .wb-ctx-menu, .lib-ctx-menu, .modal, .cmdk-dialog, .shortcuts-dialog {
+    background: color-mix(in srgb, var(--bg-elevated) var(--panel-opacity), transparent);
+    -webkit-backdrop-filter: var(--panel-blur);
+    backdrop-filter: var(--panel-blur);
+  }
+}
+/* What reaches the edge of a panel must not paint over its inner hairline. */
+.pop .pop-search, .cmdk-footer { background: transparent; }
+.dock-page .pop-search, .bot-pop .pop-search { background: var(--bg-hover); }
+
+/* ===== rows ===== */
+.menu-item, .pop-row, .add-row, .cmdk-item, .wb-ctx-item, .wb-editor-menu .wb-ctx-item, .lib-quick-row, .slash-menu li, .model-source, .dock-page-head, .wsp-row, button.wb-branch-item, button.wb-wt-item {
+  min-height: 32px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.menu-item, .pop-row, .add-row, .cmdk-item, .wb-ctx-item, .wb-editor-menu .wb-ctx-item, .lib-quick-row, .slash-menu li { padding: 5px 10px; }
+.menu-item, .pop-row, .add-row, .cmdk-item, .wb-ctx-item { gap: 10px; }
+.model-source > .model-source-mark, .term-tab-menu-row { border-radius: 7px; }
+.pop-row-title { font-weight: 400; }
+.wb-ctx-item, .cmdk-item-label { font-weight: 400; }
+.pop-list, .pick-list .pop-list { gap: 1px; padding: 6px; }
+.pop-section-head + .pop-list { padding-top: 0; }
+.dock-page .pop-list, .bot-pop .pop-list { padding: 4px 0 0; }
+
+/* What is picked keeps a face, so that its check mark at the end does not stand alone; the row that is
+   pointed at, or reached with the keyboard, has the stronger one. */
+.menu-item.selected, .menu-pop .menu-item.selected, .menu-item[aria-selected="true"], .pop-row.on { background: var(--accent-soft); }
+.pop-row:hover, .pop-row.active { background: var(--bg-menu-hover); }
+.menu-item.active:not(.disabled), .menu-pop .menu-item.active:not(.disabled) { background: var(--bg-menu-active); }
+
+/* Icons speak with the label; what stands at the end of a row is an aside. */
+.menu-item-icon, .pop-row-icon, .entity-pop .pop-row-icon, .add-row > svg:first-child, .wb-ctx-ico:not(.accent), .cmdk-item-icon:not(.starred) { color: var(--text-primary); opacity: .88; }
+.danger-item .menu-item-icon, .wb-ctx-item.is-danger .wb-ctx-ico { color: var(--danger); }
+.pop-kbd { padding: 0; border: 0; background: transparent; color: var(--text-muted); font-family: var(--font); }
+
+/* ===== lines in a menu ===== */
+.wb-ctx-sep, .lib-ctx-divider { height: 1px; margin: 5px 10px; background: var(--border-subtle); }
+/* The line above a part that is a box of its own; drawn, since a border would reach the panel's edge. */
+.add-menu [role="group"], .slash-group-sep, .sb-foot-version, .settings-mobile-group + .settings-mobile-group, .plan-approve-menu footer, .entity-pop-foot {
+  margin-top: 5px;
+  padding-top: 6px;
+  border-top: 0;
+  background: linear-gradient(var(--border-subtle), var(--border-subtle)) top / calc(100% - 20px) 1px no-repeat;
+}
+.entity-pop-foot { margin-top: 0; padding: 6px; }
+
+@media (pointer: coarse) {
+  .menu-item, .pop-row, .add-row, .model-source, .wb-ctx-item { min-height: 40px; }
+}
+
+/* ===== buttons in a bar ===== */
+/* A tint of the bar they stand in: a line and a shadow of their own would be a box in a box. */
+.fork-lineage-action, button.goal-danger-btn, .wb-wt-banner-btn:not(.is-primary), .canvas-tool-btn, .insp-action:not(.stop),
+.goal-bar .btn:not(.primary), .ho-bar .btn:not(.primary), .private-bar .btn:not(.primary) {
+  border-color: transparent;
+  background: var(--bg-hover);
+  box-shadow: none;
+}
+.fork-lineage-action:hover:not(:disabled), .wb-wt-banner-btn:not(.is-primary):hover, .canvas-tool-btn:not(.on):hover, .insp-action:not(.stop):hover:not(:disabled),
+.goal-bar .btn:not(.primary):hover:not(:disabled), .ho-bar .btn:not(.primary):hover:not(:disabled), .private-bar .btn:not(.primary):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--bg-active);
+}
+.fork-lineage-pill.active { border-color: transparent; }

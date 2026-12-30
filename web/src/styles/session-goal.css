@@ -521,7 +521,6 @@ button.fork-lineage-pill:hover {
 }
 .fork-lineage-pill.active {
   background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--accent-text);
 }
 .fork-lineage-action {
@@ -532,15 +531,12 @@ button.fork-lineage-pill:hover {
   height: 24px;
   padding: 0 9px;
   border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  border: 1px solid transparent;
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
 }
 .fork-lineage-action:hover:not(:disabled) {
-  background: var(--bg-elevated);
-  border-color: var(--border-default);
   color: var(--text-primary);
 }
 
