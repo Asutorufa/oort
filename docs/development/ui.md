@@ -61,14 +61,15 @@ Providers, projects, channels and other lists the user makes have no upper size,
 
 ## The Native theme (#325)
 
-Accent themes change colors; `native` also changes the layout, in CSS only. Panes meet edge to edge at 1px lines, the sidebar and headers are compact, messages of the user are compact bubbles without a frame, and controls use the system's fonts, the arrow cursor and no text selection.
+Accent themes change colors; `native` also changes the layout, in CSS only. It should read as a desktop app: panes meet edge to edge at 1px lines, every bar is 44px high, controls use the system's fonts, the arrow cursor and no text selection.
 
-- Colors are in `theme/tokens.css`. They are the same with every "Shell & surface" tone: a tone chosen for another theme does not tint this one. The accent is a neutral gray, so hover and selection have no hue; color tells a state or the primary action (below).
-- Fonts, corners and message bubbles are in `styles/message.css`, because shared pages need them. Everything else is in `styles/theme-native.css`.
-- There, `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.
-- The plain rules for buttons and fields in `index.css` read their size from `--btn-*` and `--field-*`, with the usual sizes as fallbacks. The theme sets those instead of overriding the rules, so a control with a size of its own keeps it.
-- The material of controls is one block there: two lists of button classes read `--native-face*` and `--native-primary*`, and `--face` and `--primary-face` carry hover and press. Faces are one flat color with a thin line, without gradients or highlights. With a mouse on a wide window, primary buttons and switches are green; the rest of the accent stays gray. A new button class with a fill of its own joins one of the lists; borderless ones stay flat.
-- Phones keep the usual layout, and touch screens the large targets. Floating panels are see-through only where their blur is drawn (not under reduced motion or transparency).
+- **Planes, not cards.** Three planes stand behind the text: the shell (sidebar), the columns beside a page, and the canvas. Groups of settings and widgets share one fill, `--bg-surface`, without a frame, and nothing inside a group gets another box.
+- **One green.** `--accent` marks what is on or acts: primary buttons, switches, checkboxes, focus, progress. A selected row is gray. Colors are in `theme/tokens.css` and are the same with every "Shell & surface" tone. A bot with another accent keeps its accent, on the planes of this theme.
+- **Monospace is for code.** In the interface `--mono` is the system's font with figures of one width; places that show code take `--font-code` back (`styles/native/shell.css`).
+- **Files.** `styles/message.css` has what shared pages need as well: fonts, corners, message bubbles, code, tables. The rest is in `styles/native/`: `shell.css` (planes, bars, sidebar, text and cursor), `controls.css` (buttons, switches, fields, menus, dialogs), `pages.css` (settings, Mission Control, Library) and `chat.css` (thread, composer, widgets).
+- **Scope.** `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.
+- **Controls.** The rules for buttons and fields in `index.css` read their size from `--btn-*` and `--field-*`, with the usual sizes as fallbacks. The theme sets those: 28px high, 24px for small ones, 30px for fields. `--face*` is the material of a raised button. A new button class with a fill of its own joins one of the lists in `controls.css`. `#native` in an `:is()` there matches nothing: it only lends its specificity, so that rules of single pages need no `!important`.
+- Phones keep the usual layout, and touch screens the large targets. Layout rules are inside `(min-width: 768px) and (pointer: fine)`.
 
 ## Chat scenes (#309)
 

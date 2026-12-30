@@ -1,0 +1,212 @@
+/* The Native theme, 2 of 4: controls. One material for all of them: a flat face, one hairline, 28px high
+   and 6px round; fields are 30px. What is on is the accent, what the pointer is on is a shade of gray,
+   and focus is a thin ring of the accent.
+
+   Sizes apply with a mouse on a wide window; phones keep their large targets. */
+
+[data-theme="native"][data-mode="light"] {
+  --face: #FFFFFF;
+  --face-hover: #F7F7F8;
+  --face-press: #EDEDEF;
+  --face-shadow: 0 1px 1px rgba(0, 0, 0, 0.045);
+  --face-line: rgba(0, 0, 0, 0.14);
+  --field: #FFFFFF;
+  --fill-line: rgba(0, 0, 0, 0.10);
+  --switch-off: rgba(0, 0, 0, 0.16);
+  --seg-track: rgba(0, 0, 0, 0.055);
+  --seg-pill: #FFFFFF;
+  --seg-pill-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.09);
+  --choice: #FFFFFF;
+}
+[data-theme="native"][data-mode="dark"] {
+  --face: #333335;
+  --face-hover: #3B3B3E;
+  --face-press: #2C2C2E;
+  --face-shadow: none;
+  --face-line: rgba(255, 255, 255, 0.075);
+  --field: rgba(0, 0, 0, 0.18);
+  --fill-line: rgba(255, 255, 255, 0.09);
+  --switch-off: rgba(255, 255, 255, 0.17);
+  --seg-track: rgba(255, 255, 255, 0.06);
+  --seg-pill: #424245;
+  --seg-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --choice: rgba(255, 255, 255, 0.07);
+}
+[data-theme="native"] {
+  --ring: color-mix(in srgb, var(--accent) 55%, transparent);
+  --btn-secondary-bg: var(--face);
+}
+
+/* ===== corners ===== */
+/* No stronger than the plain rules for these elements: many buttons are round, or parts of a strip. */
+:where([data-theme="native"]) :is(button, input, textarea, select) { border-radius: 6px; }
+[data-theme="native"] :is(.btn, .button):where(:not(.send, [class*="pill"], [class*="chip"])) { border-radius: 6px; }
+[data-theme="native"] :is(.select-trigger, .head-action, .accent-card, .menu-item, .add-row, .model-source, .modal-close, .pop-row, .cmdk-item) { border-radius: 6px; }
+[data-theme="native"] .settings :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: 6px; }
+
+/* ===== focus ===== */
+[data-theme="native"] :is(button, .btn, a, [role="button"], [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+[data-theme="native"] :is(.thread, .modal, .pop):focus-visible { outline: none; }
+
+@media (min-width: 768px) and (pointer: fine) {
+  /* The plain rules in index.css take these, so a control with a size of its own keeps it. */
+  [data-theme="native"] {
+    --btn-pad: 4px 11px;
+    --btn-size: 12.5px;
+    --btn-line: 18px;
+    --field-pad: 4px 9px;
+    --field-size: 13px;
+    --field-line: 20px;
+  }
+
+  /* ===== push buttons ===== */
+  /* `#native` is no element. Each page has rules for its own buttons, some of them seven classes long; one
+     id in the list puts this material over all of them, in one place. */
+  [data-theme="native"] :is(#native,
+    .btn:not(.primary, .ghost, .danger, .send, .tool-btn, .link), .danger-outline:not(.ghost), .settings button.danger,
+    .head-action:not(.primary-action), .pf-btn.secondary, .mc-btn.outline,
+    .wb-btn-outline, .wb-btn-soft, .wb-btn-danger, .wb-chip-btn, .wb-wt-banner-btn:not(.is-primary),
+    .canvas-tool-btn, .cv-btn, .term-btn:not(.primary), .insp-action, .history-seq-btn,
+    .kb-btn-sm, .ch-test, .au-action:not(.primary), .nc-deny, .fork-lineage-action, .goal-danger-btn,
+    .acp-preset, .mini-chip, .toggle-chip, .chip-btn
+  ) {
+    border: 1px solid var(--face-line);
+    border-radius: 6px;
+    background: var(--face);
+    box-shadow: var(--face-shadow);
+  }
+  [data-theme="native"] :is(#native,
+    button.primary, .btn.primary, .btn.send:not(:disabled, .danger), .head-action.primary-action, .pf-btn.save, .mc-btn.primary,
+    .wb-btn-primary, .wb-wt-banner-btn.is-primary, .wb-tab-save-btn, .term-btn.primary, .nc-approve
+  ) {
+    border: 1px solid var(--fill-line);
+    background: var(--primary);
+    box-shadow: var(--face-shadow);
+    color: var(--on-primary);
+    font-weight: 500;
+    opacity: 1;
+  }
+  [data-theme="native"] :is(#native, button, .btn, .button):hover:not(:disabled) { --face: var(--face-hover); --primary: var(--primary-hover); }
+  [data-theme="native"] :is(#native, button, .btn, .button):active:not(:disabled) { --face: var(--face-press); }
+  [data-theme="native"] :is(#native, .acp-preset, .wb-chip-btn, .canvas-tool-btn, .cv-btn, .insp-action):is(.on, .active, .chosen, [aria-pressed="true"]) { background: var(--bg-active); box-shadow: none; }
+  /* One action on every card of a grid is an offer, and no page has nine main actions. */
+  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):not(:disabled) { border-color: var(--face-line); background: var(--face); box-shadow: var(--face-shadow); color: var(--text-primary); }
+  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):hover:not(:disabled) { background: var(--face-hover); }
+  /* Several of these can be on at once, side by side: the tint tells them apart from the raised ones. */
+  [data-theme="native"] :is(#native, .toggle-chip):is(.on, .active, [aria-pressed="true"], :has(input:checked)) {
+    border-color: var(--accent-border);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow: none;
+    color: var(--text-primary);
+  }
+  /* Turned off, a filled button is gray: a pale accent would still look like the way on. */
+  [data-theme="native"] :is(#native, button.primary, .btn.primary, .btn.send, .head-action.primary-action, .pf-btn.save, .mc-btn.primary, .wb-btn-primary, .wb-tab-save-btn, .term-btn.primary):disabled {
+    border-color: transparent;
+    background: var(--bg-active);
+    box-shadow: none;
+    color: var(--text-muted);
+    opacity: 1;
+  }
+  [data-theme="native"] :is(#native,
+    .btn:not(.send, .tool-btn, .link, .icon, .small, .sm, .ghost, .chat-panes *, .chat-pops *), .head-action, .pf-btn, .mc-btn:not(.sm), .ch-test, .au-action, .danger-outline
+  ) { height: 28px; min-height: 0; padding: 0 11px; border-radius: 6px; font-size: 12.5px; }
+  [data-theme="native"] :is(#native,
+    .btn.small:not(.icon, .ghost), .btn.sm:not(.icon, .ghost), .mc-btn.sm, .wb-btn-primary, .wb-btn-outline, .wb-btn-soft, .wb-btn-danger, .wb-tab-save-btn, .nc-approve, .nc-deny
+  ) { height: 24px; min-height: 0; padding: 0 9px; border-radius: 6px; font-size: 12px; }
+  [data-theme="native"] :is(#native, .btn.ghost, .mc-btn.tertiary, .icon-btn, .insp-icon):hover:not(:disabled) { background: var(--bg-hover); }
+
+  /* ===== switches, check boxes, radio buttons ===== */
+  [data-theme="native"] .switch { background: var(--switch-off); }
+  [data-theme="native"] :is(#native, .switch.on, .switch.on:hover:not(:disabled)) { background: var(--primary); }
+  [data-theme="native"] :is(#native, .switch .switch-knob) { background: #FFFFFF; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24); }
+  [data-theme="native"] :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--primary); }
+  [data-theme="native"] .checkbox-box { border-color: var(--border-strong); border-radius: 4px; background: var(--field); }
+  [data-theme="native"] .checkbox.on .checkbox-box { border-color: transparent; background: var(--primary); color: var(--on-primary); }
+
+  /* ===== segments ===== */
+  [data-theme="native"] :is(#native, .segmented, .sb-group-toggle, .wb-seg, .canvas-viewports) { padding: 2px; border: 0; border-radius: 7px; background: var(--seg-track); box-shadow: none; }
+  [data-theme="native"] :is(#native, .segmented button, .sb-group-toggle button) { height: 24px; min-height: 0; padding: 0 11px; border-radius: 5px; font-size: 12px; font-weight: 500; line-height: 18px; }
+  [data-theme="native"] :is(#native, .segmented-pill, .sb-group-pill, .wb-seg-pill) { border: 0; border-radius: 5px; background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); }
+  [data-theme="native"] :is(#native, .wb-seg button.active:not(:has(.wb-seg-pill)), .cv-seg-btn[aria-pressed="true"]) { border-radius: 5px; background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); }
+
+  [data-theme="native"] :is(#native, .canvas-vp-btn).on { background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); font-weight: 500; }
+  [data-theme="native"] :is(#native, .canvas-kind-badge) { border-radius: 5px; font-weight: 500; letter-spacing: 0; }
+  /* Eight steps of reasoning in the width of a menu. */
+  [data-theme="native"] :is(#native, .model-pop .segmented button) { flex: 1 1 auto; padding: 0 3px; font-size: 11.5px; }
+
+  /* ===== fields ===== */
+  [data-theme="native"] :is(.field, .pf) input:where(:not([type="range"], .mem-tags-box input)) { height: 30px; }
+  :root[data-theme="native"] :is(
+    .wsp-field, .pf-inline, .kv-row input, .mem-search, .u-input-wrap, .mcp-prompt-arg-field input,
+    .au-box, .au-field .select-trigger:not(.ghost), .au-field .wsp-field, .ch-input, .ch-box,
+    .approvals-test-bar input:not([type="checkbox"]), .approvals-test-bar .select-trigger,
+    .approvals-form-grid input:not([type="checkbox"]), .approvals-reviewer-grid input:not([type="range"])
+  ) { height: 30px; border-radius: 6px; }
+  [data-theme="native"] .select-trigger:where(:not(.tool, .ghost)) { height: 30px; font-size: 13px; }
+  [data-theme="native"] .widget { --control-h: 30px; }
+  [data-theme="native"] :is(.au-text, .ch-textarea, .mc-search, .lib-search-box) { border-radius: 6px; }
+
+  [data-theme="native"] :is(#native,
+    .settings :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box) input), textarea),
+    .modal :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .cmdk-search) input), textarea),
+    .widget .wfield > input:not([type="range"], [type="checkbox"]),
+    .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .lib-search-box, .au-box, .ch-box, .wb-commit-box textarea
+  ) { border: 1px solid var(--border-default); border-radius: 6px; background: var(--field); box-shadow: none; }
+  /* A menu button is a button: it has the face of one. */
+  [data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)) { border: 1px solid var(--face-line); background: var(--face); box-shadow: var(--face-shadow); }
+  [data-theme="native"] :is(#native,
+    .settings :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box) input), textarea),
+    .modal :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .cmdk-search) input), textarea),
+    .widget .wfield > input, .wb-commit-box textarea
+  ):focus,
+  [data-theme="native"] :is(#native, .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .au-box, .ch-box):focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--ring);
+  }
+  /* Search is part of a list, not of a form. */
+  :root[data-theme="native"] :is(#native, .mc-search, .lib-search-box, .mem-search, .wb-search-box, .sb-search):not(:focus-within) { border: 1px solid transparent; background: var(--seg-track); box-shadow: none; }
+
+  /* ===== labels ===== */
+  /* A state is a word on its own tint; everything else is plain text on gray. */
+  [data-theme="native"] :is(#native, .badge, .pill, .chip, .mc-pill, .mc-live, .mc-quota .acp-quota, .dsk-state-badge, .ch-pill, .mem-scope-badge, .mem-head-scope, .acp-proto-pill, .wb-env-pill, .proj-badge, .dsk-pill, .status-chip, .pop-tag, .hint-chip) {
+    border-color: transparent;
+    border-radius: 5px;
+    box-shadow: none;
+  }
+  [data-theme="native"] :is(.mem-head-scope, .mem-scope-badge, .hint-chip, .pop-tag, .dsk-pill.muted, .proj-badge.rw) { background: var(--bg-active); color: var(--text-secondary); }
+  [data-theme="native"] :is(.badge, .pill, .chip):where(:not(.ok, .warn, .error, .danger)) { background: var(--bg-active); }
+  [data-theme="native"] :is(#native, kbd, .kbd-cap, .mc-kbd, .pop-kbd, .new-chat-shortcut, .sb-shortcut, .wb-search-kbd) {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-family: var(--font);
+  }
+  [data-theme="native"] :is(#native, .kbd-cap) { min-width: 18px; padding: 0 5px; border-radius: 4px; background: var(--bg-active); color: var(--text-secondary); text-align: center; }
+}
+
+/* ===== floating panels ===== */
+/* A layer opened in a bot's chat stands on the body and has the theme itself. The hairline of all of
+   them is in their shadow, so it does not add to what is under it. */
+:is([data-theme="native"] :is(.pop, .picker-pop, .plan-pop), [data-theme="native"]:is(.pop, .picker-pop, .plan-pop)) {
+  border-color: var(--border-subtle);
+  border-radius: 9px;
+  box-shadow: var(--shadow-pop);
+}
+@media (min-width: 768px) {
+  [data-theme="native"] :is(.modal, .cmdk-dialog, .shortcuts-dialog, .side-ask) { border: 1px solid var(--border-subtle); border-radius: 12px; box-shadow: var(--shadow-modal); }
+  /* The window behind a dialog is dimmed, not frosted. */
+  :root[data-theme="native"] :is(.modal-backdrop, .mc-drawer-backdrop) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-theme="native"] .mc-drawer-backdrop { background: transparent; }
+}
+/* Only where the blur is drawn: reduced-motion.css takes it away, and text would show through. */
+@media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) {
+  :is([data-theme="native"] :is(.pop, .picker-pop, .plan-pop), [data-theme="native"]:is(.pop, .picker-pop, .plan-pop)) {
+    background-color: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+    -webkit-backdrop-filter: blur(24px) saturate(1.6);
+    backdrop-filter: blur(24px) saturate(1.6);
+  }
+}
+@media (min-width: 768px) and (pointer: fine) {
+  [data-theme="native"] :is(.menu-pop, .pop) .menu-item { min-height: 28px; padding-block: 3px; font-size: 13px; }
+}

@@ -1,8 +1,8 @@
 /* Oort design tokens.
    90% quiet surfaces + a small accent. Five presets (forest sage, the default, observatory,
    terracotta, lunar = monochrome and native) differ in the accent (observatory also brings warm
-   archival paper surfaces, native neutral desktop ones and a layout, styles/theme-native.css); light / dark switch the neutrals, and in light mode the shell &
-   surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
+   archival paper surfaces, native neutral desktop ones and a layout, styles/native/); light / dark
+   switch the neutrals, and in light mode the shell & surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
    <html data-theme="forest|observatory|terracotta|lunar|native" data-mode="light|dark" data-surface="crisp|mist|tinted">.
 
    The accent marks what can be acted on, what is selected and what matters: primary buttons, the
@@ -208,7 +208,7 @@
   --swatch-observatory: #1C1B18;
   --swatch-terracotta: #C2593E;
   --swatch-lunar: #18181B;       /* stays neutral dark in both modes */
-  --swatch-native: #2B2B30;
+  --swatch-native: #55555D;
 }
 :root,
 [data-theme="forest"][data-mode="light"] {
@@ -310,67 +310,91 @@
   --accent-border: rgba(234, 228, 214, 0.30);
   --accent-text: #EAE4D6;
 }
-/* Native has no hue: green, amber and red in it always tell a state. It has planes of its own in light mode as well: after the surface tones, and as specific, so that
-   none of them tints it. */
-[data-theme="native"][data-mode="light"] {
-  --bg-shell: #ECEEEF;
-  --bg-sidebar: #ECEEEF;
+/* Native: neutral planes with a trace of blue, one green for what is on or acts, and gray for what is
+   selected. Three planes stand behind the text (shell, the second columns, canvas) and one fill groups
+   settings. After the surface tones, and more specific, so that none of them tints it. The chat of a bot
+   with another accent keeps these planes, and only the accent is its own. */
+[data-theme="native"][data-mode="light"],
+:root[data-theme="native"] [data-theme][data-mode="light"] {
+  --bg-shell: #F0F0F2;
+  --bg-sidebar: #F0F0F2;
+  --bg-column: #F8F8F9;
   --bg-canvas: #FFFFFF;
-  --bg-subcard: #F5F5F7;
-  --bg-surface: #F5F5F7;
+  --bg-subcard: #F6F6F7;
+  --bg-surface: #F6F6F7;
   --bg-elevated: #FFFFFF;
-  --bg-user-bubble: #F5F5F7;
-  --bg-code: #F5F5F7;
-  --bg-muted: #E8E9EB;
-  --text-primary: #161618;
-  --text-secondary: #5C5C64;
-  --text-muted: #8A8A93;
-  --text-on-muted: #5C5C64;
-  --grid: #E8E9EB;
-  --border-subtle: rgba(0, 0, 0, 0.07);
-  --border-default: rgba(0, 0, 0, 0.12);
-  --bg-menu-hover: #F0F0F2;
-  --bg-menu-active: #E8E9EB;
-  --bg-selected: rgba(0, 0, 0, 0.075);
+  --bg-user-bubble: #F1F1F3;
+  --bg-code: #F7F7F8;
+  --bg-muted: #E9E9EC;
+  --bg-hover: rgba(0, 0, 0, 0.045);
+  --bg-selected: rgba(0, 0, 0, 0.085);
   --bg-active: rgba(0, 0, 0, 0.075);
-  --accent: #2B2B30;
-  --accent-hover: #3F3F46;
+  --bg-menu-hover: #EFEFF1;
+  --bg-menu-active: #E8E8EB;
+  --text-primary: #1A1A1D;
+  --text-secondary: #55555D;
+  --text-muted: #6E6E77;
+  --text-on-muted: #55555D;
+  --grid: #E9E9EC;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-default: rgba(0, 0, 0, 0.14);
+  --border-strong: rgba(0, 0, 0, 0.26);
+  --overlay: rgba(0, 0, 0, 0.22);
+  --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.10), 0 8px 28px -4px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --shadow-modal: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 24px 64px -8px rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.08);
+}
+[data-theme="native"][data-mode="light"] {
+  --accent: #2F6B52;
+  --accent-hover: #285D47;
   --on-accent: #FFFFFF;
-  --chart-1: #3F3F46;
+  --chart-1: #2F6B52;
   --accent-subtle: rgba(0, 0, 0, 0.06);
   --accent-soft: rgba(0, 0, 0, 0.06);
-  --accent-border: rgba(0, 0, 0, 0.26);
-  --accent-text: #161618;
+  --accent-border: rgba(47, 107, 82, 0.45);
+  --accent-text: #1A1A1D;
+}
+[data-theme="native"][data-mode="dark"],
+:root[data-theme="native"] [data-theme][data-mode="dark"] {
+  --bg-shell: #171718;
+  --bg-sidebar: #171718;
+  --bg-column: #1B1B1C;
+  --bg-canvas: #1F1F20;
+  --bg-subcard: #272728;
+  --bg-surface: #272728;
+  --bg-elevated: #2B2B2D;
+  --bg-user-bubble: #2D2D2F;
+  --bg-code: #19191A;
+  --bg-muted: #343436;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-selected: rgba(255, 255, 255, 0.10);
+  --bg-active: rgba(255, 255, 255, 0.09);
+  --bg-menu-hover: #37373A;
+  --bg-menu-active: #3E3E41;
+  --text-primary: #E8E8EB;
+  --text-secondary: #A9A9B2;
+  --text-muted: #83838D;
+  --text-on-muted: #B4B4BB;
+  --grid: #323234;
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.26);
+  --overlay: rgba(0, 0, 0, 0.42);
+  --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.6), 0 10px 32px -4px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --shadow-modal: 0 0 0 0.5px rgba(0, 0, 0, 0.7), 0 28px 72px -8px rgba(0, 0, 0, 0.6), 0 6px 18px rgba(0, 0, 0, 0.3);
 }
 [data-theme="native"][data-mode="dark"] {
-  --bg-shell: #141416;
-  --bg-sidebar: #141416;
-  --bg-canvas: #1A1A1D;
-  --bg-subcard: #202024;
-  --bg-surface: #202024;
-  --bg-elevated: #232328;
-  --bg-user-bubble: #212125;
-  --bg-code: #202024;
-  --bg-muted: #2A2A2F;
-  --bg-selected: rgba(255, 255, 255, 0.09);
-  --bg-active: rgba(255, 255, 255, 0.09);
-  --bg-menu-hover: #2C2C32;
-  --bg-menu-active: #34343B;
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-default: rgba(255, 255, 255, 0.12);
-  --text-primary: #ECECEF;
-  --text-secondary: #9E9EA8;
-  --text-muted: #6B6B75;
-  --text-on-muted: #B4B4BB;
-  --grid: #2A2A2F;
-  --accent: #E4E4E8;
-  --accent-hover: #CFCFD5;
-  --on-accent: #161618;
-  --chart-1: #D4D4D9;
+  --accent: #6BB292;
+  --accent-hover: #7DBFA1;
+  --on-accent: #0F1F18;
+  --chart-1: #5BA483;
+  /* White on the full accent would not be legible: what is filled takes a deeper step of it. */
+  --primary: #37795D;
+  --primary-hover: #408668;
+  --on-primary: #FFFFFF;
   --accent-subtle: rgba(255, 255, 255, 0.09);
   --accent-soft: rgba(255, 255, 255, 0.09);
-  --accent-border: rgba(255, 255, 255, 0.30);
-  --accent-text: #ECECEF;
+  --accent-border: rgba(107, 178, 146, 0.5);
+  --accent-text: #E8E8EB;
 }
 
 /* ----- aliases used by older rules (again in a `ThemeScope`, whose neutrals differ) ----- */
