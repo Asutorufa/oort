@@ -147,34 +147,36 @@
    Only with a mouse on a wide window, as the sizes above. */
 @media (min-width: 768px) and (pointer: fine) {
   [data-theme="native"][data-mode="light"] {
-    --native-face: linear-gradient(#FFFFFF, #F7F7F9);
-    --native-face-hover: linear-gradient(#F9F9FB, #F9F9FB);
-    --native-face-active: linear-gradient(#EFEFF2, #EFEFF2);
-    --native-face-line: rgba(0, 0, 0, 0.14);
-    --native-face-foot: rgba(0, 0, 0, 0.20);
-    --native-face-depth: 0 1px 1px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-    --native-primary: #4A4A52;
-    --native-primary-hover: #55555E;
-    --native-primary-active: #3E3E46;
+    --native-face: #FFFFFF;
+    --native-face-hover: #F5F5F7;
+    --native-face-active: #EBEBEE;
+    --native-face-line: rgba(0, 0, 0, 0.13);
+    --native-face-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
+    --native-primary: #2F6B52;
+    --native-primary-hover: #285D47;
+    --native-primary-active: #224F3C;
     --native-primary-line: rgba(0, 0, 0, 0.12);
-    --native-switch: #5A5A64;
+    --native-primary-shadow: 0 1px 1px rgba(0, 0, 0, 0.08);
+    --native-switch: #2F6B52;
+    --seg-track: rgba(0, 0, 0, 0.04);
     --seg-pill: #FFFFFF;
-    --seg-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+    --seg-pill-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.05);
   }
   [data-theme="native"][data-mode="dark"] {
-    --native-face: linear-gradient(#2E2E34, #27272C);
-    --native-face-hover: linear-gradient(#333339, #333339);
-    --native-face-active: linear-gradient(#242429, #242429);
-    --native-face-line: rgba(255, 255, 255, 0.12);
-    --native-face-foot: rgba(255, 255, 255, 0.12);
-    --native-face-depth: 0 1px 1px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    --native-primary: #5A5A64;
-    --native-primary-hover: #666671;
-    --native-primary-active: #4E4E57;
-    --native-primary-line: rgba(255, 255, 255, 0.12);
-    --native-switch: #7C7C88;
-    --seg-pill: #34343B;
-    --seg-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --native-face: #26262B;
+    --native-face-hover: #2E2E34;
+    --native-face-active: #212125;
+    --native-face-line: rgba(255, 255, 255, 0.10);
+    --native-face-shadow: none;
+    --native-primary: #34785B;
+    --native-primary-hover: #3A8264;
+    --native-primary-active: #2D694F;
+    --native-primary-line: rgba(255, 255, 255, 0.10);
+    --native-primary-shadow: none;
+    --native-switch: #3E8E6B;
+    --seg-track: rgba(255, 255, 255, 0.04);
+    --seg-pill: #2C2C31;
+    --seg-pill-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
   [data-theme="native"] {
     --native-on-primary: #FFFFFF;
@@ -198,7 +200,6 @@
   }
   [data-theme="native"] :is(button, .btn, .button):is(:active, .on, .active, .chosen, [aria-pressed="true"]):not(:disabled) {
     --face: var(--native-face-active);
-    --face-depth: inset 0 1px 1px rgba(0, 0, 0, 0.06);
     --primary-face: var(--native-primary-active);
   }
 
@@ -213,10 +214,9 @@
     .acp-preset, .mini-chip, .toggle-chip, .chip-btn
   ) {
     border: 1px solid var(--native-face-line);
-    border-bottom-color: var(--native-face-foot);
     border-radius: 6px;
-    background: var(--face, var(--native-face)) border-box;
-    box-shadow: var(--face-depth, var(--native-face-depth));
+    background: var(--face, var(--native-face));
+    box-shadow: var(--native-face-shadow);
   }
   [data-theme="native"] :is(#native-material,
     button.primary:not(.send), .btn.primary:not(.send), .head-action.primary-action, .pf-btn.save, .mc-btn.primary,
@@ -239,8 +239,8 @@
     button.primary, .btn.primary, .btn.send:not(:disabled, .danger), .head-action.primary-action, .pf-btn.save, .mc-btn.primary,
     .wb-btn-primary, .wb-wt-banner-btn.is-primary, .wb-tab-save-btn, .term-btn.primary, .nc-approve
   ) {
-    background: linear-gradient(rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0)) border-box, var(--primary-face, var(--native-primary));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.14);
+    background: var(--primary-face, var(--native-primary));
+    box-shadow: var(--native-primary-shadow);
     color: var(--native-on-primary);
   }
   :root[data-theme="native"] .mission .mc-btn.primary:hover:not(:disabled) { opacity: 1; }
@@ -250,7 +250,6 @@
   [data-theme="native"] .ch-test { height: 28px; padding: 0 10px; }
 
   /* Switches and check boxes. */
-  [data-theme="native"] :is(#native-material, .switch) { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12); }
   [data-theme="native"] :is(#native-material, .switch.on) { background: var(--native-switch); }
   [data-theme="native"] :is(#native-material, .switch.on:hover:not(:disabled)) { background: color-mix(in srgb, var(--native-switch) 90%, var(--text-primary)); }
   [data-theme="native"] .switch .switch-knob { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.08); }
@@ -258,39 +257,44 @@
   [data-theme="native"] .checkbox.on .checkbox-box { border-color: transparent; background: var(--native-switch); color: var(--native-on-primary); }
   [data-theme="native"] :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--native-switch); }
 
-  /* Segments: a sunk track, a raised piece. */
-  [data-theme="native"] :is(.segmented, .sb-actions .sb-group-toggle, .wb-seg, .cv-mode-group) { box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05); }
+  /* Segments: a thin flat track, the chosen piece a shade off it. */
+  [data-theme="native"] :is(#native-material, .segmented) { padding: 2px; border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--seg-track); box-shadow: none; }
+  [data-theme="native"] :is(#native-material, .segmented button) { height: auto; min-height: 0; padding: 2px 10px; border-radius: 5px; font-size: 12px; line-height: 20px; }
+  [data-theme="native"] :is(#native-material, .segmented-pill) { border: 0; border-radius: 5px; background: var(--seg-pill); box-shadow: var(--seg-pill-shadow); }
   [data-theme="native"] :is(.wb-seg-pill, .wb-seg button.active:not(:has(.wb-seg-pill)), .cv-seg-btn[aria-pressed="true"], .sb-group-pill) {
     background: var(--seg-pill);
     box-shadow: var(--seg-pill-shadow);
   }
 
-  /* Fields are sunk where buttons are raised. The plain rule is as weak as the one in index.css, so
-     a field inside another box stays bare; that box is listed below. */
-  :where([data-theme="native"]) :is(input, textarea, select):where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], .lib-search-input)) {
-    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.04);
-  }
+  /* Fields: a line, no depth. */
   [data-theme="native"] :is(
     .select-trigger:not(.tool, .ghost), .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box,
     .au-box, .au-text, .ch-input, .ch-box, .ch-textarea, .wb-commit-box textarea
-  ):not(:focus, :focus-within, .open) { border: 1px solid var(--border-default); box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.04); }
+  ):not(:focus, :focus-within, .open) { border: 1px solid var(--border-default); box-shadow: none; }
   /* Focus is one thin line, on the box where there is one. */
   [data-theme="native"] :is(
     .wsp-field, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .au-box, .ch-box
   ):focus-within { border: 1px solid var(--border-strong); box-shadow: 0 0 0 1px var(--border-default); }
   [data-theme="native"] .settings :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):not(:focus) { border-color: var(--border-default); }
 
-  /* Filters and badges of Mission Control: a quiet plane, never a black pill. */
-  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab) { padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
-  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab):hover:not(:disabled, .on) { background: var(--bg-hover); color: var(--text-primary); }
-  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab).on,
-  :root[data-theme="native"] .mission :is(.mc-chip, .mc-tab).on:hover:not(:disabled) { color: var(--text-primary); }
-  :root[data-theme="native"] :is(.mc-chip-pill, .mc-tab-pill) { inset: -1px; border: 1px solid var(--border-default); background: var(--bg-selected); }
-  :root[data-theme="native"] :is(.mc-pill, .mc-live, .mc-quota .acp-quota, .badge, .dsk-state-badge) { border-radius: 5px; }
+  /* Mission Control: filters and badges are quiet planes without a frame. */
+  :root[data-theme="native"] .mission .mc-tab { padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
+  :root[data-theme="native"] .mission .mc-tab:hover:not(:disabled, .on) { background: var(--bg-hover); color: var(--text-primary); }
+  :root[data-theme="native"] .mission .mc-tab.on,
+  :root[data-theme="native"] .mission .mc-tab.on:hover:not(:disabled) { color: var(--text-primary); }
+  :root[data-theme="native"] .mc-tab-pill { inset: -1px; background: var(--bg-selected); }
+  :root[data-theme="native"] :is(#native-material, .mc-pill, .mc-live, .mc-quota .acp-quota, .badge, .dsk-state-badge) { border-color: transparent; border-radius: 5px; }
+  /* One frame per card: its state only tints the line, and what is inside is a plane without one. */
+  :root[data-theme="native"] .mc-card { --tone: var(--border-default); border-color: color-mix(in srgb, var(--tone) 24%, var(--border-subtle)); box-shadow: none; }
+  :root[data-theme="native"] .mc-card.tone-warn { --tone: var(--warn); }
+  :root[data-theme="native"] .mc-card.tone-ok { --tone: var(--ok); }
+  :root[data-theme="native"] .mc-card.tone-danger { --tone: var(--danger); }
+  :root[data-theme="native"] .mc-card:hover { border-color: color-mix(in srgb, var(--tone) 40%, var(--border-default)); }
+  :root[data-theme="native"] .mc-drawer-request { border-color: color-mix(in srgb, var(--warn) 24%, var(--border-subtle)); }
+  :root[data-theme="native"] :is(.mc-tool, .mc-live-panel, .mc-banner) { border-color: transparent; }
 }
 
 /* ===== 4. Conversation: cards and code (messages are in message.css) ===== */
-[data-theme="native"] .row-user .sticker-user { align-self: flex-start; }
 [data-theme="native"] .edit-card { max-width: 100%; border-width: 1px; border-radius: 8px; box-shadow: none; }
 [data-theme="native"] :is(.canvas-card, .msg-images.count-1 button, .note, .reload-note) { border-radius: 8px; }
 
@@ -343,8 +347,9 @@
   :root[data-theme="native"] .settings-head { padding-bottom: 12px; margin-bottom: 16px; }
   :root[data-theme="native"] .settings-head h1 { font-size: 17px; line-height: 24px; }
 
-  [data-theme="native"] .widget-head { padding: 10px 12px 0; }
-  [data-theme="native"] .widget-body { padding: 8px 12px 12px; }
+  /* Not in a `.widget-card`: those keep their own, or none around a table. */
+  [data-theme="native"] .widget:not(.widget-card) > .widget-head { padding: 10px 12px 0; }
+  [data-theme="native"] .widget:not(.widget-card) > .widget-body { padding: 8px 12px 12px; }
   [data-theme="native"] .widget > .decision { padding: 8px 12px 10px; }
 
   /* ----- rhythm of the thread; that of a message is in message.css ----- */
