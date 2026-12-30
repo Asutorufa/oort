@@ -158,7 +158,7 @@ pub fn opening(state: &AgentState) -> Option<(String, String)> {
         .map(Message::text)
         .filter(|t| !t.trim().is_empty())
         .collect();
-    let mut user = messages[first].text();
+    let mut user = crate::session_control_tools::without_sender_header(&messages[first].text());
     // A question made of images only still deserves a name.
     if user.trim().is_empty()
         && messages[first]

@@ -211,6 +211,7 @@ Markdown export does not.
 | `0051_named_bots` | Bot columns on `presets` (#256) |
 | `0073_session_notices` | `session_notices` |
 | `0076_shared_snapshots` | `shared_snapshots` (#305); triggers keep the content and token of a link fixed and a revoked one revoked |
+| `0083_session_reply_peers` | `session_reply_peers` (#320): who a session may answer outside its project |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

@@ -60,6 +60,7 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 | `utilities` | `current_time`, `web_fetch`, `view_image`, `web_search` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses; `view_image` shows the model one picture from a URL or a workspace file (see below); `web_search` (see below) |
 | `subagent` | `spawn_subagent` | see below |
 | `workspace` | `read_file`, `search_in_file`, `glob`, `grep_files`, `write_file`, `edit_file`, `save_attachment`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes and edits show a diff; `edit_file` takes `edits` for one file, each replacing a unique `old_text` (or all with `replace_all`), applied in order as one diff and only if all of them match; `glob` and `grep_files` are read-only, honor `.gitignore`, and skip `.git`, symlinks and (`grep_files`) binary files; `run_command` asks unless an allow rule, an offline sandbox or `auto_all` approves it (`auto_all` never approves `sandbox: false`), has a timeout and is killed with its process group on interrupt |
+| `session_control` | `list_sessions`, `wait_session`, `send_message`, `create_session`, `stop_session` | other Oort sessions of the same project; a session made by `create_session` has no `create_session` and `stop_session` (see [Messages between sessions](sessions.md#messages-between-sessions-230-320)). A [private chat](sessions.md#private-chats-278) has none of them |
 
 ## On-demand MCP tools
 

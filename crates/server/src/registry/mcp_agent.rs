@@ -347,7 +347,7 @@ impl Registry {
                 );
             }
             if sel.groups.contains(&Group::SessionControl) {
-                let allow_control =
+                let allow_lifecycle =
                     sel.spawn_depth < crate::external_agent::MAX_SESSION_SPAWN_DEPTH;
                 let sc_scope = sel.runtime.as_ref().and_then(|r| {
                     self.session_manager().map(|mgr| {
@@ -363,7 +363,8 @@ impl Registry {
                     Namespace::None,
                     Arc::new(crate::session_control_tools::executor(
                         sc_scope,
-                        allow_control,
+                        true,
+                        allow_lifecycle,
                         false,
                     )),
                 );

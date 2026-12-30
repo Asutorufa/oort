@@ -620,6 +620,7 @@ pub(super) async fn delete_session_removes_everything_but_raw_deletes_stay_block
 mod concurrency;
 mod config_and_memory;
 mod notices;
+mod reply_peers;
 mod session_list;
 
 #[tokio::test]

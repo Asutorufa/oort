@@ -809,6 +809,41 @@ impl SessionStore for SqliteSessionStore {
         Ok(())
     }
 
+    async fn record_reply_peer(
+        &self,
+        target_session_id: &str,
+        peer_session_id: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO session_reply_peers (target_session_id, peer_session_id, updated_at) \
+             VALUES (?, ?, ?) ON CONFLICT (target_session_id, peer_session_id) \
+             DO UPDATE SET updated_at = excluded.updated_at",
+        )
+        .bind(target_session_id)
+        .bind(peer_session_id)
+        .bind(now_ms())
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
+        Ok(())
+    }
+
+    async fn is_reply_peer(
+        &self,
+        target_session_id: &str,
+        peer_session_id: &str,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM session_reply_peers \
+             WHERE target_session_id = ? AND peer_session_id = ?)",
+        )
+        .bind(target_session_id)
+        .bind(peer_session_id)
+        .fetch_one(&self.read_pool)
+        .await
+        .map_err(backend)
+    }
+
     async fn delete_session(&self, id: &str) -> Result<(), StoreError> {
         let _files = self.files_lock.lock().await;
         let mut files = Vec::new();
