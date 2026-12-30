@@ -931,7 +931,7 @@ button.lib-mobile-scope-btn:hover:not(:disabled) { background: var(--bg-hover); 
   .lib-shell, .lib-shell.nav-collapsed { grid-template-columns: var(--lib-nav-w) minmax(0, 1fr); }
   .lib-shell.nav-collapsed .lib-nav { border-right-color: var(--border-subtle); }
   .lib-shell.nav-collapsed .lib-nav-inner { opacity: 1; transform: none; }
-  .lib-shell.stage-maximized { grid-template-columns: 0px 0px minmax(0, 1fr); }
+  .lib-shell.stage-maximized { grid-template-columns: 0px minmax(0, 1fr); }
   .lib-list-inner { width: 100%; }
   .lib-shell.has-selection .lib-list-pane, .lib-shell:not(.has-selection) .lib-stage { display: none; }
   .lib-mobile-back { display: inline-flex; }

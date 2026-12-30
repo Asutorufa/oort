@@ -449,11 +449,13 @@ export function LibraryView({
     }
   })();
 
+  // Back on the list (or after deleting the item) there is no stage to maximize.
+  const stageMaximized = maximized && !(isSingleStage && !selectedId);
   const shellClass = [
     "lib-shell",
     selectedId ? "has-selection" : "",
     mobileNavOpen ? "mobile-nav-open" : "",
-    maximized ? "stage-maximized" : navCollapsed ? "nav-collapsed" : "",
+    stageMaximized ? "stage-maximized" : navCollapsed ? "nav-collapsed" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -470,7 +472,7 @@ export function LibraryView({
     <div ref={shellRef} className={shellClass}>
       <LibraryNav
         navRef={navRef}
-        collapsed={!mobileNavOpen && (maximized || (!isSingleStage && navCollapsed))}
+        collapsed={!mobileNavOpen && (stageMaximized || (!isSingleStage && navCollapsed))}
         tree={tree}
         scope={scope}
         onSelectScope={(next, trigger) => {
@@ -518,7 +520,7 @@ export function LibraryView({
 
       <LibraryList
         listScrollRef={listScrollRef}
-        collapsed={maximized}
+        collapsed={stageMaximized}
         scopeMode={scope.mode}
         isRecentMode={scope.mode === "recent"}
         scopeLabel={scopeLabel}
