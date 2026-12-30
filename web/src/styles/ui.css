@@ -19,7 +19,7 @@
 .select-trigger { justify-content: flex-start; gap: 8px; height: var(--control-h); padding: 0 10px 0 12px; border-radius: var(--control-r); border: 1px solid transparent; background: var(--control-fill); font-size: 13px; width: 100%; min-width: 0; max-width: 420px; }
 /* No field, so no line around it: a tint, and a darker one when it is pointed at or open. */
 .select-trigger:hover:not(:disabled), .select-trigger.open { background: var(--control-fill-hover); }
-.select-trigger:focus-visible:not(.open) { border-color: var(--border-strong); }
+.select-trigger:focus-visible:not(.open) { border-color: var(--focus-line); }
 button.select-trigger:not(.tool, .ghost):focus-visible { outline: none; }
 .select-value { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-value.placeholder { color: var(--text-muted); }

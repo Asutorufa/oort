@@ -132,10 +132,10 @@
 }
 .edit-card .edit-input {
   width: 100%;
-  border-radius: 10px;
-  background: var(--bg-surface);
+  border-radius: var(--control-r);
+  background: var(--field);
   border: 1px solid var(--border-subtle);
-  padding: 8px 12px;
+  padding: 10px 12px;
   font-size: 14px;
   line-height: 22px;
 }

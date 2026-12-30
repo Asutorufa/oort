@@ -1,6 +1,6 @@
 /* The Native theme, 2 of 4: controls. One material for all of them: a flat face, one hairline, 28px high
    and 6px round; fields are 30px. What is on is the accent, what the pointer is on is a shade of gray,
-   and focus is a thin ring for buttons, a darker line for fields.
+   and focus is the system's blue: a thin ring for buttons, the line of a field.
 
    Sizes apply with a mouse on a wide window; phones keep their large targets. */
 
@@ -10,7 +10,7 @@
   --face-press: #EDEDEF;
   --face-shadow: 0 1px 1px rgba(0, 0, 0, 0.045);
   --face-line: rgba(0, 0, 0, 0.14);
-  --field: #FFFFFF;
+  --focus-line: #2563EB;
   --fill-line: rgba(0, 0, 0, 0.10);
   --switch-off: rgba(0, 0, 0, 0.16);
   --seg-track: rgba(0, 0, 0, 0.055);
@@ -24,7 +24,7 @@
   --face-press: #2C2C2C;
   --face-shadow: none;
   --face-line: rgba(255, 255, 255, 0.075);
-  --field: rgba(0, 0, 0, 0.18);
+  --focus-line: #0A84FF;
   --fill-line: rgba(255, 255, 255, 0.09);
   --switch-off: rgba(255, 255, 255, 0.17);
   --seg-track: rgba(255, 255, 255, 0.06);
@@ -36,6 +36,7 @@
   /* The keyboard focus is the system's blue, as in every window beside this one. */
   --ring: rgba(0, 122, 255, 0.55);
   --btn-secondary-bg: var(--face);
+  --control-r: 6px;
 }
 
 /* ===== corners ===== */
@@ -131,7 +132,7 @@
   [data-theme="native"] :is(#native, .switch .switch-knob) { background: #FFFFFF; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24); }
   [data-theme="native"] :is(#native, .switch.on .switch-knob) { background: var(--on-primary); }
   [data-theme="native"] :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--primary); }
-  [data-theme="native"] .checkbox-box { border-color: var(--border-strong); border-radius: 4px; background: var(--field); }
+  [data-theme="native"] .checkbox-box { border-color: var(--border-strong); border-radius: 4px; background: var(--choice); }
   [data-theme="native"] .checkbox.on .checkbox-box { border-color: transparent; background: var(--primary); color: var(--on-primary); }
 
   /* ===== segments ===== */

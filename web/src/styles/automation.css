@@ -73,7 +73,7 @@
 .au-affix.mono { font-size: 12px; font-weight: 400; }
 .au .au-copy { display: grid; place-items: center; width: 24px; height: 24px; margin-right: -4px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); }
 .au .au-copy:hover { color: var(--text-primary); background: var(--bg-hover); }
-.au-text { width: 100%; min-height: 50px; padding: 4px 8px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); box-shadow: none; font-size: 13px; line-height: 20px; color: var(--text-primary); resize: none; field-sizing: content; max-height: 240px; }
+.au-text { width: 100%; min-height: 62px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); box-shadow: none; font-size: 13px; line-height: 20px; color: var(--text-primary); resize: none; field-sizing: content; max-height: 240px; }
 .au-text:focus { box-shadow: none; }
 .au-text.mono { font-size: 12px; line-height: 18px; }
 .au-field .wsp-field { height: var(--control-h); border-color: var(--border-subtle); border-radius: var(--control-r); background: var(--field); }

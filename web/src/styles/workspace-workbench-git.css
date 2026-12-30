@@ -71,7 +71,7 @@ button.wb-branch-item.current .wb-branch-icon { color: var(--accent-text); }
 }
 .wb-branch-create input {
   flex: 1; min-width: 0; height: 30px; padding: 0 9px; border-radius: 8px;
-  border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary); font-size: 12px;
+  border: 1px solid var(--border-subtle); background: var(--field); color: var(--text-primary); font-size: 12px;
 }
 .wb-branch-create input:focus { border-color: var(--focus-line); }
 .wb-branch-create .wb-btn-primary { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12px; flex: none; }
@@ -84,11 +84,10 @@ button.wb-branch-item.current .wb-branch-icon { color: var(--accent-text); }
 }
 .wb-commit-box textarea {
   width: 100%;
-  resize: none;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--control-r);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  background: var(--field);
   color: var(--text-primary);
   font-size: 12.5px;
   font-family: inherit;

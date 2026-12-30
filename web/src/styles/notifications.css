@@ -150,7 +150,7 @@
 .ch-box .ok { color: var(--ok); font-size: 11px; }
 .ch-box .bad { color: var(--danger); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-textarea {
-  padding: 4px 8px; border-radius: var(--control-r); border: 1px solid var(--border-subtle); background: var(--field);
+  border-radius: var(--control-r); border: 1px solid var(--border-subtle); background: var(--field);
   font: 12px/18px var(--mono); color: var(--text-primary); min-height: 64px;
 }
 .ch-textarea:focus { border-color: var(--focus-line); box-shadow: none; outline: none; }

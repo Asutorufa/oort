@@ -230,7 +230,7 @@ button.lib-icon-pick.selected:hover:not(:disabled) { background: var(--accent-so
 .lib-inline-create { display: flex; gap: 4px; padding: 4px 6px; }
 .lib-inline-create input {
   flex: 1; min-width: 0; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas); color: var(--text-primary); font-size: 12px; outline: none;
+  background: var(--field); color: var(--text-primary); font-size: 12px; outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .lib-inline-create input:focus { border-color: var(--focus-line); }
