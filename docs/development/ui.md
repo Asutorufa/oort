@@ -59,12 +59,16 @@ Providers, projects, channels and other lists the user makes have no upper size,
 - A picker may open inside another popover (the providers in the model menu on a phone). Esc closes only the topmost one.
 - Rows of a few fixed, short labels stay `SegmentedControl` or tabs.
 
+## Focus of fields
+
+In every theme a field, search box, menu button or the composer in focus changes the color of its line to `--focus-line`, and gets no ring or glow (`box-shadow`) around it. The composer of Native, in focus most of the time, takes a darker gray instead of the blue. A field without a line of its own leaves that to the box it is in (`:focus-within`). Buttons, links, check boxes and sliders keep an outline for the keyboard (`:focus-visible`).
+
 ## Settings pages with a list
 
 Projects, Models, Presets, Tools & MCP, Skills and every other settings page with items is a `SplitView` (`components/settings/MasterDetail.tsx`, `styles/split-view.css`), the same in every accent theme. A page that is one column of settings is listed in `COLUMN_PAGES` (`SettingsWorkspace.tsx`).
 
 - The list is a column of 232px from the header to the bottom of the window, on its own tone behind a 1px line. The details scroll beside it, in one centered column of at most 760px, so fields and the bar with Save and Delete end at the same edges on every page.
-- What adds an item goes into `HeaderActions` as children: it stands on top of the list, in the accent color of the theme (Native draws it as a plain button). `more` is what concerns the page (import, reload) and stays in the header. Without a list (no items, or 900px and below) both are in the header.
+- What adds an item goes into `HeaderActions` as children: it stands on top of the list, in the accent color of the theme (in Native it is a plain row, like "New chat"). `more` is what concerns the page (import, reload) and stays in the header. Without a list (no items, or 900px and below) both are in the header.
 - A section of the details has a title and a line above it, no fill. Boxes are left for warnings and for places to drop files.
 - A project root (`ProjectRootRow`) has its name and what may be changed on one line, and the whole path on the next.
 
@@ -73,11 +77,13 @@ Projects, Models, Presets, Tools & MCP, Skills and every other settings page wit
 Accent themes change colors; `native` also changes the layout, in CSS only. It should read as a desktop app: panes meet edge to edge at 1px lines, every bar is 44px high, controls use the system's fonts, the arrow cursor and no text selection.
 
 - **Planes, not cards.** Three planes stand behind the text: the shell (sidebar), the columns beside a page, and the canvas. Groups on settings pages without a list and widgets share one fill, `--bg-surface`, without a frame, and nothing inside a group gets another box.
-- **Black and white.** `--accent` marks what is on or acts: primary buttons, switches, checkboxes, focus, progress. It is black in light and white in dark mode. A selected row is gray. Color only tells a state, such as the green (`--ok`) of something that runs. Colors are in `theme/tokens.css` and are the same with every "Shell & surface" tone. A bot with another accent keeps its accent, on the planes of this theme.
+- **Black and white.** `--accent` marks what is on or acts: primary buttons, switches, checkboxes, progress. It is black in light and white in dark mode. A selected row is gray. Color only tells a state, such as the green (`--ok`) of something that runs. The one other color is the system blue of the focus (`--focus-line` of fields, `--ring` around buttons). Colors are in `theme/tokens.css` and are the same with every "Shell & surface" tone. A bot with another accent keeps its accent, on the planes of this theme.
 - **Monospace is for code.** In the interface `--mono` is the system's font with figures of one width; places that show code take `--font-code` back (`styles/native/shell.css`).
 - **Files.** `styles/message.css` has what shared pages need as well: fonts, corners, message bubbles, code, tables. The rest is in `styles/native/`: `shell.css` (planes, bars, sidebar, text and cursor), `controls.css` (buttons, switches, fields, menus, dialogs), `pages.css` (settings, Mission Control, Library) and `chat.css` (thread, composer, widgets).
 - **Scope.** `:root[data-theme="native"]` is the whole app. `[data-theme="native"]` alone also matches the chat of a bot with that accent in an app of another theme, so rules for the shell must not use it.
 - **Controls.** The rules for buttons and fields in `index.css` read their size from `--btn-*` and `--field-*`, with the usual sizes as fallbacks. The theme sets those: 28px high, 24px for small ones, 30px for fields. `--face*` is the material of a raised button. A new button class with a fill of its own joins one of the lists in `controls.css`. `#native` in an `:is()` there matches nothing: it only lends its specificity, so that rules of single pages need no `!important`.
+- **No box in a box.** A button inside a bar is a tint of the bar, without a line or shadow: add its class to the rule in `controls.css` that sets `--face*` for those.
+- **Menus** have rows of 26px. The picked row keeps a face and has its check mark in front.
 - Phones keep the usual layout, and touch screens the large targets. Layout rules are inside `(min-width: 768px) and (pointer: fine)`.
 
 ## Chat scenes (#309)

@@ -171,7 +171,7 @@
   font: inherit;
   font-size: 13px;
 }
-.wt-foot-input:focus { outline: none; border-color: var(--accent); }
+.wt-foot-input:focus { outline: none; border-color: var(--focus-line); }
 .wt-foot-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .wt-foot-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
 .wt-foot-conflict,

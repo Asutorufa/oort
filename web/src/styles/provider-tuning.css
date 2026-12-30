@@ -9,7 +9,7 @@
 .pf-section .input-affix input[inputmode="decimal"] { padding-right: 108px; }
 
 .chip-input { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 38px; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); cursor: text; transition: border-color .15s, box-shadow .15s; }
-.chip-input:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
+.chip-input:focus-within { border-color: var(--focus-line); }
 .chip-input.disabled { cursor: default; }
 .chip-input input { flex: 1 1 120px; min-width: 80px; width: auto; border: 0; padding: 3px 2px; background: transparent; box-shadow: none; font-size: 13px; }
 .chip-input input:focus { box-shadow: none; }

@@ -33,7 +33,9 @@
   --choice: rgba(255, 255, 255, 0.07);
 }
 [data-theme="native"] {
-  --ring: color-mix(in srgb, var(--accent) 55%, transparent);
+  /* The keyboard focus is the system's blue, as in every window beside this one. */
+  --ring: rgba(0, 122, 255, 0.55);
+  --focus-line: rgba(0, 122, 255, 0.75);
   --btn-secondary-bg: var(--face);
 }
 
@@ -89,10 +91,15 @@
   [data-theme="native"] :is(#native, button, .btn, .button):hover:not(:disabled) { --face: var(--face-hover); --primary: var(--primary-hover); }
   [data-theme="native"] :is(#native, button, .btn, .button):active:not(:disabled) { --face: var(--face-press); }
   [data-theme="native"] :is(#native, .acp-preset, .wb-chip-btn, .canvas-tool-btn, .cv-btn, .insp-action):is(.on, .active, .chosen, [aria-pressed="true"]) { background: var(--bg-active); box-shadow: none; }
-  /* One action on every card of a grid is an offer, and no page has nine main actions. The one over a
-     list is beside the main action of the details. */
-  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary, .split-list-head .primary-action):not(:disabled) { border-color: var(--face-line); background: var(--face); box-shadow: var(--face-shadow); color: var(--text-primary); }
-  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary, .split-list-head .primary-action):hover:not(:disabled) { background: var(--face-hover); }
+  /* One action on every card of a grid is an offer, and no page has nine main actions. */
+  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):not(:disabled) { border-color: var(--face-line); background: var(--face); box-shadow: var(--face-shadow); color: var(--text-primary); }
+  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):hover:not(:disabled) { background: var(--face-hover); }
+  /* In a bar a button is a tint of the bar: a face with a line of its own would be a box in a box. */
+  [data-theme="native"] :is(#native,
+    .fork-lineage-action, .goal-danger-btn, .wb-wt-banner-btn:not(.is-primary), .canvas-tool-btn, .cv-btn, .insp-action, .term-btn:not(.primary),
+    :is(.goal-bar, .ho-bar, .private-bar) .btn, :is(.wb-branch-sync-bar, .wb-find-bar, .wb-diff-bar, .wb-hunk-head) :is(.wb-btn-outline, .wb-btn-soft, .wb-btn-danger)
+  ) { --face: var(--bg-hover); --face-hover: var(--bg-active); --face-press: var(--bg-selected); --face-line: transparent; --face-shadow: none; }
+  [data-theme="native"] :is(#native, .fork-lineage-pill.active) { border-color: transparent; background: var(--bg-active); }
   /* Several of these can be on at once, side by side: the tint tells them apart from the raised ones. */
   [data-theme="native"] :is(#native, .toggle-chip):is(.on, .active, [aria-pressed="true"], :has(input:checked)) {
     border-color: var(--accent-border);
@@ -114,6 +121,9 @@
   [data-theme="native"] :is(#native,
     .btn.small:not(.icon, .ghost), .btn.sm:not(.icon, .ghost), .mc-btn.sm, .wb-btn-primary, .wb-btn-outline, .wb-btn-soft, .wb-btn-danger, .wb-tab-save-btn, .nc-approve, .nc-deny
   ) { height: 24px; min-height: 0; padding: 0 9px; border-radius: 6px; font-size: 12px; }
+  /* Two halves of one button, with a line between them. */
+  [data-theme="native"] :is(#native, .plan-approve > .btn:first-child) { border-right-width: 0; border-radius: 6px 0 0 6px; }
+  [data-theme="native"] :is(#native, .plan-approve > .plan-approve-more) { padding: 0 7px; border-left-color: color-mix(in srgb, var(--on-primary) 22%, transparent); border-radius: 0 6px 6px 0; }
   [data-theme="native"] :is(#native, .btn.ghost, .mc-btn.tertiary, .icon-btn, .insp-icon):hover:not(:disabled) { background: var(--bg-hover); }
 
   /* ===== switches, check boxes, radio buttons ===== */
@@ -156,15 +166,6 @@
   ) { border: 1px solid var(--border-default); border-radius: 6px; background: var(--field); box-shadow: none; }
   /* A menu button is a button: it has the face of one. */
   [data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)) { border: 1px solid var(--face-line); background: var(--face); box-shadow: var(--face-shadow); }
-  [data-theme="native"] :is(#native,
-    .settings :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box) input), textarea),
-    .modal :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .cmdk-search) input), textarea),
-    .widget .wfield > input, .wb-commit-box textarea
-  ):focus,
-  [data-theme="native"] :is(#native, .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .au-box, .ch-box):focus-within {
-    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 9%, transparent);
-  }
   /* Search is part of a list, not of a form. */
   :root[data-theme="native"] :is(#native, .mc-search, .lib-search-box, .mem-search, .wb-search-box, .sb-search):not(:focus-within) { border: 1px solid transparent; background: var(--seg-track); box-shadow: none; }
 
@@ -186,6 +187,22 @@
   }
   [data-theme="native"] :is(#native, .kbd-cap) { min-width: 18px; padding: 0 5px; border-radius: 4px; background: var(--bg-active); color: var(--text-secondary); text-align: center; }
 }
+
+/* ===== focus of fields ===== */
+/* The line is all that changes. Fields and menu buttons have their plain line from a rule with `#native`. */
+[data-theme="native"] :is(#native,
+  :is(.settings, .modal) :is(input:not([type="checkbox"], [type="radio"], [type="range"], :is(.wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .au-box, .ch-box, .cmdk-search) input), textarea),
+  .widget .wfield > input, .wb-commit-box textarea, .wb-branch-create input, .mcp-prompt-arg-field input, .lib-inline-create input, .edit-card .edit-input
+):focus,
+[data-theme="native"] :is(#native,
+  .wsp-field, .pf-inline, .chip-input, .mem-search, .mem-tags-box, .u-input-wrap, .mc-search, .lib-search-box, .lib-tags-field, .au-box, .ch-box, .winput, .wb-search-box, .wb-history-search, .table-search-box
+):focus-within,
+[data-theme="native"] :is(#native, .select-trigger:not(.tool, .ghost)):is(.open, :focus-visible) { border-color: var(--focus-line); box-shadow: none; outline: none; }
+
+/* ===== the button over a list ===== */
+/* It is the first row of the column, like "New chat" in the sidebar. */
+[data-theme="native"] :is(#native, .split-list-head .primary-action) { justify-content: flex-start; gap: 8px; padding: 0 8px; border-color: transparent; background: transparent; box-shadow: none; color: var(--text-primary); font-weight: 400; }
+[data-theme="native"] :is(#native, .split-list-head .primary-action):hover:not(:disabled) { background: var(--bg-hover); }
 
 /* ===== floating panels ===== */
 /* A layer opened in a bot's chat stands on the body and has the theme itself. The hairline of all of
@@ -210,5 +227,20 @@
   }
 }
 @media (min-width: 768px) and (pointer: fine) {
-  [data-theme="native"] :is(.menu-pop, .pop) .menu-item { min-height: 28px; padding-block: 3px; font-size: 13px; }
+  /* A layer is outside the page, and in a bot's chat it has the theme itself. */
+  :is([data-theme="native"] .menu-pop, [data-theme="native"].menu-pop) { padding: 4px; }
+  [data-theme="native"] .menu-list { gap: 0; }
+  :is([data-theme="native"] .pop, [data-theme="native"].pop) .menu-item { gap: 7px; min-height: 26px; padding: 4px 8px; border-radius: 5px; font-size: 12.5px; line-height: 18px; }
+  [data-theme="native"] .menu-item-desc { font-size: 11px; line-height: 15px; }
+  /* What is picked has its mark in front, in a column of its own, and keeps a face while another row is
+     pointed at. */
+  [data-theme="native"] .menu-item-check { order: -1; width: 13px; }
+  :is([data-theme="native"] .pop, [data-theme="native"].pop) .menu-item.selected { background-color: var(--bg-hover); }
+  :is([data-theme="native"] .pop, [data-theme="native"].pop) .menu-item.active:not(.disabled) { background-color: var(--bg-menu-active); }
+  [data-theme="native"] .pop-row { gap: 8px; min-height: 26px; padding: 4px 8px; border-radius: 5px; }
+  [data-theme="native"] .pop-row-title { font-size: 12.5px; line-height: 18px; font-weight: 400; }
+  [data-theme="native"] .pop-row-sub { font-size: 11px; line-height: 15px; }
+  [data-theme="native"] .pop-row-text { gap: 0; }
+  [data-theme="native"] .pop-row.on { background: var(--bg-selected); }
+  [data-theme="native"] .pop-list { gap: 0; padding-inline: 4px; }
 }

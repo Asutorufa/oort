@@ -3,7 +3,7 @@
 .wsp { width: 100%; min-width: 0; text-align: left; }
 
 .wsp-field { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-surface); }
-.wsp-field:focus-within { border-color: var(--border-strong); }
+.wsp-field:focus-within { border-color: var(--focus-line); }
 .wsp-field > .icon-svg { flex: none; color: var(--text-tertiary); }
 .wsp-field input.wsp-input { flex: 1; min-width: 0; width: auto; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-family: var(--mono); font-size: 12.5px; color: var(--text-primary); text-overflow: ellipsis; }
 .wsp-field input.wsp-input:focus { outline: none; box-shadow: none; }

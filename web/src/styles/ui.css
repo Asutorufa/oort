@@ -19,7 +19,8 @@
 /* select trigger */
 .select-trigger { justify-content: flex-start; gap: 8px; height: 40px; padding: 0 10px 0 12px; border-radius: 10px; border: 1px solid var(--border-default); background: var(--bg-elevated); font-size: 13.5px; width: 100%; min-width: 0; }
 .select-trigger:hover:not(:disabled) { background: var(--bg-elevated); border-color: var(--border-strong); }
-.select-trigger.open, .select-trigger:focus-visible { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); outline: none; }
+.select-trigger.open, .select-trigger:focus-visible { border-color: var(--focus-line); }
+button.select-trigger:not(.tool, .ghost):focus-visible { outline: none; }
 .select-value { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-value.placeholder { color: var(--text-muted); }
 .select-icon { display: grid; color: var(--text-secondary); flex: none; }
@@ -613,7 +614,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .settings .select-trigger { border-radius: 10px; border: 1px solid var(--border-subtle); background-color: var(--bg-elevated); }
 .settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):focus,
 .settings .select-trigger.open,
-.settings .select-trigger:focus-visible { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.settings .select-trigger:focus-visible { border-color: var(--focus-line); }
 .settings .switch { background: var(--border-default); }
 .settings .switch:hover:not(:disabled) { background: color-mix(in srgb, var(--border-default) 82%, var(--text-primary)); }
 .settings .switch.on { background: var(--accent); }

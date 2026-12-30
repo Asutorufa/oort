@@ -235,7 +235,7 @@
 }
 .wb-search-box:focus-within {
   background: var(--bg-canvas);
-  border-color: var(--border-default);
+  border-color: var(--focus-line);
 }
 .wb-search-ico { display: inline-flex; color: var(--text-muted); flex: none; }
 .wb-search-box input {

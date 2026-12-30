@@ -142,6 +142,8 @@
   font-size: 12.5px;
 }
 
+:is(.approvals-test-bar, .approvals-form-grid, .approvals-reviewer-grid) input:not([type="checkbox"], [type="range"]):focus { border-color: var(--focus-line); }
+
 .approvals-input-grow {
   flex: 1 1 200px;
   min-width: 0;

@@ -75,7 +75,7 @@ button.wb-branch-item.current .wb-branch-icon { color: var(--accent-text); }
   flex: 1; min-width: 0; height: 30px; padding: 0 9px; border-radius: 8px;
   border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary); font-size: 12px;
 }
-.wb-branch-create input:focus { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.wb-branch-create input:focus { border-color: var(--focus-line); }
 .wb-branch-create .wb-btn-primary { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12px; flex: none; }
 .wb-commit-box {
   padding: 8px;
@@ -97,7 +97,7 @@ button.wb-branch-item.current .wb-branch-icon { color: var(--accent-text); }
   box-sizing: border-box;
   transition: border-color 140ms ease;
 }
-.wb-commit-box textarea:focus { border-color: var(--border-default); box-shadow: none; }
+.wb-commit-box textarea:focus { border-color: var(--focus-line); box-shadow: none; }
 .wb-commit-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .wb-commit-controls .wb-commit-btns { margin-left: auto; gap: 4px; }
 .wb-commit-controls .wb-btn-outline,
@@ -155,7 +155,7 @@ button.wb-branch-item.current .wb-branch-icon { color: var(--accent-text); }
   background: color-mix(in srgb, var(--bg-muted) 80%, transparent); color: var(--text-muted);
   transition: background-color 140ms ease, border-color 140ms ease;
 }
-.wb-history-search:focus-within { background: var(--bg-canvas); border-color: var(--border-default); }
+.wb-history-search:focus-within { background: var(--bg-canvas); border-color: var(--focus-line); }
 .wb-history-search input {
   flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none;
   color: var(--text-primary); font-size: 12.5px; font-family: inherit;

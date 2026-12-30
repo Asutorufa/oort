@@ -414,7 +414,7 @@
 }
 .mcp-prompt-arg-field input:focus {
   outline: none;
-  border-color: var(--accent, #2f6b52);
+  border-color: var(--focus-line);
 }
 .mcp-prompt-popover-foot {
   padding-top: 10px;

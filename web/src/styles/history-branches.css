@@ -141,7 +141,7 @@
   resize: vertical;
 }
 .edit-card .edit-input:focus {
-  border-color: var(--border-default);
+  border-color: var(--focus-line);
   box-shadow: none;
 }
 .edit-attachments {

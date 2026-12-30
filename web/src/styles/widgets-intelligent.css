@@ -31,7 +31,7 @@
 .wstep-value input:focus { box-shadow: none; }
 /* prefix and unit inside the input's frame */
 .winput { display: flex; align-items: center; gap: 6px; height: var(--control-h, 34px); padding: 0 10px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-canvas); cursor: text; }
-.winput:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
+.winput:focus-within { border-color: var(--focus-line); }
 .winput input { flex: 1; width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-variant-numeric: tabular-nums; }
 .winput input:focus { box-shadow: none; }
 .winput input[type="number"] { -moz-appearance: textfield; appearance: textfield; }

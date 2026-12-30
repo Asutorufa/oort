@@ -1,7 +1,7 @@
 /* Settings — Memory (Refined) */
 .mem-list-pane { display: flex; flex-direction: column; gap: 12px; }
 .mem-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
-.mem-search:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mem-search:focus-within { border-color: var(--focus-line); }
 .mem-search input { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
 .mem-search input:focus { outline: none; border: 0; box-shadow: none; }
 
@@ -40,7 +40,7 @@
 .mem-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 
 .mem-tags-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; padding: 5px 10px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); transition: border-color .15s, box-shadow .15s; }
-.mem-tags-box:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mem-tags-box:focus-within { border-color: var(--focus-line); }
 .mem-tag { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; font-weight: 500; color: var(--text-primary); line-height: 18px; }
 .mem-tag-rm { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .mem-tag-rm:hover { background: var(--bg-hover); color: var(--text-primary); }

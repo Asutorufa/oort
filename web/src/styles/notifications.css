@@ -140,7 +140,7 @@
   height: 36px; padding: 0 8px; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated);
   font-size: 13px; color: var(--text-primary); min-width: 0;
 }
-.ch-input:focus { border-color: var(--border-default); box-shadow: none; outline: none; }
+.ch-input:focus { border-color: var(--focus-line); box-shadow: none; outline: none; }
 .ch-input.mono { font-size: 12px; }
 .ch-input.invalid, .ch-textarea.invalid { border-color: var(--danger); }
 .ch-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -153,7 +153,7 @@
   padding: 4px 8px; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated);
   font: 12px/18px var(--mono); color: var(--text-primary); resize: vertical; min-height: 64px;
 }
-.ch-textarea:focus { border-color: var(--border-default); box-shadow: none; outline: none; }
+.ch-textarea:focus { border-color: var(--focus-line); box-shadow: none; outline: none; }
 .ch-error { font-size: 11px; color: var(--danger); }
 .ch-notice { margin: 0; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text-primary); font-size: 12.5px; line-height: 19px; }
 .ch-hint { font-size: 11px; line-height: 16px; color: var(--text-muted); }

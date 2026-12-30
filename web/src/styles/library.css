@@ -233,7 +233,7 @@ button.lib-icon-pick.selected:hover:not(:disabled) { background: var(--accent-so
   background: var(--bg-canvas); color: var(--text-primary); font-size: 12px; outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
-.lib-inline-create input:focus { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.lib-inline-create input:focus { border-color: var(--focus-line); }
 
 /* Middle pane: unified 48px header, quiet search + borderless filter tabs, editorial list */
 .lib-list-pane {
@@ -327,8 +327,7 @@ button.lib-new-btn:hover:not(:disabled) { background: var(--bg-hover); color: va
 
 .lib-search-box:focus-within {
   background: var(--bg-elevated);
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--focus-line);
 }
 
 .lib-search-box > svg {
@@ -759,8 +758,7 @@ div.lib-arrive { flex: 1; min-height: 0; display: flex; flex-direction: column; 
 
 .lib-tags-field:focus-within {
   background: var(--bg-canvas);
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--focus-line);
 }
 
 .lib-tag-chip {
