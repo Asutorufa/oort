@@ -1,0 +1,44 @@
+/* `LibraryQuickPicker`: opens a Library item from the chat header or the pane beside the chat. */
+/* The panel with two columns of the model menu, under a search field across both. */
+.lib-quick-pop.with-side { width: min(560px, calc(100vw - 32px)); padding: 0; }
+.lib-quick { display: flex; flex-direction: column; min-height: 0; }
+.lib-quick-head { flex: none; padding: 8px 8px 6px; }
+.lib-quick-pop.with-side .model-pop-body { height: min(340px, 50dvh); border-top: 1px solid var(--border-subtle); }
+.lib-quick-pop .model-pop-side { width: 196px; max-height: none; padding-block: 6px; }
+/* Folded sections keep their height: the column scrolls. */
+.lib-quick-pop .model-pop-side > .collapse { flex: none; }
+.lib-quick-pop .model-pop-main { max-height: none; }
+.lib-quick-scope { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-quick-pop .lib-nav-count { flex: none; }
+/* A notebook opens its items; the chevron before it only folds its sections. */
+.lib-quick-nb { position: relative; display: flex; flex: none; }
+.lib-quick-nb > .model-source { flex: 1; padding-left: 26px; }
+button.lib-quick-fold, button.lib-quick-fold:hover:not(:disabled) { position: absolute; z-index: 1; left: 2px; top: 0; bottom: 0; display: grid; place-items: center; width: 22px; padding: 0; border: 0; background: transparent; color: var(--text-muted); }
+button.lib-quick-fold:hover:not(:disabled) { color: var(--text-primary); }
+.lib-quick-fold > svg { transition: transform 160ms ease; }
+.lib-quick-fold.open > svg { transform: rotate(90deg); }
+.lib-quick-secs { display: flex; flex-direction: column; gap: 1px; padding-left: 20px; }
+.lib-quick-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 6px; }
+.lib-quick-more { flex: none; justify-content: center; color: var(--text-muted); font-size: 12px; }
+.lib-quick-foot { flex: none; padding: 6px; border-top: 1px solid var(--border-subtle); }
+.lib-quick-foot .menu-item { width: 100%; }
+.lib-quick-foot .pop-tag { margin-left: auto; }
+/* The way back to the notebooks where only one column fits. */
+.lib-quick-back { flex: none; justify-content: flex-start; gap: 8px; margin: 6px 6px 0; padding: 0 10px; min-height: 36px; border: 0; border-radius: 7px; background: var(--control-fill); font-size: 13px; font-weight: 500; text-align: left; }
+.lib-quick-back > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) {
+  .lib-quick-pop.with-side .model-pop-body { height: min(400px, 56dvh); }
+  .lib-quick-pop .model-pop-side { flex: 1; width: auto; min-height: 0; overflow-y: auto; border-bottom: 0; }
+}
+.lib-quick-empty { display: flex; align-items: center; justify-content: center; padding: 20px 12px; font-size: 12.5px; color: var(--text-muted); }
+.lib-quick-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; padding: 7px 9px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-primary); text-align: left; cursor: pointer;
+}
+button.lib-quick-row:hover:not(:disabled) { background: var(--bg-menu-hover); }
+.lib-quick-row.active, button.lib-quick-row.active:hover:not(:disabled) { background: var(--bg-menu-active); }
+.lib-quick-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lib-quick-row-title { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-quick-row-title > span { overflow: hidden; text-overflow: ellipsis; }
+.lib-quick-row-sub { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

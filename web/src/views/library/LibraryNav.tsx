@@ -21,17 +21,10 @@ import { useToast } from "../../components/common/Toast";
 import { Collapse, Fold, Rolling, SlideSwap } from "../../components/ui";
 import { useContextMenu } from "../../components/workspace/workbench/useContextMenu";
 import { useT } from "../../i18n";
+import type { LibraryScope } from "../../lib/libraryScope";
 import { glide, grow, snappy, unfold } from "../../lib/motion";
 import { useScopeLook } from "../../theme/ThemeProvider";
 import { LIBRARY_COLORS, NOTEBOOK_ICONS, NotebookGlyph } from "./notebookIcons";
-
-export type LibraryScope =
-  | { mode: "all" }
-  | { mode: "pinned" }
-  | { mode: "inbox" }
-  | { mode: "recent" }
-  | { mode: "notebook"; notebookId: string }
-  | { mode: "section"; notebookId: string; sectionId: string };
 
 export const DRAG_MIME = "application/x-oort-library-items";
 

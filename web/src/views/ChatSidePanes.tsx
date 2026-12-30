@@ -119,7 +119,7 @@ export interface ChatSidePanesProps {
   libraryTree: LibraryTree | null;
   libraryScrollTarget: LibraryScrollTarget | null;
   onOpenLibraryItem: (id: string) => void;
-  onNewLibraryNote: () => void;
+  onNewLibraryNote: (sectionId?: string) => void;
   onLibraryUpdated: (detail: LibraryItemDetail) => void;
   onLibraryDeleted: (id: string) => void;
   onMoveLibraryItem: (id: string, sectionId: string, sectionLabel: string) => void;

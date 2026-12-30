@@ -70,7 +70,7 @@ export interface ChatHeaderProps {
   libraryOpen: boolean;
   libraryItemId: string | null;
   onOpenLibraryItem: (id: string) => void;
-  onNewLibraryNote: () => void;
+  onNewLibraryNote: (sectionId?: string) => void;
   onCloseLibrary: () => void;
   terminalOpen: boolean;
   setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;

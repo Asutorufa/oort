@@ -663,7 +663,7 @@ function Session({
           workbenchMode={workbenchMode} openWorkbench={openWorkbench}
           canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
           libraryOpen={libraryOpen} libraryItemId={libraryItemId}
-          onOpenLibraryItem={openLibraryItem} onNewLibraryNote={() => void createAndOpenLibraryNote()} onCloseLibrary={closeLibrary}
+          onOpenLibraryItem={openLibraryItem} onNewLibraryNote={(sectionId) => void createAndOpenLibraryNote(sectionId)} onCloseLibrary={closeLibrary}
           terminalOpen={term.active} setTerminalOpen={term.setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
@@ -972,7 +972,7 @@ function Session({
         openCanvasDoc={openCanvasDoc} openWorkspaceFileInCanvas={openWorkspaceFileInCanvas} closeCanvas={closeCanvas}
         libraryOpen={libraryOpen} libraryMaximized={libraryMaximized} setLibraryMaximized={setLibraryMaximized}
         libraryItem={libraryItem} libraryTree={libraryTree} libraryScrollTarget={libraryScrollTarget}
-        onOpenLibraryItem={openLibraryItem} onNewLibraryNote={() => void createAndOpenLibraryNote()}
+        onOpenLibraryItem={openLibraryItem} onNewLibraryNote={(sectionId) => void createAndOpenLibraryNote(sectionId)}
         onLibraryUpdated={handleLibraryUpdated} onLibraryDeleted={handleLibraryDeleted}
         onMoveLibraryItem={handleMoveLibraryItem} closeLibrary={closeLibrary}
         onWorktreeChanged={() => {

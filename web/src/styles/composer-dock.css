@@ -40,6 +40,8 @@
 .model-pop .mono { font-size: 12px; }
 .model-source { position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 12.5px; font-weight: 400; text-align: left; cursor: pointer; }
 .model-source:hover { background: var(--bg-menu-hover); color: var(--text-primary); }
+/* The mark is its face already. */
+button.model-source.on:hover:not(:disabled) { background: transparent; }
 .model-source > * { position: relative; }
 .model-source > .model-source-mark { position: absolute; inset: 0; border-radius: 8px; background: var(--bg-active); }
 .model-source.on { color: var(--text-primary); font-weight: 500; }

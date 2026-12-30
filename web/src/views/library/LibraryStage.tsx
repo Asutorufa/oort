@@ -61,7 +61,7 @@ interface EmbeddedLibraryContext {
   onAsk?: (prompt: string) => Promise<void> | void;
   onQuote?: (text: string) => void;
   onSelectItem: (id: string) => void;
-  onNewNote?: () => void;
+  onNewNote?: (sectionId?: string) => void;
   onOpenFullLibrary: (id: string) => void;
   onClose: () => void;
 }
