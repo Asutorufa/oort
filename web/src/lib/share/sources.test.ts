@@ -11,6 +11,41 @@ test("finds the diagrams of a snapshot once each", () => {
   assert.deepEqual(diagramsIn(turns), ["graph TD\n  A-->B", "pie"]);
 });
 
+test("mermaidSources handles CRLF, spaced/indented/blockquoted/longer fences, and ignores nested examples", () => {
+  const md = [
+    "````markdown",
+    "```mermaid",
+    "graph TD; Nested-->Ignored",
+    "```",
+    "````",
+    "",
+    "```mermaid-extra",
+    "ignored",
+    "```",
+    "",
+    "- Step 1:",
+    "  ``` mermaid title",
+    "  graph TD",
+    "    A --> B",
+    "  ````",
+    "",
+    "> ~~~mermaid",
+    "> pie",
+    ">   \"A\" : 1",
+    "> ~~~",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  X --> Y",
+  ].join("\r\n");
+
+  assert.deepEqual(mermaidSources(md), [
+    "graph TD\n  A --> B",
+    "pie\n  \"A\" : 1",
+    "flowchart LR\n  X --> Y",
+  ]);
+});
+
 test("a turn is told by its first words", () => {
   const turn = (blocks: ShareTurn["blocks"]): ShareTurn => ({ seq: 0, role: "user", blocks });
   assert.equal(turnLine(turn([{ type: "text", text: "## **Hello**\n\nthere" }])), "Hello there");

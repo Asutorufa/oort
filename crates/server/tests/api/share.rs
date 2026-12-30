@@ -500,3 +500,97 @@ async fn a_prompt_template_becomes_a_command() {
     assert_eq!(out["meta"]["tags"], json!(["dev"]));
     s.stop().await;
 }
+
+#[tokio::test]
+async fn markdown_share_renders_mermaid_diagrams_and_footer() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &workspace()).await;
+    let id = s
+        .create_with(json!({ "provider_id": "mock", "widgets": false }))
+        .await;
+    let md = "# Architecture\n\n```mermaid\ngraph TD\n  A-->B\n```\n";
+    store
+        .append_message(
+            &id,
+            0,
+            &Message::assistant_parts(vec![call(
+                "c1",
+                "render_canvas",
+                json!({ "id": "doc", "title": "Doc", "kind": "markdown", "content": md }),
+            )]),
+            None,
+        )
+        .await
+        .unwrap();
+    store
+        .append_message(
+            &id,
+            1,
+            &Message::tool_result("c1", Some("render_canvas"), "Displayed", false),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let svg_url = "data:image/svg+xml;base64,PHN2Zy8+";
+    let diagrams = json!({ "graph TD\n  A-->B": svg_url });
+
+    // Inline markdown (as used by Library Copy HTML / Download HTML).
+    let inline = json!({
+        "type": "inline",
+        "title": "Library Note",
+        "kind": "markdown",
+        "content": md,
+        "diagrams": diagrams,
+    });
+    let html = s
+        .post("/share/html", inline.clone())
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains(&format!("<img src=\"{svg_url}\" alt=\"Diagram\">")),
+        "{html}"
+    );
+    assert!(html.contains("<footer>Shared from Oort · "), "{html}");
+    assert!(
+        !html.contains("<iframe") && !html.contains("<script"),
+        "{html}"
+    );
+
+    // Read-only link for inline markdown preserves diagrams and footer.
+    let link = s
+        .ok("POST", "/shares", Some(json!({ "source": inline })))
+        .await;
+    let origin = s.base.trim_end_matches("/api");
+    let linked = reqwest::get(format!("{origin}/s/{}", link["token"].as_str().unwrap()))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        linked.contains(&format!("<img src=\"{svg_url}\" alt=\"Diagram\">")),
+        "{linked}"
+    );
+    assert!(linked.contains("<footer>Shared from Oort · "), "{linked}");
+
+    // Session markdown canvas also renders diagrams.
+    let canvas = json!({
+        "type": "canvas",
+        "session_id": id,
+        "canvas_id": "doc",
+        "diagrams": diagrams,
+    });
+    let canvas_html = s.post("/share/html", canvas).await.text().await.unwrap();
+    assert!(
+        canvas_html.contains(&format!("<img src=\"{svg_url}\" alt=\"Diagram\">")),
+        "{canvas_html}"
+    );
+    assert!(
+        canvas_html.contains("<footer>Shared from Oort · "),
+        "{canvas_html}"
+    );
+    s.stop().await;
+}

@@ -419,37 +419,61 @@ function renderCodeBlock(rawCode: string, codeLang: string, highlightCode?: Code
   return `<div class="md-code">${label}<pre><code${cls}>${body}</code></pre></div>`;
 }
 
+interface OpenFence {
+  char: "`" | "~";
+  len: number;
+  indent: number;
+  lang: string;
+}
+
+function parseOpeningFence(line: string): OpenFence | null {
+  const m = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!m) return null;
+  const char = m[2][0] as "`" | "~";
+  const info = m[3];
+  if (char === "`" && info.includes("`")) return null;
+  const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return { char, len: m[2].length, indent: m[1].replace(/\t/g, "    ").length, lang };
+}
+
+function stripFenceIndent(line: string, indent: number): string {
+  let i = 0;
+  while (i < line.length && i < indent && line[i] === " ") i += 1;
+  return line.slice(i);
+}
+
+function isClosingFence(line: string, open: OpenFence): boolean {
+  const rest = stripFenceIndent(line, open.indent);
+  const re = open.char === "`" ? /^[ ]{0,3}(`{3,})[ \t]*$/ : /^[ ]{0,3}(~{3,})[ \t]*$/;
+  const m = re.exec(rest);
+  return m !== null && m[1].length >= open.len;
+}
+
 /** Extracts fenced `mermaid` code blocks from Markdown in document order. */
 export function extractMarkdownMermaidBlocks(src: string): string[] {
-  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const blocks: string[] = [];
-  let inCode = false;
-  let codeLang = "";
+  let open: OpenFence | null = null;
   let codeBuf: string[] = [];
 
   for (const line of lines) {
-    const trimmed = line.trim();
-    if (inCode) {
-      if (trimmed.startsWith("```")) {
-        if (codeLang.trim().toLowerCase() === "mermaid") {
-          blocks.push(codeBuf.join("\n"));
-        }
-        inCode = false;
-        codeLang = "";
+    if (open) {
+      if (isClosingFence(line, open)) {
+        if (open.lang === "mermaid") blocks.push(codeBuf.join("\n"));
+        open = null;
         codeBuf = [];
       } else {
-        codeBuf.push(line);
+        codeBuf.push(stripFenceIndent(line, open.indent));
       }
       continue;
     }
-    const fence = /^```([a-zA-Z0-9_-]*)/.exec(trimmed);
+    const fence = parseOpeningFence(line);
     if (fence) {
-      inCode = true;
-      codeLang = fence[1] ?? "";
+      open = fence;
       codeBuf = [];
     }
   }
-  if (inCode && codeLang.trim().toLowerCase() === "mermaid") {
+  if (open && open.lang === "mermaid") {
     blocks.push(codeBuf.join("\n"));
   }
   return blocks;
@@ -461,10 +485,9 @@ export function renderMarkdownToHtml(
   highlightCode?: CodeHighlighter | null,
   renderMermaidBlock?: MermaidBlockRenderer | null,
 ): string {
-  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
-  let inCode = false;
-  let codeLang = "";
+  let openFence: OpenFence | null = null;
   let codeBuf: string[] = [];
   let mermaidIndex = 0;
   let inUl = false;
@@ -474,7 +497,8 @@ export function renderMarkdownToHtml(
 
   const flushCode = () => {
     const raw = codeBuf.join("\n");
-    if (codeLang.trim().toLowerCase() === "mermaid") {
+    const lang = openFence?.lang ?? "";
+    if (lang === "mermaid") {
       const svg = renderMermaidBlock ? renderMermaidBlock(raw, mermaidIndex) : null;
       mermaidIndex += 1;
       if (svg) {
@@ -482,7 +506,7 @@ export function renderMarkdownToHtml(
         return;
       }
     }
-    out.push(renderCodeBlock(raw, codeLang, highlightCode));
+    out.push(renderCodeBlock(raw, lang, highlightCode));
   };
 
   const closeLists = () => {
@@ -522,23 +546,21 @@ export function renderMarkdownToHtml(
     const line = lines[i];
     const trimmed = line.trim();
 
-    if (inCode) {
-      if (trimmed.startsWith("```")) {
+    if (openFence) {
+      if (isClosingFence(line, openFence)) {
         flushCode();
-        inCode = false;
-        codeLang = "";
+        openFence = null;
         codeBuf = [];
       } else {
-        codeBuf.push(line);
+        codeBuf.push(stripFenceIndent(line, openFence.indent));
       }
       continue;
     }
 
-    const fence = /^```([a-zA-Z0-9_-]*)/.exec(trimmed);
+    const fence = parseOpeningFence(line);
     if (fence) {
       closeLists();
-      inCode = true;
-      codeLang = fence[1] ?? "";
+      openFence = fence;
       codeBuf = [];
       continue;
     }
@@ -638,7 +660,7 @@ export function renderMarkdownToHtml(
     out.push(`<p>${inlineMd(trimmed)}</p>`);
   }
 
-  if (inCode) {
+  if (openFence) {
     flushCode();
   }
   closeLists();

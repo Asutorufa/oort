@@ -28,27 +28,35 @@ const StreamingCtx = createContext<{ streaming: boolean; unclosedMermaidCode: st
   unclosedMermaidCode: null,
 });
 
-/** Detects if the markdown ends with an unclosed ```mermaid fenced code block while streaming. */
+/** Detects if the markdown ends with an unclosed fenced `mermaid` code block while streaming. */
 function findUnclosedMermaid(src: string): string | null {
-  const lines = src.split("\n");
-  let openLang: string | null = null;
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  let open: { char: "`" | "~"; len: number; lang: string } | null = null;
   let buf: string[] = [];
   for (const line of lines) {
     const trimmed = line.trimStart();
-    if (openLang === null) {
-      const m = /^```([a-zA-Z0-9_-]*)/.exec(trimmed);
+    if (!open) {
+      const m = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
       if (m) {
-        openLang = m[1].toLowerCase();
+        const char = m[1][0] as "`" | "~";
+        const info = m[2];
+        if (char === "`" && info.includes("`")) continue;
+        const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+        open = { char, len: m[1].length, lang };
         buf = [];
       }
-    } else if (/^```\s*$/.test(trimmed)) {
-      openLang = null;
-      buf = [];
     } else {
-      buf.push(line);
+      const closeRe = open.char === "`" ? /^(`{3,})[ \t]*$/ : /^(~{3,})[ \t]*$/;
+      const cm = closeRe.exec(trimmed);
+      if (cm && cm[1].length >= open.len) {
+        open = null;
+        buf = [];
+      } else {
+        buf.push(line);
+      }
     }
   }
-  return openLang === "mermaid" ? buf.join("\n").replace(/\n$/, "") : null;
+  return open?.lang === "mermaid" ? buf.join("\n").replace(/\n$/, "") : null;
 }
 
 interface HastNode {

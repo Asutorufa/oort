@@ -103,6 +103,9 @@ pub(crate) enum Source {
         /// A drawn Mermaid diagram (data URL).
         #[serde(default)]
         image: Option<String>,
+        /// Drawn Mermaid diagrams in a `markdown` canvas: source → data URL.
+        #[serde(default)]
+        diagrams: BTreeMap<String, String>,
     },
     /// Content that is no canvas of its own yet: a widget, or a code block opened in the pane.
     Inline {
@@ -117,6 +120,9 @@ pub(crate) enum Source {
         look: Look,
         #[serde(default)]
         image: Option<String>,
+        /// Drawn Mermaid diagrams in a `markdown` canvas: source → data URL.
+        #[serde(default)]
+        diagrams: BTreeMap<String, String>,
     },
     Bundle {
         bundle: ShareBundle,
@@ -160,6 +166,7 @@ impl Source {
                 version,
                 look,
                 image,
+                diagrams,
             } => {
                 let stored = m.store().load_state(&session_id).await?;
                 let mut versions = canvas::derive_versions(stored.state.messages());
@@ -176,6 +183,8 @@ impl Source {
                 let clean = sanitizer(m, Some(&session_id), true).await?;
                 let mut c = version.freeze(live.as_deref(), look, &clean);
                 c.image = image.filter(|i| oort_share::is_image_data_url(i));
+                c.add_diagrams(diagrams);
+                c.exported_at = Some(crate::now_ms());
                 Ok(Snapshot::Canvas(c))
             }
             Self::Inline {
@@ -185,6 +194,7 @@ impl Source {
                 content,
                 look,
                 image,
+                diagrams,
             } => {
                 if !CANVAS_KINDS.contains(&kind.as_str()) {
                     return Err(ApiError::BadRequest(format!("unknown kind `{kind}`")));
@@ -192,6 +202,8 @@ impl Source {
                 let clean = sanitizer(m, session_id.as_deref(), true).await?;
                 let mut c = canvas::freeze("inline", &title, &kind, 1, &content, look, &clean);
                 c.image = image.filter(|i| oort_share::is_image_data_url(i));
+                c.add_diagrams(diagrams);
+                c.exported_at = Some(crate::now_ms());
                 Ok(Snapshot::Canvas(c))
             }
             Self::Bundle { bundle, look } => {

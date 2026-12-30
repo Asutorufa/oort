@@ -147,4 +147,29 @@ describe("canvas srcdoc", () => {
     assert.ok(doc.includes("sequenceDiagram"));
     assert.ok(doc.includes(".md-mermaid"));
   });
+
+  it("handles tilde, spaced, longer, and nested markdown mermaid fences", () => {
+    const md = [
+      "````markdown",
+      "```mermaid",
+      "graph TD; Ignored-->Example",
+      "```",
+      "````",
+      "",
+      "~~~ mermaid",
+      "graph LR",
+      "  A --> B",
+      "~~~~",
+      "",
+      "``` mermaid",
+      "pie",
+      "```",
+    ].join("\r\n");
+
+    assert.deepEqual(extractMarkdownMermaidBlocks(md), ["graph LR\n  A --> B", "pie"]);
+    const html = renderMarkdownToHtml(md, null, (_code, idx) => `<svg data-m="${idx}"></svg>`);
+    assert.ok(html.includes('<div class="md-mermaid"><svg data-m="0"></svg></div>'));
+    assert.ok(html.includes('<div class="md-mermaid"><svg data-m="1"></svg></div>'));
+    assert.ok(html.includes("Ignored--&gt;Example"));
+  });
 });

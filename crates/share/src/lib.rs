@@ -164,6 +164,12 @@ pub(crate) fn iso(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+pub(crate) fn date(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

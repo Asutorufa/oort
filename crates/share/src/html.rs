@@ -7,7 +7,7 @@ use crate::canvas::{self, CanvasSnapshot, Fit};
 use crate::conversation::{Block, Bot, ConversationSnapshot, Source, Speaker, Table, Turn};
 use crate::richtext::{self, Diagrams};
 use crate::schema::{AgentPayload, Payload, ShareBundle, ShareKind};
-use crate::{Look, escape_html as esc, highlight, is_image_data_url, style};
+use crate::{Look, date, escape_html as esc, highlight, is_image_data_url, style};
 
 /// What the chat has no rule for: the page around it. The widths and gaps are those of
 /// `.thread-inner`.
@@ -152,12 +152,6 @@ fn face_css(kind: Option<&str>, reference: Option<&str>) -> String {
         }
         _ => String::new(),
     }
-}
-
-fn date(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
 }
 
 /// A conversation as one HTML file.
@@ -497,6 +491,11 @@ fn figure(out: &mut String, c: &CanvasSnapshot, height: Option<u32>, diagrams: &
             }
         },
         "markdown" => {
+            let diagrams = if diagrams.is_empty() {
+                &c.diagrams
+            } else {
+                diagrams
+            };
             let _ = write!(
                 out,
                 "<div class=\"markdown\">{}</div>",

@@ -533,7 +533,7 @@ function LibraryStageContent({
             version={activeVersionNum}
             inline
             kind={item.kind}
-            title={item.title}
+            title={shownTitle}
             content={activeContent}
             disabled={!activeContent.trim()}
           />
