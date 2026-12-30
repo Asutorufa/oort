@@ -21,13 +21,29 @@ export function SettingsLoading({ compact }: { compact?: boolean }) {
 
 /**
  * Where a page puts its buttons: `main` is the right side of the header, on phones of the bar with
- * the page's name; `more` is the row below that bar, and the same place as `main` elsewhere.
+ * the page's name; `more` is the row below that bar, and the same place as `main` elsewhere. `list`
+ * is the top of the list beside the details, while there is one (`SplitView`).
  */
-export const HeaderSlot = createContext<{ main: HTMLElement | null; more: HTMLElement | null }>({ main: null, more: null });
+export const HeaderSlot = createContext<{ main: HTMLElement | null; more: HTMLElement | null; list: HTMLElement | null; setList: (el: HTMLElement | null) => void }>({
+  main: null,
+  more: null,
+  list: null,
+  setList: () => {},
+});
 
-/** `more`: what there is no room for next to the page's name on a phone (anything but the primary action). */
+/**
+ * The children add to the list, so they stand on top of it when it is shown. `more`: what concerns
+ * the page, and has no room next to its name on a phone.
+ */
 export function HeaderActions({ more, children }: { more?: ReactNode; children?: ReactNode }) {
   const slot = useContext(HeaderSlot);
+  if (slot.list)
+    return (
+      <>
+        {slot.main && more && createPortal(more, slot.main)}
+        {createPortal(children, slot.list)}
+      </>
+    );
   if (slot.more === slot.main) return slot.main && createPortal(<>{more}{children}</>, slot.main);
   return (
     <>
@@ -45,6 +61,26 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
       <PlusIcon size={14} />
       {isPhone ? t("common.add") : label}
     </button>
+  );
+}
+
+/**
+ * A page of items: the list is a column of its own from the header to the bottom, and the details
+ * of the selected one scroll beside it. Without room for both, `list` stands above the details.
+ */
+export function SplitView({ list, className = "", pageClass = "", children }: { list: ReactNode; className?: string; pageClass?: string; children: ReactNode }) {
+  const { setList } = useContext(HeaderSlot);
+  const collapsed = useCollapsedList();
+  return (
+    <div className={`split ${className}`}>
+      <aside className="split-list">
+        {!collapsed && <div className="split-list-head" ref={setList} />}
+        <div className="split-list-body">{list}</div>
+      </aside>
+      <main data-pane="" className="split-detail">
+        <div className={`split-page ${pageClass}`}>{children}</div>
+      </main>
+    </div>
   );
 }
 

@@ -1,22 +1,12 @@
-/* Schedules (#53), Triggers (#205) and Plugins (#43): a recessed list, and sections of controls
-   on one quiet plane. Histories are flat rows, never cards. */
+/* Schedules (#53), Triggers (#205) and Plugins (#43): sections of controls on one quiet plane. Histories are flat rows, never cards. */
 
-.au { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 24px; align-items: start; padding-bottom: 48px; }
 .au .mono, .au-dialog .mono { font-family: var(--mono); }
 .au-muted { font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; color: var(--text-muted); }
 .au-muted.mono { font-weight: 400; letter-spacing: 0; }
 .au-error { margin: 0; font-size: 12px; line-height: 18px; color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* the page itself */
-@media (min-width: 768px) {
-  .settings-container.au-page { max-width: 1088px; padding-top: 24px; }
-  .au-page .settings-head { align-items: center; padding-bottom: 12px; margin-bottom: 24px; }
-  .au-page .settings-head h1 { font-size: 18px; line-height: 24px; letter-spacing: -.2px; }
-  .au-page .settings-head .head-action { border-radius: 12px; font-size: 12px; }
-}
-
 /* list */
-.au-list { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 16px; background: color-mix(in srgb, var(--bg-shell) 70%, transparent); }
+.au-list { display: flex; flex-direction: column; gap: 2px; }
 .au .au-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: 12px; background: transparent; text-align: left; color: var(--text-primary); transition: background-color 150ms ease-out; }
 .au .au-item:hover:not(.on) { background: color-mix(in srgb, var(--bg-muted) 75%, transparent); }
 .au .au-item.on { background: transparent; }
@@ -156,16 +146,13 @@
 .au-auth .select-trigger.ghost { flex: none; border: 0; background: transparent; box-shadow: none; width: auto; height: 28px; padding: 0 4px; margin-left: -4px; }
 .au-auth .select-trigger.ghost .select-value { flex: none; }
 
-/* tablet: the list becomes the same pills as on a phone would waste room; it just gets narrower */
 @media (max-width: 1080px) {
-  .au { grid-template-columns: 208px minmax(0, 1fr); gap: 16px; }
   .au-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* phone (390px): one column, the list as a picker, a 48px bar above */
 @media (max-width: 767px) {
-  .au.au-phone { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding-bottom: 24px; }
-  .au-phone > .au-detail { gap: 12px; }
+  .au-detail { gap: 12px; }
   .au-section { padding: 12px; gap: 8px; }
   .au-section-head h3 { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0; }
   .au-cadence .segmented { width: 100%; }
@@ -187,8 +174,6 @@
   .au-backdrop { align-items: flex-end; padding: 0; }
   .au-dialog-note { display: none; }
   .au-dialog-foot .btn { flex: 1; justify-content: center; }
-
-  .settings-container.au-page { padding: 12px 12px 0; }
 }
 
 /* iOS zooms into a focused field with smaller text. */

@@ -288,25 +288,10 @@
 }
 
 /* ----- Settings: Projects View (Desktop & Mobile) ----- */
-.proj-layout {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
-}
-
-.proj-layout.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .proj-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px;
-  border-right: 0;
-  border-radius: 16px;
-  background: var(--bg-surface);
 }
 
 .proj-list-item {
@@ -317,9 +302,9 @@
   padding: 9px 12px;
   border-radius: 10px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
   cursor: pointer;
   transition: background 140ms ease;
 }
@@ -363,11 +348,22 @@
   min-width: 0;
 }
 
+.proj-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.proj-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .proj-card {
-  border: 0;
-  border-radius: 16px;
-  background: var(--bg-surface);
-  padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -379,6 +375,12 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+/* A long line wraps next to the button, not over it. */
+.proj-card-head > div:first-child:not(:last-child) {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 .proj-card-head h2 {
@@ -402,22 +404,6 @@
   gap: 12px;
 }
 
-@media (max-width: 900px) {
-  .proj-layout {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .proj-detail {
-    width: 100%;
-  }
-
-  .proj-root-actions {
-    flex-wrap: wrap;
-  }
-}
-
 @media (max-width: 767px) {
   .proj-card {
     padding: 14px;
@@ -430,59 +416,53 @@
 .proj-roots-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
+/* The name and what may be changed on one line, the whole path on the next. */
 .proj-root-row {
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px 0;
+}
+
+.proj-root-row + .proj-root-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.proj-root-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: baseline;
   flex-wrap: wrap;
-}
-
-.proj-root-row.is-primary {
-  border-color: var(--border-default);
-}
-
-.proj-root-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 0 10px;
   min-width: 0;
-  flex: 1 1 200px;
+  align-self: center;
 }
 
-.proj-root-reorder {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 1px;
-  flex: none;
-}
-
-.proj-root-reorder button {
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0 3px;
-  font-size: 10px;
-  line-height: 11px;
-  border-radius: 3px;
-}
-
-.proj-root-reorder button:hover:not(:disabled) {
-  background: var(--bg-muted);
+.proj-root-alias {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
-.proj-root-reorder button:disabled {
-  opacity: 0.3;
-  cursor: default;
+.proj-root-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.proj-root-path {
+  grid-column: 1 / -1;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .proj-root-alias-chip {
@@ -495,30 +475,49 @@
   flex: none;
 }
 
-.proj-root-path-text {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.proj-root-reorder {
+  display: inline-flex;
+  gap: 1px;
+  flex: none;
+}
+
+.proj-root-reorder button {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  font-size: 9px;
+  line-height: 12px;
+  border-radius: 6px;
+}
+
+.proj-root-reorder button:hover:not(:disabled) {
+  background: var(--bg-muted);
+  color: var(--text-primary);
+}
+
+.proj-root-reorder button:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .proj-root-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: none;
+  gap: 2px;
+  margin-right: -6px;
 }
 
 .proj-root-link-btn {
   border: 0;
   background: transparent;
-  color: var(--text-muted);
-  font-size: 11px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 500;
   cursor: pointer;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: 6px;
 }
 
@@ -527,8 +526,21 @@
   color: var(--text-primary);
 }
 
-.proj-root-link-btn.danger:hover {
+.proj-root-link-btn.is-remove:hover {
   color: var(--danger);
+}
+
+@media (max-width: 767px) {
+  .proj-root-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Under the path, where all of them have room. */
+  .proj-root-actions {
+    order: 1;
+    flex-wrap: wrap;
+    margin-left: -6px;
+  }
 }
 
 .proj-add-root-form {

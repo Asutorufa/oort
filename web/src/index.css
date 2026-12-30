@@ -589,10 +589,6 @@ table { border-collapse: collapse; width: 100%; }
 .modal-confirm-body p { margin: 0; }
 
 /* ----- management screens ----- */
-.master-detail { display: grid; grid-template-columns: 300px 1fr; height: 100%; min-height: 0; }
-.pane { overflow: auto; min-height: 0; }
-.pane.left { border-right: 1px solid var(--border-subtle); padding: 16px 12px; background: var(--bg-canvas); }
-.pane.detail { padding: 26px 32px 60px; }
 .filter { margin-bottom: 10px; }
 .form { max-width: 760px; display: flex; flex-direction: column; gap: 12px; }
 .form.wide { max-width: 900px; }
@@ -636,7 +632,6 @@ pre.json { background: var(--bg-code); border: 1px solid var(--border-subtle); b
 @media (max-width: 900px) {
   .inspector-wrap { position: fixed; right: 0; top: 0; bottom: 0; z-index: 15; margin: 0; max-width: 92vw; }
   .inspector { box-shadow: var(--shadow-pop); margin-left: 8px; }
-  .master-detail { grid-template-columns: 1fr; }
   .grid2 { grid-template-columns: 1fr; }
   .slash-menu li { grid-template-columns: 120px minmax(0, 1fr); }
   .slash-menu .slash-hint { display: none; }

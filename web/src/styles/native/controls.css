@@ -89,9 +89,10 @@
   [data-theme="native"] :is(#native, button, .btn, .button):hover:not(:disabled) { --face: var(--face-hover); --primary: var(--primary-hover); }
   [data-theme="native"] :is(#native, button, .btn, .button):active:not(:disabled) { --face: var(--face-press); }
   [data-theme="native"] :is(#native, .acp-preset, .wb-chip-btn, .canvas-tool-btn, .cv-btn, .insp-action):is(.on, .active, .chosen, [aria-pressed="true"]) { background: var(--bg-active); box-shadow: none; }
-  /* One action on every card of a grid is an offer, and no page has nine main actions. */
-  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):not(:disabled) { border-color: var(--face-line); background: var(--face); box-shadow: var(--face-shadow); color: var(--text-primary); }
-  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary):hover:not(:disabled) { background: var(--face-hover); }
+  /* One action on every card of a grid is an offer, and no page has nine main actions. The one over a
+     list is beside the main action of the details. */
+  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary, .split-list-head .primary-action):not(:disabled) { border-color: var(--face-line); background: var(--face); box-shadow: var(--face-shadow); color: var(--text-primary); }
+  [data-theme="native"] :is(#native, .app-card-actions > .btn.primary, .split-list-head .primary-action):hover:not(:disabled) { background: var(--face-hover); }
   /* Several of these can be on at once, side by side: the tint tells them apart from the raised ones. */
   [data-theme="native"] :is(#native, .toggle-chip):is(.on, .active, [aria-pressed="true"], :has(input:checked)) {
     border-color: var(--accent-border);

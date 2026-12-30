@@ -86,8 +86,7 @@
 .nc-screen .nc-foot { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
 
 /* ----- Settings → Notifications & Channels ----- */
-.ch-page { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
-.ch-list { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 16px; background: color-mix(in srgb, var(--bg-shell) 70%, transparent); }
+.ch-list { display: flex; flex-direction: column; gap: 2px; }
 .ch-item {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px; text-align: left;
   border: 0; border-radius: 12px; background: transparent; cursor: pointer; transition: background 150ms ease-out;
@@ -192,8 +191,6 @@
 @media (prefers-reduced-motion: reduce) { .ch-state.starting .ch-state-dot { animation: none; } }
 
 @media (max-width: 900px) {
-  .ch-page { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .ch-page > * { min-width: 0; }
   .ch-pill-state { display: inline; }
 }
 @media (max-width: 767px) {

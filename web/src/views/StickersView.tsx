@@ -13,7 +13,7 @@ import { AlertIcon, DownloadIcon, RefreshIcon, SparkIcon, Spinner, StarIcon, Sti
 import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { HeaderActions, MasterList, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
+import { HeaderActions, MasterList, SplitView, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
 import { StickerThumb } from "../components/stickers/Sticker";
 import { StickerImportModal } from "../components/stickers/StickerImportModal";
 import { StickerLightbox } from "../components/stickers/StickerLightbox";
@@ -394,7 +394,7 @@ export function StickersView({ selected }: { selected: string | null }) {
   };
 
   return (
-    <div className="stickers-page">
+    <>
       <HeaderActions>
         <button type="button" className="head-action primary-action" aria-label={t("stickers.importButton")} onClick={() => setImportOpen(true)}>
           <UploadIcon size={14} />
@@ -402,149 +402,150 @@ export function StickersView({ selected }: { selected: string | null }) {
         </button>
       </HeaderActions>
       <ErrorBar error={error} onDismiss={() => setError(null)} />
-      <div className={`master-detail ${current ? "has-selection" : ""}`}>
-        <aside className="pane left">
-          {!packs && <SettingsLoading compact />}
-          <MasterList
-            label={t("nav.stickers")}
-            selected={selected}
-            onSelect={(id) => navigate("stickers", id)}
-            items={(packs ?? []).map((p) => ({
-              id: p.id,
-              icon: <StickerIcon size={15} />,
-              title: p.name,
-              badge: p.ai_enabled && <span className="sticker-badge ai">{t("stickers.aiOn")}</span>,
-              tag: p.ai_enabled ? t("stickers.aiOn") : undefined,
-              sub: sub(p),
-              off: p.enabled ? undefined : t("stickers.disabled"),
-            }))}
-          />
-        </aside>
-        <main data-pane="" className="pane detail">
-          {current && (
-            <div className="sticker-detail">
-              <div className="sticker-detail-head">
-                <div>
-                  <h2>{current.name}</h2>
-                  <span className="mono sticker-muted">
-                    {current.builtin ? (
-                      t("stickers.builtin")
-                    ) : current.plugin_id ? (
-                      <a href={href("plugins", current.plugin_id)}>{t("stickers.fromPlugin", { id: current.plugin_id })}</a>
-                    ) : current.telegram_set ? (
-                      `Telegram · ${current.telegram_set}`
-                    ) : (
-                      "pack.toml"
-                    )}{" "}
-                    · id: {current.id} · v{current.version}
-                  </span>
-                </div>
-                <span className="spacer" />
-                {!current.builtin && !current.plugin_id && (
-                  <button
-                    type="button"
-                    className="btn small"
-                    disabled={syncing}
-                    onClick={() => {
-                      if (current.telegram_set) {
-                        void runSync(current);
-                      } else {
-                        setSyncUrl("");
-                        setSyncOpen(true);
-                      }
-                    }}
-                  >
-                    {syncing ? <Spinner size={13} /> : <RefreshIcon size={13} />}
-                    {t("stickers.sync")}
-                  </button>
-                )}
-                <a className="btn small" href={api.exportUrl(current.id)} download>
-                  <DownloadIcon size={13} />
-                  {t("stickers.export")}
-                </a>
-                {!current.builtin && !current.plugin_id && (
-                  <button type="button" className="btn small danger-outline" onClick={() => setConfirm(true)}>
-                    {t("stickers.delete")}
-                  </button>
-                )}
+      <SplitView
+        list={
+          <>
+            {!packs && <SettingsLoading compact />}
+            <MasterList
+              label={t("nav.stickers")}
+              selected={selected}
+              onSelect={(id) => navigate("stickers", id)}
+              items={(packs ?? []).map((p) => ({
+                id: p.id,
+                icon: <StickerIcon size={15} />,
+                title: p.name,
+                badge: p.ai_enabled && <span className="sticker-badge ai">{t("stickers.aiOn")}</span>,
+                tag: p.ai_enabled ? t("stickers.aiOn") : undefined,
+                sub: sub(p),
+                off: p.enabled ? undefined : t("stickers.disabled"),
+              }))}
+            />
+          </>
+        }
+      >
+        {current && (
+          <div className="sticker-detail">
+            <div className="sticker-detail-head">
+              <div>
+                <h2>{current.name}</h2>
+                <span className="mono sticker-muted">
+                  {current.builtin ? (
+                    t("stickers.builtin")
+                  ) : current.plugin_id ? (
+                    <a href={href("plugins", current.plugin_id)}>{t("stickers.fromPlugin", { id: current.plugin_id })}</a>
+                  ) : current.telegram_set ? (
+                    `Telegram · ${current.telegram_set}`
+                  ) : (
+                    "pack.toml"
+                  )}{" "}
+                  · id: {current.id} · v{current.version}
+                </span>
               </div>
-              <section className="sticker-card">
-                <Switch
-                  checked={current.enabled}
-                  disabled={!current.available}
-                  onChange={(v) => void patch(current, { enabled: v })}
-                  label={t("stickers.enable")}
-                  description={t(current.available ? "stickers.enableDesc" : "stickers.pluginOff")}
-                />
-                <Switch
-                  checked={current.ai_enabled}
-                  onChange={(v) => void patch(current, { ai_enabled: v })}
-                  label={t("stickers.allowAi")}
-                  description={t("stickers.allowAiDesc")}
-                />
-              </section>
-              {!current.builtin && (
-                <TaggingCard
-                  pack={current}
-                  stickers={list}
-                  enabled={enabled}
-                  chosen={chosen}
-                  onProvider={setProvider}
-                  model={model}
-                  onModel={setModel}
-                  visionSupport={visionSupport}
+              <span className="spacer" />
+              {!current.builtin && !current.plugin_id && (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={syncing}
+                  onClick={() => {
+                    if (current.telegram_set) {
+                      void runSync(current);
+                    } else {
+                      setSyncUrl("");
+                      setSyncOpen(true);
+                    }
+                  }}
+                >
+                  {syncing ? <Spinner size={13} /> : <RefreshIcon size={13} />}
+                  {t("stickers.sync")}
+                </button>
+              )}
+              <a className="btn small" href={api.exportUrl(current.id)} download>
+                <DownloadIcon size={13} />
+                {t("stickers.export")}
+              </a>
+              {!current.builtin && !current.plugin_id && (
+                <button type="button" className="btn small danger-outline" onClick={() => setConfirm(true)}>
+                  {t("stickers.delete")}
+                </button>
+              )}
+            </div>
+            <section className="sticker-card">
+              <Switch
+                checked={current.enabled}
+                disabled={!current.available}
+                onChange={(v) => void patch(current, { enabled: v })}
+                label={t("stickers.enable")}
+                description={t(current.available ? "stickers.enableDesc" : "stickers.pluginOff")}
+              />
+              <Switch
+                checked={current.ai_enabled}
+                onChange={(v) => void patch(current, { ai_enabled: v })}
+                label={t("stickers.allowAi")}
+                description={t("stickers.allowAiDesc")}
+              />
+            </section>
+            {!current.builtin && (
+              <TaggingCard
+                pack={current}
+                stickers={list}
+                enabled={enabled}
+                chosen={chosen}
+                onProvider={setProvider}
+                model={model}
+                onModel={setModel}
+                visionSupport={visionSupport}
+              />
+            )}
+            <div className={`sticker-detail-body${editingSticker ? " editing" : ""}`}>
+              <div className="sticker-manage-grid">
+                {list.map((s, idx) => (
+                  <div key={s.id} className={`sticker-manage-cell${s.id === editing ? " selected" : ""}`}>
+                    <button
+                      type="button"
+                      className="sticker-manage-pick"
+                      onClick={() => setEditing(s.id === editing ? null : s.id)}
+                      onDoubleClick={() => setLightboxIdx(idx)}
+                    >
+                      <StickerThumb sticker={s} size={88} />
+                      <span className="sticker-manage-caption">{[s.emoji, s.label].filter(Boolean).join(" ") || <em>{t("stickers.untagged")}</em>}</span>
+                    </button>
+                    <span className="sticker-format">{s.format.toUpperCase()}</span>
+                    <button
+                      type="button"
+                      className="sticker-zoom-btn"
+                      aria-label={t("stickers.zoom")}
+                      title={t("stickers.zoom")}
+                      onClick={() => setLightboxIdx(idx)}
+                    >
+                      <ZoomInIcon size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`sticker-star${s.starred ? " on" : ""}`}
+                      aria-label={s.starred ? t("stickers.unstar") : t("stickers.star")}
+                      onClick={() => void api.update(s.pack_id, s.id, { starred: !s.starred }).catch((e) => setError(errorText(e)))}
+                    >
+                      <StarIcon size={13} filled={s.starred} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {editingSticker && (
+                <StickerEditor
+                  key={`${editingSticker.pack_id}/${editingSticker.id}`}
+                  sticker={editingSticker}
+                  onZoom={() => {
+                    const idx = list.findIndex((x) => x.id === editingSticker.id);
+                    if (idx >= 0) setLightboxIdx(idx);
+                  }}
+                  onRetag={retagOne ? () => retagOne(editingSticker) : undefined}
                 />
               )}
-              <div className={`sticker-detail-body${editingSticker ? " editing" : ""}`}>
-                <div className="sticker-manage-grid">
-                  {list.map((s, idx) => (
-                    <div key={s.id} className={`sticker-manage-cell${s.id === editing ? " selected" : ""}`}>
-                      <button
-                        type="button"
-                        className="sticker-manage-pick"
-                        onClick={() => setEditing(s.id === editing ? null : s.id)}
-                        onDoubleClick={() => setLightboxIdx(idx)}
-                      >
-                        <StickerThumb sticker={s} size={88} />
-                        <span className="sticker-manage-caption">{[s.emoji, s.label].filter(Boolean).join(" ") || <em>{t("stickers.untagged")}</em>}</span>
-                      </button>
-                      <span className="sticker-format">{s.format.toUpperCase()}</span>
-                      <button
-                        type="button"
-                        className="sticker-zoom-btn"
-                        aria-label={t("stickers.zoom")}
-                        title={t("stickers.zoom")}
-                        onClick={() => setLightboxIdx(idx)}
-                      >
-                        <ZoomInIcon size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`sticker-star${s.starred ? " on" : ""}`}
-                        aria-label={s.starred ? t("stickers.unstar") : t("stickers.star")}
-                        onClick={() => void api.update(s.pack_id, s.id, { starred: !s.starred }).catch((e) => setError(errorText(e)))}
-                      >
-                        <StarIcon size={13} filled={s.starred} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                {editingSticker && (
-                  <StickerEditor
-                    key={`${editingSticker.pack_id}/${editingSticker.id}`}
-                    sticker={editingSticker}
-                    onZoom={() => {
-                      const idx = list.findIndex((x) => x.id === editingSticker.id);
-                      if (idx >= 0) setLightboxIdx(idx);
-                    }}
-                    onRetag={retagOne ? () => retagOne(editingSticker) : undefined}
-                  />
-                )}
-              </div>
             </div>
-          )}
-        </main>
-      </div>
+          </div>
+        )}
+      </SplitView>
       <AnimatePresence>
         {importOpen && (
           <StickerImportModal
@@ -616,6 +617,6 @@ export function StickersView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

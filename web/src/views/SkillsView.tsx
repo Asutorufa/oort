@@ -6,7 +6,7 @@ import { Markdown } from "../components/chat/LazyMarkdown";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
 import { onImported } from "../components/share/events";
 import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
@@ -155,7 +155,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
     );
 
   return (
-    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
+    <>
       <HeaderActions
         more={
           <>
@@ -169,38 +169,40 @@ export function SkillsView({ selected }: { selected: string | null }) {
       >
         <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
       </HeaderActions>
-      <aside className="pane left">
-        {!collapsed && <input className="filter" placeholder={t("skills.search")} value={query} onChange={(e) => setQuery(e.target.value)} />}
-        {reload && (
-          <div className="reload-note">
-            {t("skills.loaded", { count: reload.file_skills })}
-            {reload.warnings.map((w) => (
-              <div key={w} className="warn-text">
-                {w}
+      <SplitView
+        list={
+          <>
+            {!collapsed && <input className="filter" placeholder={t("skills.search")} value={query} onChange={(e) => setQuery(e.target.value)} />}
+            {reload && (
+              <div className="reload-note">
+                {t("skills.loaded", { count: reload.file_skills })}
+                {reload.warnings.map((w) => (
+                  <div key={w} className="warn-text">
+                    {w}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        )}
-        <ErrorBar error={all.error} />
-        <MasterList
-          label={t("nav.skills")}
-          selected={selected}
-          onSelect={(id) => navigate("skills", id)}
-          empty={t("skills.none")}
-          items={shown.map((k) => ({
-            id: k.id,
-            icon: k.source.kind !== "db" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />,
-            iconTitle: k.source.kind === "db" ? t("skills.app") : k.source.kind === "mcp" ? `MCP · ${k.source.server}` : "SKILL.md",
-            title: `/${k.name}`,
-            sub: k.execution_mode === "subagent" ? `Subagent · ${k.description}` : k.description,
-            keywords: k.tags.join(" "),
-          }))}
-        />
-        <SkillSuggestToggle />
-        <McpSkillsPanel onChanged={() => void all.reload()} />
-      </aside>
-
-      <main data-pane="" className="pane detail">
+            )}
+            <ErrorBar error={all.error} />
+            <MasterList
+              label={t("nav.skills")}
+              selected={selected}
+              onSelect={(id) => navigate("skills", id)}
+              empty={t("skills.none")}
+              items={shown.map((k) => ({
+                id: k.id,
+                icon: k.source.kind !== "db" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />,
+                iconTitle: k.source.kind === "db" ? t("skills.app") : k.source.kind === "mcp" ? `MCP · ${k.source.server}` : "SKILL.md",
+                title: `/${k.name}`,
+                sub: k.execution_mode === "subagent" ? `Subagent · ${k.description}` : k.description,
+                keywords: k.tags.join(" "),
+              }))}
+            />
+            <SkillSuggestToggle />
+            <McpSkillsPanel onChanged={() => void all.reload()} />
+          </>
+        }
+      >
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form wide">
@@ -330,7 +332,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
         ) : (
           null
         )}
-      </main>
+      </SplitView>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -344,6 +346,6 @@ export function SkillsView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

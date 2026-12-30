@@ -102,16 +102,7 @@
   color: var(--text-tertiary);
 }
 
-/* Fill available vertical space with the memory content editor without overflowing on short viewports */
-.pane.detail.mem-detail {
-  display: flex;
-  flex-direction: column;
-}
-
-.settings .pane.detail.mem-detail {
-  padding-bottom: 20px;
-}
-
+/* The memory's text takes the height that is left. */
 .mem-form {
   flex: 1 0 auto;
 }
@@ -133,39 +124,6 @@
 
   .settings-container {
     padding: 24px 20px 0;
-  }
-
-  /* The list is a picker above the details there (`MasterList`) */
-  .settings .master-detail {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    height: auto;
-  }
-
-  .settings .master-detail > .pane.left {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: 8px;
-    width: 100%;
-    max-height: none;
-    overflow: visible;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    align-self: stretch;
-  }
-
-  .settings .master-detail > .pane.detail {
-    flex: 1 0 auto;
-    padding: 0 0 40px;
-    overflow: visible;
-  }
-
-  .settings .master-detail > .pane.pf-pane {
-    padding: 0;
   }
 
   /* Degrade 4/5-column provider tiles to 2 columns on tablet */

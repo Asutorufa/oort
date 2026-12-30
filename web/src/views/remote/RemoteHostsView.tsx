@@ -5,7 +5,7 @@ import type { RemoteNode } from "../../api/nodes";
 import { ssh, sshAddress, type SshConfigHost, type SshHost, type SshProbeReport } from "../../api/ssh";
 import { ServerIcon } from "../../brand/Icons";
 import { ErrorBar, Modal } from "../../components/common";
-import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect, useCollapsedList, type MasterItem } from "../../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList, type MasterItem } from "../../components/settings/MasterDetail";
 import { navigate } from "../../hooks/useHashRoute";
 import { nodeSystem, useMachines } from "../../hooks/useMachines";
 import { useResource } from "../../hooks/useResource";
@@ -197,24 +197,26 @@ export function RemoteHostsView({ selected }: { selected: string | null }) {
   const list = (items: MasterItem[]) => <MasterList label={t("nav.ssh")} items={items} selected={selected} onSelect={(id) => navigate("ssh", id)} />;
 
   return (
-    <div className={`master-detail ${current || isNew ? "has-selection" : ""}`}>
+    <>
       {headerActions}
-      <aside className="pane left">
-        <ErrorBar error={error} />
-        {loaded && collapsed && list([...nodeItems, ...hostItems])}
-        {loaded && !collapsed && (
+      <SplitView
+        list={
           <>
-            <h3 className="node-group">{t("node.group")}</h3>
-            {nodeItems.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
-            {list(nodeItems)}
-            <h3 className="node-group">{t("node.sshGroup")}</h3>
-            {hostItems.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
-            {list(hostItems)}
+            <ErrorBar error={error} />
+            {loaded && collapsed && list([...nodeItems, ...hostItems])}
+            {loaded && !collapsed && (
+              <>
+                <h3 className="node-group">{t("node.group")}</h3>
+                {nodeItems.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
+                {list(nodeItems)}
+                <h3 className="node-group">{t("node.sshGroup")}</h3>
+                {hostItems.length === 0 && <p className="ssh-muted node-group-empty">{t("node.groupEmpty")}</p>}
+                {list(hostItems)}
+              </>
+            )}
           </>
-        )}
-      </aside>
-
-      <main data-pane="" className="pane detail">
+        }
+      >
         {current?.node && (
           <NodeDetail node={current.node} onChanged={reload} onRemoved={removed} onReconnect={() => setConnecting(current.node ?? null)} />
         )}
@@ -232,8 +234,8 @@ export function RemoteHostsView({ selected }: { selected: string | null }) {
             onRemoved={removed}
           />
         )}
-      </main>
+      </SplitView>
       {modals}
-    </div>
+    </>
   );
 }

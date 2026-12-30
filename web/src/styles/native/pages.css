@@ -3,13 +3,10 @@
 
 /* ===== 1. Groups ===== */
 :root[data-theme="native"] :is(
-  .pf-section, .dsk-section, .sbx-section, .ssh-card, .mem-card, .proj-card,
-  .sticker-card, .sticker-telegram, .sticker-editor, .ch-card, .au-section, .u-card, .u-overview,
-  .wt-settings-list, .mcp-cap-card, .discovery, .playground, .oauth-panel, .kb-list, .skill-preview,
-  .acp-detail-card, .acp3-sessions, .approvals-form, .approvals-test-bar, .approvals-reviewer-card,
+  .dsk-section, .sbx-section, .sticker-telegram, .sticker-editor, .u-card, .u-overview,
+  .wt-settings-list, .acp3-sessions, .approvals-form, .approvals-test-bar, .approvals-reviewer-card,
   .ev-card, .app-card, .bot-card, .bot-template, .apps-community, .backup-card, .onboard-card
 ):where(:not(.md-empty, .approvals-form-modal)) { border: 0; border-radius: 10px; background: var(--bg-surface); box-shadow: none; }
-:root[data-theme="native"] :is(.pf-danger, .mem-danger-card) { border: 0; border-radius: 10px; background: color-mix(in srgb, var(--danger) 6%, transparent); }
 :root[data-theme="native"] .approvals-table { border: 0; border-radius: 0; background: transparent; }
 /* Nothing here yet: words in the free space. A dashed frame is only where files can be dropped. */
 :root[data-theme="native"] :is(.md-empty, .u-card.md-empty, .md-none, .wt-settings-empty) { border: 0; background: transparent; }
@@ -19,7 +16,7 @@
 
 /* What was a card in a card is a plain part of the group. */
 :root[data-theme="native"] :is(
-  .dsk-tile, .sbx-tile, .ssh-tile, .proj-root-row, .backup-toggle, .backup-file, .pf-tool-row, .pf-switches, .u-acp-tile,
+  .dsk-tile, .sbx-tile, .ssh-tile, .backup-toggle, .backup-file, .pf-tool-row, .pf-switches, .u-acp-tile,
   .acp-recessed-box, .acp-recessed-panel, .acp-toggle-tile, .acp3-method, .ch-event, .ssh-fp-row, .ssh-keynote, .acp-inline-pill, .acp-presets
 ) { border: 0; border-radius: 6px; background: transparent; box-shadow: none; }
 /* One of several: the choice lies on the group like the chosen piece of a segment. */
@@ -32,27 +29,7 @@
   .acp3-auth-banner, .approvals-notice, .mcp-skill, .app-perms, .app-install-card, .bot-design) { border-radius: 8px; }
 
 /* ===== 2. The list beside a page ===== */
-/* Narrower windows put the list above the page (`MasterList`), without a line between them. */
-@media (min-width: 901px) {
-  :root[data-theme="native"] :is(.settings .pane.left, .settings :is(.ch-list, .au-list, .proj-list)) {
-    padding: 0 12px 0 0;
-    border: 0;
-    border-right: 1px solid var(--border-subtle);
-    border-radius: 0;
-    background: transparent;
-  }
-  :root[data-theme="native"] .settings :is(.pane.left, .ch-list, .au-list, .proj-list) { align-self: stretch; }
-  :root[data-theme="native"] .settings :is(.ch-page, .au, .proj-layout) { min-height: 100%; padding-bottom: 0; }
-  :root[data-theme="native"] .settings :is(.ch-editor, .au-detail, .proj-detail) { padding-bottom: 48px; }
-  /* A list and the page beside it start at the line, so the line between them meets it. */
-  :root[data-theme="native"] .settings-head:has(+ .settings-body :is(.master-detail, .ch-list, .au-list, .proj-list)) { margin-bottom: 0; }
-  :root[data-theme="native"] .settings :is(.pane.left, .ch-list, .au-list, .proj-list) { padding-block: 12px; }
-  :root[data-theme="native"] .settings :is(.pane.detail, .ch-editor, .au-detail, .proj-detail) { padding-top: 16px; }
-}
-
 @media (min-width: 768px) {
-  /* This list stays beside its page in every window. */
-  :root[data-theme="native"] .settings .au-list:where(:not(#native)) { border-width: 0 1px 0 0; border-color: var(--border-subtle); border-radius: 0; background: transparent; }
   :root[data-theme="native"] :is(.md-item, .mem-item, .au .au-item, .ch-item, .proj-list-item, .lib-item-row) { border-radius: 6px; }
   :root[data-theme="native"] :is(.md-item, .mem-item, .au .au-item, .ch-item, .proj-list-item, .lib-nav-row) .nav-highlight { border-radius: 6px; background: var(--bg-selected); box-shadow: none; }
   :root[data-theme="native"] :is(.md-icon, .md-item.selected .md-icon) { background: transparent; color: var(--text-secondary); }
@@ -60,27 +37,22 @@
 }
 
 @media (min-width: 768px) and (pointer: fine) {
-  :root[data-theme="native"] .settings-container { padding: 0 28px; }
+  :root[data-theme="native"] .settings-container:not(.is-split) { padding: 0 28px; }
   /* The head of a page is a bar as well. */
-  :root[data-theme="native"] :is(.settings-head, .au-page .settings-head) { align-items: center; margin-bottom: 16px; padding: 14px 0 12px; border-bottom: 1px solid var(--border-subtle); }
-  :root[data-theme="native"] :is(.settings-head, .au-page .settings-head) h1 { font-size: 15px; line-height: 20px; letter-spacing: 0; }
+  :root[data-theme="native"] .settings-head { align-items: center; margin-bottom: 16px; padding: 14px 0 12px; border-bottom: 1px solid var(--border-subtle); }
+  :root[data-theme="native"] .is-split > .settings-head { margin-bottom: 0; padding: 9px 20px 8px; }
+  :root[data-theme="native"] .settings-head h1 { font-size: 15px; line-height: 20px; letter-spacing: 0; }
   :root[data-theme="native"] .settings-head p { margin-top: 1px; font-size: 12px; line-height: 18px; color: var(--text-muted); }
-  :root[data-theme="native"] .settings .pane.detail h2 { font-size: 15px; line-height: 20px; letter-spacing: 0; }
 
   :root[data-theme="native"] :is(
-    .dsk-section, .sbx-section, .ssh-card, .mem-card, .proj-card, .sticker-card, .sticker-telegram, .sticker-editor, .ch-card, .au-section,
-    .discovery, .playground, .oauth-panel, .skill-preview, .approvals-form, .approvals-reviewer-card, .onboard-card
+    .dsk-section, .sbx-section, .sticker-telegram, .sticker-editor, .approvals-form, .approvals-reviewer-card, .onboard-card
   ):where(:not(.approvals-form-modal)),
   :root[data-theme="native"] .u-card:where(:not(.md-empty)) { padding: 14px 16px; }
-  :root[data-theme="native"] :is(.pf-danger, .pf-disclosure, .mem-danger-card, .ev-card, .app-card, .bot-card) { padding: 12px 14px; }
-  :root[data-theme="native"] .pf-section-head { padding: 14px 16px 0; }
-  :root[data-theme="native"] .pf-section-body { padding: 10px 16px 14px; gap: 12px; }
+  :root[data-theme="native"] :is(.ev-card, .app-card, .bot-card) { padding: 12px 14px; }
   /* Titles of groups are one size on every page. */
   :root[data-theme="native"] :is(.dsk-section-head, .sbx-section-head, .u-card-head, .pf-section-head, .au-section-head, .ch-card-head) :is(h2, h3) { font-size: 13px; line-height: 20px; letter-spacing: 0; }
   :root[data-theme="native"] :is(.dsk-mode, .sbx-driver, .kind-tile, .bot-template) { padding: 10px; }
   :root[data-theme="native"] :is(.dsk-tile, .sbx-tile, .ssh-tile) { padding: 6px 0; }
-  :root[data-theme="native"] .ch-event { height: 28px; padding: 0 8px; }
-  :root[data-theme="native"] .ch-event:hover { background: var(--bg-hover); }
   :root[data-theme="native"] .md-item { padding: 5px 8px; gap: 8px; }
   :root[data-theme="native"] .md-icon { width: 20px; height: 28px; }
   :root[data-theme="native"] :is(.ch-item, .au .au-item) { padding: 6px 8px; }

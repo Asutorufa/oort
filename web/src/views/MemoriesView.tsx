@@ -5,7 +5,7 @@ import type { Memory } from "../api/types";
 import { ChatBubbleIcon, CopyIcon, FolderIcon, GlobeIcon, LockIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, SplitView, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
 import { EntityPicker, Fold, Select, Switch } from "../components/ui";
 import { href, navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
@@ -226,50 +226,53 @@ export function MemoriesView({ selected }: { selected: string | null }) {
   const botOptions = [{ value: "", label: t("memnb.visibleToAll") }, ...bots.map((b) => ({ value: b.id, label: botName(b) }))];
 
   return (
-    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
+    <>
       <HeaderActions>
         <AddButton label={t("memnb.addNote")} onClick={() => navigate("memories", "new")} />
       </HeaderActions>
-      <aside className="pane left mem-list-pane">
-        {!collapsed && (
-          <>
-            <div className="mem-search">
-              <SearchIcon size={15} />
-              <input type="search" placeholder={t("mem.search")} aria-label={t("mem.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
-            </div>
-            <CategoryFilter value={category} counts={counts} onChange={setCategory} />
-          </>
-        )}
-        {bots.length > 0 && (
-          <Select value={botFilter} options={botOptions} onChange={setBotFilter} ariaLabel={t("memnb.visibleTo")} />
-        )}
-        <ErrorBar error={list.error} />
-        {collapsed ? (
-          <EntityPicker
-            label={t("nav.memories")}
-            value={selected}
-            placeholder={isNew ? t("picker.newItem") : list.data?.length === 0 ? t("mem.notFound") : undefined}
-            onPick={(id) => navigate("memories", id)}
-            items={byCategory}
-          />
-        ) : (
-          <div className="mem-items" role="list">
-            <AnimatePresence initial={false}>
-              {filtered.map((m, i) => (
-                <Fold key={m.id} role="listitem" far={i >= 24}>
-                  <MemoryRow m={m} selected={m.id === selected} onOpen={() => navigate("memories", m.id)} />
-                </Fold>
-              ))}
-              {list.data && filtered.length === 0 && (
-                <Fold key="none" role="listitem">
-                  <p className="md-none">{t("mem.notFound")}</p>
-                </Fold>
-              )}
-            </AnimatePresence>
+      <SplitView
+        list={
+          <div className="mem-list-pane">
+            {!collapsed && (
+              <>
+                <div className="mem-search">
+                  <SearchIcon size={15} />
+                  <input type="search" placeholder={t("mem.search")} aria-label={t("mem.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
+                </div>
+                <CategoryFilter value={category} counts={counts} onChange={setCategory} />
+              </>
+            )}
+            {bots.length > 0 && (
+              <Select value={botFilter} options={botOptions} onChange={setBotFilter} ariaLabel={t("memnb.visibleTo")} />
+            )}
+            <ErrorBar error={list.error} />
+            {collapsed ? (
+              <EntityPicker
+                label={t("nav.memories")}
+                value={selected}
+                placeholder={isNew ? t("picker.newItem") : list.data?.length === 0 ? t("mem.notFound") : undefined}
+                onPick={(id) => navigate("memories", id)}
+                items={byCategory}
+              />
+            ) : (
+              <div className="mem-items" role="list">
+                <AnimatePresence initial={false}>
+                  {filtered.map((m, i) => (
+                    <Fold key={m.id} role="listitem" far={i >= 24}>
+                      <MemoryRow m={m} selected={m.id === selected} onOpen={() => navigate("memories", m.id)} />
+                    </Fold>
+                  ))}
+                  {list.data && filtered.length === 0 && (
+                    <Fold key="none" role="listitem">
+                      <p className="md-none">{t("mem.notFound")}</p>
+                    </Fold>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
           </div>
-        )}
-      </aside>
-      <main data-pane="" className="pane detail mem-detail">
+        }
+      >
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form mem-form">
@@ -398,7 +401,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
             </div>
           </div>
         ) : null}
-      </main>
+      </SplitView>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -412,6 +415,6 @@ export function MemoriesView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

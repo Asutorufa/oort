@@ -24,7 +24,7 @@ import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field, LinesEditor, Toggle } from "../components/forms";
 import { AcpAuthCard, AcpClientCapsCard, AcpSessionsButton } from "../components/settings/AcpPhase3Cards";
-import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
 import { Checkbox, EntityPicker, SegmentedControl, Select } from "../components/ui";
 import { useMediaQuery } from "../hooks/useQuoteSelection";
 import { navigate } from "../hooks/useHashRoute";
@@ -485,44 +485,46 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const thoughtLevels = thoughtOption?.type === "select" ? thoughtOption.options : [];
 
   return (
-    <div className={`master-detail ${current || isNew ? "has-selection" : ""}`}>
+    <>
       {headerActions}
-      <aside className="pane left">
-        <ErrorBar error={list.error} />
-        <MasterList
-          label={t("nav.acp")}
-          selected={selected}
-          onSelect={(id) => navigate("acp", id)}
-          items={(list.data ?? []).map((a) => {
-            const p = probes[a.id] ?? stored(a);
-            const tone = !p ? "idle" : p.state === "running" ? "pending" : p.state === "done" && p.report.ok ? "ok" : "error";
-            const protocol = protocolBadgeLabel(a.options.protocol);
-            const where = a.transport.type === "ssh" || a.transport.type === "node" ? `${a.transport.type} · ${machineName(placeOfRoot(a.transport))}` : transportLabel(a.transport);
-            return {
-              id: a.id,
-              icon: (
-                <span className="ssh-list-icon">
-                  <BotIcon size={15} />
-                  <span className={`ssh-dot ${tone}`} />
-                </span>
-              ),
-              title: a.name,
-              tag: protocol,
-              sub: where,
-              subNode: (
-                <span className="acp-sub-with-proto">
-                  <span className={`acp-proto-pill ${a.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>{protocol}</span>
-                  <span className="ellipsis">{where}</span>
-                </span>
-              ),
-              mono: true,
-              off: a.enabled ? undefined : t("common.disabled"),
-            };
-          })}
-        />
-      </aside>
-
-      <main data-pane="" className="pane detail">
+      <SplitView
+        list={
+          <>
+            <ErrorBar error={list.error} />
+            <MasterList
+              label={t("nav.acp")}
+              selected={selected}
+              onSelect={(id) => navigate("acp", id)}
+              items={(list.data ?? []).map((a) => {
+                const p = probes[a.id] ?? stored(a);
+                const tone = !p ? "idle" : p.state === "running" ? "pending" : p.state === "done" && p.report.ok ? "ok" : "error";
+                const protocol = protocolBadgeLabel(a.options.protocol);
+                const where = a.transport.type === "ssh" || a.transport.type === "node" ? `${a.transport.type} · ${machineName(placeOfRoot(a.transport))}` : transportLabel(a.transport);
+                return {
+                  id: a.id,
+                  icon: (
+                    <span className="ssh-list-icon">
+                      <BotIcon size={15} />
+                      <span className={`ssh-dot ${tone}`} />
+                    </span>
+                  ),
+                  title: a.name,
+                  tag: protocol,
+                  sub: where,
+                  subNode: (
+                    <span className="acp-sub-with-proto">
+                      <span className={`acp-proto-pill ${a.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>{protocol}</span>
+                      <span className="ellipsis">{where}</span>
+                    </span>
+                  ),
+                  mono: true,
+                  off: a.enabled ? undefined : t("common.disabled"),
+                };
+              })}
+            />
+          </>
+        }
+      >
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">
@@ -921,8 +923,8 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
           </div>
           </div>
         )}
-      </main>
+      </SplitView>
       {modals}
-    </div>
+    </>
   );
 }

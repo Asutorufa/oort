@@ -8,7 +8,7 @@ import { channels as api, WEB_CHANNEL, type Channel, type ChannelKind } from "..
 import { PlusIcon } from "../../brand/Icons";
 import { ConfirmModal } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
-import { HeaderActions, ItemHighlight, SettingsLoading, useCollapsedList } from "../../components/settings/MasterDetail";
+import { HeaderActions, ItemHighlight, SettingsLoading, SplitView, useCollapsedList } from "../../components/settings/MasterDetail";
 import { EntityPicker, Popover } from "../../components/ui";
 import { href, navigate, replace } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -153,8 +153,8 @@ export function NotificationsView({ selected }: { selected: string | null }) {
       <HeaderActions>
         <AddChannel kinds={kinds} onPick={(k) => void add(k)} />
       </HeaderActions>
-      <div className="ch-page">
-        {collapsed ? (
+      <SplitView
+        list={collapsed ? (
           <EntityPicker
             label={t("settings.notifications.title")}
             value={current}
@@ -176,10 +176,9 @@ export function NotificationsView({ selected }: { selected: string | null }) {
             {plugins.length ? plugins.map(item) : <p className="ch-list-empty">{t("ch.noPluginChannels")}</p>}
           </nav>
         )}
-        <div data-pane="">
-          {channel && <ChannelEditor key={current} channel={channel} kind={kinds.find((k) => k.kind === channel.kind && k.available)} onSaved={saved} onDelete={() => setDeleting(channel)} />}
-        </div>
-      </div>
+      >
+        {channel && <ChannelEditor key={current} channel={channel} kind={kinds.find((k) => k.kind === channel.kind && k.available)} onSaved={saved} onDelete={() => setDeleting(channel)} />}
+      </SplitView>
       <AnimatePresence>
         {deleting && (
           <ConfirmModal

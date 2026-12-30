@@ -94,8 +94,8 @@ function useBudgetState(): BudgetState | null {
 /** What Everyday's settings show (#255); the rest is one click away ("Show all settings"). */
 const EVERYDAY_PAGES: SettingsView[] = ["general", "desktop", "usage", "notifications", "models", "stickers", "memories", "schedules"];
 
-/** Drawn with the automation kit, which has a header and spacing of its own (`.au-page`). */
-const AU_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
+/** One column of settings; every other page is a list with details (`SplitView`), from edge to edge. */
+const COLUMN_PAGES: SettingsView[] = ["general", "desktop", "usage", "worktrees", "approvals", "sandbox"];
 
 /** The details of the page's list; the list stands beside them. */
 const detailsIn = (page: HTMLElement | null) => page?.querySelector<HTMLElement>("[data-pane]") ?? null;
@@ -108,7 +108,8 @@ function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView;
   // The bar belongs to one page at a time: on its way out a page takes its buttons with it.
   const present = usePagePresent();
   const main = !inBar ? ownSlot : present ? barSlot : null;
-  const slot = useMemo(() => ({ main, more: ownSlot }), [main, ownSlot]);
+  const [list, setList] = useState<HTMLElement | null>(null);
+  const slot = useMemo(() => ({ main, more: ownSlot, list, setList }), [main, ownSlot, list]);
   const root = useRef<HTMLDivElement>(null);
   // The first item opens with the page, and a new one that was just saved stays where it is.
   const id = usePaneSlide(picked, String, (from, to) => {
@@ -119,10 +120,10 @@ function SettingsPage({ view, id: picked, page, barSlot }: { view: SettingsView;
     if (from === "new" || to === "new") return { pane, side: () => (to === "new" ? "above" : "below") };
     return { pane, side: sideOfNext(entry) };
   });
-  const widthClass = view === "general" ? "" : view === "usage" ? "usage-page" : view === "mcp" ? "widest" : "wide";
+  const widthClass = !COLUMN_PAGES.includes(view) ? "is-split" : view === "general" ? "" : view === "usage" ? "usage-page" : "wide";
 
   return (
-    <div ref={root} className={`settings-container ${widthClass} ${AU_PAGES.includes(view) ? "au-page" : ""}`}>
+    <div ref={root} className={`settings-container ${widthClass}`}>
       {inBar ? (
         <div className="settings-actions settings-more-actions" ref={setSlot} />
       ) : (

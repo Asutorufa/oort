@@ -6,7 +6,7 @@ import { ToolIcon } from "../brand/Icons";
 import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
 import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
 import { SegmentedControl, Select, Switch } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, MasterList, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
@@ -443,28 +443,31 @@ export function McpView({ selected }: { selected: string | null }) {
     );
 
   return (
-    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
+    <>
       <HeaderActions>
         <AddButton label={t("common.add")} onClick={() => navigate("mcp", "new")} />
       </HeaderActions>
-      <aside className="pane left">
-        <ErrorBar error={list.error} />
-        <MasterList
-          label="MCP"
-          selected={selected}
-          onSelect={(id) => navigate("mcp", id)}
-          items={(list.data ?? []).map((m) => ({
-            id: m.id,
-            icon: <ToolIcon size={15} />,
-            title: m.name,
-            sub: m.transport === "stdio" ? `stdio · ${[m.command, ...m.args].join(" ")}` : (m.url ?? ""),
-            mono: true,
-            off: m.is_enabled ? undefined : t("common.disabled"),
-          }))}
-        />
-      </aside>
-
-      <main data-pane="" className="pane detail mcp-detail-form">
+      <SplitView
+        list={
+          <>
+            <ErrorBar error={list.error} />
+            <MasterList
+              label="MCP"
+              selected={selected}
+              onSelect={(id) => navigate("mcp", id)}
+              items={(list.data ?? []).map((m) => ({
+                id: m.id,
+                icon: <ToolIcon size={15} />,
+                title: m.name,
+                sub: m.transport === "stdio" ? `stdio · ${[m.command, ...m.args].join(" ")}` : (m.url ?? ""),
+                mono: true,
+                off: m.is_enabled ? undefined : t("common.disabled"),
+              }))}
+            />
+          </>
+        }
+        pageClass="mcp-detail-form"
+      >
         {current || isNew ? (
           <>
             <div className="form mcp-detail-form">
@@ -686,7 +689,7 @@ export function McpView({ selected }: { selected: string | null }) {
         ) : (
           null
         )}
-      </main>
+      </SplitView>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -700,6 +703,6 @@ export function McpView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }
