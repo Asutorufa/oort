@@ -849,7 +849,11 @@ pub(crate) async fn provider_crud_masks_secrets_and_tests_connectivity() {
         .await;
     assert_eq!(r.status(), 409, "duplicate name");
 
+    // The built-in bot took the first real provider by itself, and gives it back.
+    let oort = async || s.get("/presets/oort").await["provider_id"].clone();
+    assert_eq!(oort().await, pid);
     s.ok("DELETE", &format!("/providers/{pid}"), None).await;
+    assert_eq!(oort().await, "mock");
     assert_eq!(
         s.send("GET", &format!("/providers/{pid}"), None)
             .await

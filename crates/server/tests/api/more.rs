@@ -311,7 +311,8 @@ async fn presets_crud_and_start_session() {
         .await;
     let pid = p["id"].as_str().unwrap().to_string();
     assert_eq!(p["model"], "");
-    assert_eq!(s.get("/presets").await.as_array().unwrap().len(), 1);
+    // Beside the built-in Oort bot.
+    assert_eq!(s.get("/presets").await.as_array().unwrap().len(), 2);
 
     // Referenced records cannot be deleted while the preset exists.
     assert_eq!(
@@ -381,7 +382,9 @@ async fn presets_crud_and_start_session() {
     assert_eq!(p["name"], "Renamed");
     assert_eq!(p["system_prompt"], "be terse");
     s.ok("DELETE", &format!("/presets/{pid}"), None).await;
-    assert!(s.get("/presets").await.as_array().unwrap().is_empty());
+    let left = s.get("/presets").await;
+    assert_eq!(left.as_array().unwrap().len(), 1);
+    assert_eq!(left[0]["id"], "oort");
     s.stop().await;
 }
 
