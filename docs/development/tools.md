@@ -113,7 +113,7 @@ Any file can be pasted, dropped or picked in the composer and when editing a mes
 
 The note is built from immutable columns, so earlier turns keep their bytes. When the request's tools do not include `save_attachment` (no workspace, or a catalog frozen before the tool existed) it says that the file cannot be opened; `SessionDetail.can_open_files` tells the composer to say so before sending.
 
-`save_attachment {attachment_id, path, root?, overwrite?}` copies an attachment of the same session into a local or SSH root, streamed and atomic. It has `write_file`'s path checks, read-only roots, Plan Mode and approvals, keeps an existing file unless `overwrite` is true, and never unpacks anything: that is `run_command`'s job.
+`save_attachment {attachment_id, path, root?, overwrite?}` copies an attachment of the same session into a local, SSH or remote node root, streamed and atomic. It has `write_file`'s path checks, read-only roots, Plan Mode and approvals, keeps an existing file unless `overwrite` is true, and never unpacks anything: that is `run_command`'s job.
 
 ## File delivery
 

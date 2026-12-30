@@ -34,6 +34,7 @@ for the other ways to run it and every server flag.
 | [Tools, MCP and skills](development/tools.md) | Built-in tools, MCP OAuth, on-demand and live-discovered MCP servers, skills, tool output limits, file delivery |
 | [Chat UI features](development/ui.md) | Intelligent UI widgets, sharing, stickers, UI languages, usage and budget, Mission Control |
 | [External agents and handoff](development/external-agents.md) | ACP agents, Codex app-server, forwarded MCP servers, the stdio MCP relay, handoff between agents |
+| [Remote nodes](development/remote-nodes.md) | `oort-node`: working on machines behind NAT or without SSH, its options, what it exposes, the protocol |
 | [Plugins](development/plugins.md) | `oort-plugin.toml`, trust and digests, hooks, what plugins can bring |
 | [Schedules and triggers](development/automation.md) | Cron schedules, webhooks and pollers, unattended runs |
 | [Proactive outreach](development/proactive.md) | Messages a bot sends by itself: to which chats of messaging apps and the web UI, how they are recorded |

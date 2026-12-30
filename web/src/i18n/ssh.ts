@@ -101,7 +101,7 @@ export const sshJa: Dict = {
   "nav.ssh": "リモートホスト",
   "settings.ssh.desc": "作業に使うほかのマシン。SSH で届くホストと、oort-node で接続したマシンです。",
 
-  "ssh.add": "ホストを追加",
+  "ssh.add": "SSH ホストを追加",
   "ssh.new": "新しい SSH ホスト",
   "ssh.import": "~/.ssh/config から読み込む",
   "ssh.import.title": "~/.ssh/config から読み込む",
@@ -192,7 +192,7 @@ export const sshKo: Dict = {
   "nav.ssh": "원격 호스트",
   "settings.ssh.desc": "작업에 쓰는 다른 머신: SSH로 접속하는 호스트와 oort-node로 연결된 머신.",
 
-  "ssh.add": "호스트 추가",
+  "ssh.add": "SSH 호스트 추가",
   "ssh.new": "새 SSH 호스트",
   "ssh.import": "~/.ssh/config 가져오기",
   "ssh.import.title": "~/.ssh/config 에서 가져오기",

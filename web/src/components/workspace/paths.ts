@@ -24,6 +24,8 @@ export function expand(text: string, home: string | null): string {
 
 export const baseName = (path: string) => trim(path).split("/").pop() || "/";
 
+export const isWithin = (path: string, root: string) => path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
+
 export const stripSlash = (text: string) => trim(text.trim());
 
 /** `~/Doc` → the folder to list (`~/`) and the name being typed (`Doc`). */

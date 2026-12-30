@@ -24,6 +24,9 @@ Oort is a Rust workspace (Edition 2024, Rust 1.88+) with a React/TypeScript fron
 - `crates/stickers` (`oort-stickers`): Sticker packs, markers, tagging and tools.
 - `crates/proactive` (`oort-proactive`): When a bot may write to a chat first: limits, quiet hours, backing off.
 - `crates/project-docs` (`oort-project-docs`): Project knowledge base: extraction, chunking, tools.
+- `crates/node-proto` (`oort-node-proto`): Protocol between the server and a remote node, and the server's side of it.
+- `crates/node` (`oort-node`): The program on a remote node that dials the server.
+- `crates/workspace-fs` (`oort-workspace-fs`): File operations, glob and grep shared by the tools and `oort-node`.
 - `crates/tools` (`oort-tools`): Built-in tool groups (workspace, memory, utilities, etc.).
 - `crates/sandbox` (`oort-sandbox`): Process/command sandboxing.
 - `crates/acp` (`oort-acp`): Agent Client Protocol v1 client.

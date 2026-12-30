@@ -5,7 +5,8 @@
 Every route is under `/api`. Requests and answers are JSON; streams are Server-Sent Events. The
 JSON contract is in `crates/server/src/api.rs` and `config_api.rs` and is mirrored by the types in
 `web/src/types` and the clients in `web/src/api`. The API has no login of its own: put it behind
-a reverse proxy that only forwards `/api/webhooks/` (and `/api/channels/<id>/webhook` of plugin
+a reverse proxy that only forwards `/api/webhooks/` (and `/api/nodes/ws` when
+[remote nodes](remote-nodes.md) connect from there, and `/api/channels/<id>/webhook` of plugin
 channels that take webhooks) if the server is reachable from the internet. Feature pages list their own routes too ([plugins](plugins.md),
 [automation](automation.md), [notifications](notifications.md), [external agents](external-agents.md)).
 
@@ -58,6 +59,12 @@ channels that take webhooks) if the server is reachable from the internet. Featu
 | `POST /api/sessions/:id/read` | Clears the unread mark of an unattended run and reads the session's notifications |
 | `GET /api/memories?q=&tag=&scope=&category=&enabled=&bot=&limit=`, `POST /api/memories`, `GET / PUT / DELETE /api/memories/:id` | Memory Notebook (#257): full-text search over every memory, unfiltered; `bot` keeps what that bot can read. A memory has `category` (`preferences`\|`routines`\|`people`\|`places`\|`work`\|`general`), `scope_type` (`global`\|`bot_only`\|`selected_bots`) with `allowed_bot_ids`, `enabled`, provenance (`source_session_id`, `source_message_id` = the saving tool call) and `updated_by` (`user`\|`agent`). Editing its title, content, tags, category or scope here sets `updated_by: user`, which locks it against agent overwrites |
 | `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
+| `GET /api/nodes`, `GET /api/nodes/:id` | [Remote nodes](remote-nodes.md) (#322) → `{id, name, paired, os, arch, version, capabilities, declared_roots, default_path, read_only, last_seen_at, created_at, updated_at, online, connected_at, latency_ms}` |
+| `PATCH / DELETE /api/nodes/:id` | Rename or set the default folder (`{name?, default_path?}`, `""` resets it); forget it (409 while a Project root uses it) |
+| `POST /api/nodes/enroll` | `{name?, node_id?}`: a one-time token for a new machine, or to pair `node_id` again → `{token, expires_at, server_url, command}` |
+| `POST /api/nodes/:id/revoke` | Withdraw its token and disconnect it → as `GET` |
+| `GET /api/nodes/ws` | WebSocket that `oort-node` connects to; authenticated by its token |
+| `GET /api/fs/list?path=&prefix=&include_hidden=` | Folders of this machine, or of another with `ssh_host_id` or `remote_node_id` (`parent_path` is null at a declared root). The same two fields say where a Project root is; sessions take `workspace_ssh_host_id` or `remote_node_id` |
 | `GET /api/projects/:id/documents` | Project knowledge base (#109) → `{documents, usage: {bytes, chunks, documents}, limits: {max_document_bytes, max_project_bytes}}`; `status` is `indexing`, `ready` or `error` |
 | `POST /api/projects/:id/documents?allow_secrets=1` | Multipart upload (`files`, ≤ 25 MB each, ≤ 100 MB per project) → 202 `{documents, duplicates}`; deduplicated by SHA-256, indexed in the background. Secret-looking names (`.env`, `*.pem`, `*.key`, …) get 409 unless `allow_secrets` is set |
 | `POST /api/projects/:id/documents/notes` | `{title, content}`: a Markdown note → 202 `{documents, duplicates}` |

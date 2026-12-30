@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { workspaces, type DirListing, type RecentWorkspace } from "../../api/workspaces";
 import { FolderIcon, FolderOpenIcon, StarIcon, XIcon } from "../../brand/Icons";
 import { useT, type Key } from "../../i18n";
-import type { Place } from "../../lib/place";
+import type { Machine } from "../../hooks/useMachines";
 import { useToast } from "../common/Toast";
 import { Popover } from "../ui";
 import { DirectoryBrowser } from "./DirectoryBrowser";
@@ -30,8 +30,7 @@ export function WorkspacePathPicker({
   placeholder,
   ariaLabel,
   className = "",
-  place: remote = "",
-  placeName,
+  machine,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -39,9 +38,9 @@ export function WorkspacePathPicker({
   ariaLabel?: string;
   className?: string;
   /** Pick a folder on another machine instead of the server (#100, #322): no local history. */
-  place?: Place;
-  placeName?: string;
+  machine?: Machine;
 }) {
+  const remote = machine?.place ?? "";
   const t = useT();
   const toast = useToast();
   const id = useId();
@@ -328,8 +327,7 @@ export function WorkspacePathPicker({
             key="browser"
             initialPath={value.trim()}
             starred={starred}
-            place={remote}
-            placeName={placeName}
+            machine={machine}
             container={box.current?.closest(".settings") ?? document.body}
             onSelect={select}
             onClose={() => setBrowsing(false)}

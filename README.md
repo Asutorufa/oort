@@ -21,10 +21,10 @@
 
 - 🔀 **Bring any model.** OpenAI, Anthropic, Gemini, DeepSeek, Qwen, GLM, xAI, MiniMax, Kimi, OpenCode, Azure, Cloudflare, Ollama, the many other providers listed on [models.dev](https://models.dev) and any compatible endpoint. Switch models, and how hard they think, in the middle of a chat.
 - 🌿 **Everyday & Workbench modes.** Switch between a calm **Everyday** workspace (with **My Bots**, **Memory Notebook**, **Routines & Goals**) and a full **Workbench** developer view, with Light/Dark themes and Forest Sage, Terracotta, or Monochrome accents.
-- 🤝 **Bring your coding agents.** Run Claude Code, Codex, Antigravity or any ACP agent as a chat—locally or over SSH/HTTP—with the same approvals, plans, cards and history.
+- 🤝 **Bring your coding agents.** Run Claude Code, Codex, Antigravity or any ACP agent as a chat—locally, over SSH/HTTP or on a connected machine—with the same approvals, plans, cards and history.
 - ✅ **Plans, approvals & OS sandbox.** Review structured multi-step plans before execution, inspect inline diffs for file changes, auto-approve safe commands with static allow/deny rules, and confine shell commands in an OS-level sandbox.
 - 🎛️ **Interactive cards & canvas.** Live charts, clickable diagrams, tables, forms, calculators, quizzes and multi-column layouts stream in as the model writes. Larger apps open in a side canvas.
-- 🗂️ **Projects, SSH & Git worktrees.** Group chats into multi-folder projects, work on remote hosts over SSH, isolate chats in Git worktrees, and use an editor, Git diff viewer and terminal right beside the chat.
+- 🗂️ **Projects, SSH & Git worktrees.** Group chats into multi-folder projects, work on remote hosts over SSH or on [any machine that dials in](docs/development/remote-nodes.md), isolate chats in Git worktrees, and use an editor, Git diff viewer and terminal right beside the chat.
 - 🧩 **Extensible by design.** Connect MCP servers, reusable `SKILL.md` workflows, plugin bundles, pluggable live `@` context providers, an editable **Personal Memory Notebook**, schedules, webhooks and subagents.
 - 💰 **Prompt caching & cost tracking.** Canonical JSON serialization keeps prefix caches deterministic, paired with a monthly spend and budget tracker.
 

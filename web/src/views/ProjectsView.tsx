@@ -532,8 +532,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                 >
                   <WorkspacePathPicker
                     key={rootHost || "local"}
-                    place={rootHost}
-                    placeName={machineAt(rootHost)?.name}
+                    machine={machineAt(rootHost)}
                     value={newPath}
                     onChange={(v) => {
                       setNewPath(v);

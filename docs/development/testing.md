@@ -7,8 +7,8 @@ What to run before a change is finished, where the tests are, and how a release 
 ## Releasing
 
 1. Tag the commit and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-2. The [release workflow](../../.github/workflows/release.yml) builds the web UI and `oort-server` for macOS, Linux (arm64 and x86_64) and Windows (x86_64).
-3. Check the GitHub Release: five archives and `SHA256SUMS`.
+2. The [release workflow](../../.github/workflows/release.yml) builds the web UI and `oort-server` for macOS, Linux (arm64 and x86_64) and Windows (x86_64), and `oort-node` for the same platforms (static on Linux).
+3. Check the GitHub Release: five archives of `oort-server`, five of `oort-node` and `SHA256SUMS`.
 
 Every push to `main` also rebuilds the rolling [`main` prerelease](https://github.com/Asutorufa/oort/releases/tag/main): the `main` tag moves to that commit and the archives (`oort-server-main-<target>`) are replaced. It is never marked as the latest release. Because a tag and a branch then share the name, use `refs/heads/main` or `refs/tags/main` where Git reports `main` as ambiguous.
 
@@ -35,6 +35,7 @@ The [catalog workflow](../../.github/workflows/update-catalog.yml) runs every Mo
 |---|---|
 | `crates/server/tests/*.rs` | End-to-end tests through the HTTP API: one file per feature (`plugins.rs`, `notifications.rs`, `automation.rs`, `plan_mode.rs`, …) |
 | `crates/server/tests/common/` | `Server::start` / `start_with`: an in-memory store, a temp workspace and the offline mock provider |
+| `crates/server/tests/remote/` | SSH hosts, and remote nodes against the real `oort-node` library in the same process |
 | `crates/server/tests/acp/`, `codex_app_server/` | External agents against `oort-acp-mock` and `oort-codex-app-server-mock` |
 | `crates/*/tests/` | Crate-level tests: MCP over stdio (`oort-mcp-mock`), plugins and channels, the sandbox, the codex wire |
 | `#[cfg(test)]` modules | Unit tests next to the code |

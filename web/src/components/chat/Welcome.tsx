@@ -604,8 +604,7 @@ export function Welcome({
               )}
               <WorkspacePathPicker
                 key={remoteHost || "local"}
-                place={remoteHost}
-                placeName={machineAt(remoteHost)?.name}
+                machine={machineAt(remoteHost)}
                 value={workspace}
                 onChange={setWorkspace}
                 placeholder={t("projects.rootPathPlaceholder")}

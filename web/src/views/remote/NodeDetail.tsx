@@ -60,6 +60,12 @@ export function NodeDetail({
     }
   };
 
+  // The path shown may be the machine's own suggestion: only a change is stored as a setting.
+  const changes = {
+    ...(name.trim() !== node.name && { name: name.trim() }),
+    ...(path.trim() !== (node.default_path ?? "") && { default_path: path.trim() }),
+  };
+
   const seen = node.last_seen_at ? t("node.lastSeen", { when: fmt.relative(Date.parse(node.last_seen_at)) }) : t("node.neverSeen");
   const since = node.connected_at ? t("node.since", { when: fmt.relative(Date.parse(node.connected_at)) }) : null;
 
@@ -157,8 +163,8 @@ export function NodeDetail({
         <button
           type="button"
           className="primary"
-          disabled={busy || !name.trim()}
-          onClick={() => void run(() => nodes.update(node.id, { name: name.trim(), default_path: path.trim() }), onChanged, "node.saved")}
+          disabled={busy || !name.trim() || Object.keys(changes).length === 0}
+          onClick={() => void run(() => nodes.update(node.id, changes), onChanged, "node.saved")}
         >
           {t("common.save")}
         </button>

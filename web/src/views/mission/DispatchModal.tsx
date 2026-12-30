@@ -224,8 +224,7 @@ export function DispatchModal({
               />
               <WorkspacePathPicker
                 key={place}
-                place={place}
-                placeName={machineAt(place)?.name}
+                machine={machineAt(place)}
                 value={remotePath}
                 onChange={setRemotePath}
                 placeholder={t("mc.dispatch.remotePath")}
