@@ -1,0 +1,54 @@
+/* The Native theme, 4 of 4: the conversation. Text stands on the canvas; only code, tables and widgets
+   have a plane, and the composer is the one thing that is raised. Messages are in message.css. */
+
+[data-theme="native"] :is(.edit-card, .canvas-card, .msg-images.count-1 button, .note, .reload-note, .file-card, .goal-card, .goal-bar, .private-bar, .ho-bar, .fork-lineage-bar, .welcome-roots-card, .mcard-item) { border-radius: 10px; }
+[data-theme="native"] .edit-card { max-width: 100%; border-width: 1px; box-shadow: none; }
+
+/* ===== widgets ===== */
+[data-theme="native"] .widget { border: 0; border-radius: 10px; background: var(--bg-surface); box-shadow: none; }
+/* Rows and lines are the table; it needs no box. */
+[data-theme="native"] :is(.widget-table, .widget-table .widget-head) { background: transparent; }
+[data-theme="native"] .widget-table { border: 1px solid var(--border-subtle); }
+[data-theme="native"] .widget .table-wrap { border: 0; border-radius: 0; background: transparent; }
+[data-theme="native"] .kpi { padding-inline: 0; background: transparent; }
+[data-theme="native"] .data-table th { background: transparent; font-size: 12px; letter-spacing: 0; }
+
+@media (min-width: 768px) and (pointer: fine) {
+  [data-theme="native"] .widget-head h4 { font-size: 13px; line-height: 20px; }
+  /* Not in a `.widget-card`: those keep their own, or none around a table. */
+  [data-theme="native"] .widget:not(.widget-card) > .widget-head { padding: 10px 14px 0; }
+  [data-theme="native"] .widget:not(.widget-card) > .widget-body { padding: 8px 14px 12px; }
+  [data-theme="native"] .widget > .decision { padding: 8px 14px 10px; }
+  [data-theme="native"] .data-table td { padding-block: 7px; }
+
+  /* ===== rhythm of the thread; that of a message is in message.css ===== */
+  [data-theme="native"] .thread-inner { padding-top: 20px; gap: 20px; }
+  [data-theme="native"] .group { gap: 16px; }
+  [data-theme="native"] .row-user { gap: 2px; }
+  /* Its actions wait in the gap to the answer. The group clips what is outside it, so the group itself
+     reaches into the gap. */
+  [data-theme="native"] .group:has(> .row-user:last-child) { margin-bottom: -22px; }
+  /* What can be done with an answer shows on the last one, and on the one the pointer is on. */
+  [data-theme="native"] .row-assistant .msg-actions.assistant-actions { margin-left: -6px; padding-top: 0; transition: opacity 0.12s; }
+  [data-theme="native"] .group:not(:last-of-type) .row-assistant:not(:hover, :focus-within) .msg-actions.assistant-actions:not(:has(.open, [aria-expanded="true"])) { opacity: 0; }
+
+  /* ===== composer ===== */
+  [data-theme="native"] .dock-wrap { padding-bottom: 14px; }
+  [data-theme="native"] .dock textarea { padding: 12px 14px 6px; font-size: 14px; line-height: 1.5; }
+  [data-theme="native"] .dock-bar-box { padding: 2px 8px 8px; }
+  [data-theme="native"] .dock :is(.tool-btn, .select-trigger.tool) { height: 28px; padding: 0 7px; border-radius: 6px; }
+  [data-theme="native"] .dock .tool-btn.icon { min-width: 28px; padding: 0 6px; }
+  [data-theme="native"] .dock .btn.send { width: 28px; height: 28px; }
+  [data-theme="native"] .dock-actions .btn.primary:where(:not(.send)) { height: 28px; }
+}
+[data-theme="native"] { --dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px -8px rgba(0, 0, 0, 0.10); }
+[data-theme="native"][data-mode="dark"] { --dock-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.45); }
+[data-theme="native"] .dock { border-color: var(--border-default); border-radius: 12px; box-shadow: var(--dock-shadow); }
+[data-theme="native"] .dock:focus-within { border-color: var(--border-strong); box-shadow: var(--dock-shadow); }
+
+/* ===== command palette ===== */
+:root[data-theme="native"] .cmdk-foot { background: transparent; }
+
+/* Messages that wait for the turn to end. */
+[data-theme="native"] .queued-bar li { border: 0; background: var(--bg-surface); }
+[data-theme="native"] .queued-label { text-transform: none; letter-spacing: 0; }

@@ -1,3 +1,4 @@
+export { EntityPicker } from "./EntityPicker";
 export { Fold } from "./Fold";
 export { IconSwap } from "./IconSwap";
 export { Morph } from "./Morph";

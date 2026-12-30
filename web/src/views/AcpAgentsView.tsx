@@ -24,7 +24,8 @@ import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field, LinesEditor, Toggle } from "../components/forms";
 import { AcpAuthCard, AcpClientCapsCard, AcpSessionsButton } from "../components/settings/AcpPhase3Cards";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddMenu } from "../components/settings/AddMenu";
+import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { machineHint, machineLabel, useMachines } from "../hooks/useMachines";
@@ -280,6 +281,13 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   );
 }
 
+/** Presets of the server that only choose the transport, with their names here. */
+const CUSTOM_PRESETS = {
+  "custom-stdio": "acp.customStdio",
+  "custom-ssh": "acp.customSsh",
+  "custom-http": "acp.customHttp",
+} as const;
+
 export function AcpAgentsView({ selected }: { selected: string | null }) {
   const t = useT();
   const toast = useToast();
@@ -367,18 +375,6 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   };
   const fromPreset = (p: AcpPreset) => startNew(toForm(p.agent.name, true, p.agent.transport, p.agent.options));
 
-  const headerActions = (
-    <HeaderActions
-      more={
-        <button type="button" className="head-action" onClick={() => setImporting(true)}>
-          {t("acp.import")}
-        </button>
-      }
-    >
-      <AddButton label={t("acp.add")} onClick={() => startNew(null)} />
-    </HeaderActions>
-  );
-
   const allPresets = (() => {
     const serverPresets = presets.data ?? [];
     const hasCodexAppServer = serverPresets.some(
@@ -387,26 +383,24 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
     return hasCodexAppServer ? serverPresets : [...serverPresets, CODEX_APP_SERVER_PRESET];
   })();
 
-  const presetRow = (
-    <div className="acp-presets">
-      <span className="acp-presets-label">{t("acp.presets")}</span>
-      {allPresets.map((p) => (
-        <button
-          key={p.id}
-          type="button"
-          className={`acp-preset ${p.id === "codex-app-server" || p.agent.options?.protocol === "codex_app_server" ? "featured" : ""}`}
-          title={p.description}
-          onClick={() => fromPreset(p)}
-        >
-          <PlusIcon size={12} />
-          {p.name}
-        </button>
-      ))}
-      <button type="button" className="acp-preset subtle" onClick={() => startNew(null)}>
-        <PlusIcon size={12} />
-        {t("acp.presetCustom")}
-      </button>
-    </div>
+  // The known agents, then the bare transports for any other one.
+  const choice = (p: AcpPreset) => ({
+    id: p.id,
+    label: p.id in CUSTOM_PRESETS ? t(CUSTOM_PRESETS[p.id as keyof typeof CUSTOM_PRESETS]) : p.name,
+    hint: p.description,
+    onPick: () => fromPreset(p),
+  });
+  const custom = allPresets.filter((p) => p.id in CUSTOM_PRESETS).map(choice);
+  const addGroups = [
+    allPresets.filter((p) => !(p.id in CUSTOM_PRESETS)).map(choice),
+    custom.length > 0 ? custom : [{ id: "custom", label: t("acp.presetCustom"), onPick: () => startNew(null) }],
+    [{ id: "import", label: t("acp.import"), onPick: () => setImporting(true) }],
+  ];
+
+  const headerActions = (
+    <HeaderActions>
+      <AddMenu label={t("acp.add")} groups={addGroups} />
+    </HeaderActions>
   );
 
   const modals = (
@@ -447,12 +441,9 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
       <>
         {headerActions}
         <ErrorBar error={list.error} />
-        <div className="acp-empty-wrap">
-          {presetRow}
-          <EmptyState icon={<BotIcon size={20} />} title={t("acp.emptyTitle")} action={{ label: t("acp.add"), onClick: () => startNew(null) }}>
-            {t("acp.emptyHint")}
-          </EmptyState>
-        </div>
+        <EmptyState icon={<BotIcon size={20} />} title={t("acp.emptyTitle")} menu={<AddMenu plain label={t("acp.add")} groups={addGroups} />}>
+          {t("acp.emptyHint")}
+        </EmptyState>
         {modals}
       </>
     );
@@ -470,51 +461,49 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const thoughtLevels = thoughtOption?.type === "select" ? thoughtOption.options : [];
 
   return (
-    <div className={`master-detail ${current || isNew ? "has-selection" : ""}`}>
+    <>
       {headerActions}
-      <aside className="pane left">
-        <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((a) => {
-            const p = probes[a.id] ?? stored(a);
-            const tone = !p ? "idle" : p.state === "running" ? "pending" : p.state === "done" && p.report.ok ? "ok" : "error";
-            return (
-              <ListItem
-                key={a.id}
-                selected={a.id === selected}
-                onSelect={() => navigate("acp", a.id)}
-                icon={
-                  <span className="ssh-list-icon">
-                    <BotIcon size={15} />
-                    <span className={`ssh-dot ${tone}`} />
-                  </span>
-                }
-                title={a.name}
-                sub={
-                  <span className="acp-sub-with-proto">
-                    <span className={`acp-proto-pill ${a.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>
-                      {protocolBadgeLabel(a.options.protocol)}
+      <SplitView
+        list={
+          <>
+            <ErrorBar error={list.error} />
+            <MasterList
+              label={t("nav.acp")}
+              selected={selected}
+              onSelect={(id) => navigate("acp", id)}
+              items={(list.data ?? []).map((a) => {
+                const p = probes[a.id] ?? stored(a);
+                const tone = !p ? "idle" : p.state === "running" ? "pending" : p.state === "done" && p.report.ok ? "ok" : "error";
+                const protocol = protocolBadgeLabel(a.options.protocol);
+                const where = a.transport.type === "ssh" || a.transport.type === "node" ? `${a.transport.type} · ${machineName(placeOfRoot(a.transport))}` : transportLabel(a.transport);
+                return {
+                  id: a.id,
+                  icon: (
+                    <span className="ssh-list-icon">
+                      <BotIcon size={15} />
+                      <span className={`ssh-dot ${tone}`} />
                     </span>
-                    <span className="ellipsis">
-                      {a.transport.type === "ssh" || a.transport.type === "node"
-                        ? `${a.transport.type} · ${machineName(placeOfRoot(a.transport))}`
-                        : transportLabel(a.transport)}
+                  ),
+                  title: a.name,
+                  tag: protocol,
+                  sub: where,
+                  subNode: (
+                    <span className="acp-sub-with-proto">
+                      <span className={`acp-proto-pill ${a.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>{protocol}</span>
+                      <span className="ellipsis">{where}</span>
                     </span>
-                  </span>
-                }
-                mono
-                off={a.enabled ? undefined : t("common.disabled")}
-              />
-            );
-          })}
-        </ul>
-      </aside>
-
-      <main data-pane="" className="pane detail">
+                  ),
+                  mono: true,
+                  off: a.enabled ? undefined : t("common.disabled"),
+                };
+              })}
+            />
+          </>
+        }
+      >
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">
-            {presetRow}
             <div className="acp-detail-card">
               <section className="acp-section acp-identity">
                 <span className="ssh-title-icon">
@@ -663,7 +652,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                             value={form.place || null}
                             placeholder={t("node.root.pick")}
                             onChange={(v) => set("place", v)}
-                            options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
+                            options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), tag: machineHint(t, m) }))}
                           />
                         </Field>
                         <Field label={t("acp.field.remoteCommand")}>
@@ -909,8 +898,8 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
           </div>
           </div>
         )}
-      </main>
+      </SplitView>
       {modals}
-    </div>
+    </>
   );
 }

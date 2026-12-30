@@ -1,16 +1,17 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 
-export type ThemeName = "forest" | "observatory" | "terracotta" | "lunar";
+export type ThemeName = "forest" | "observatory" | "terracotta" | "lunar" | "native";
 export type Mode = "light" | "dark";
 export type ModePreference = Mode | "system";
 /** Light-mode tone of the shell, sidebars and sub-surfaces. */
 export type SurfaceName = "crisp" | "mist" | "tinted";
 
-export const THEMES: { id: ThemeName; label: "theme.forest" | "theme.observatory" | "theme.terracotta" | "theme.lunar" }[] = [
+export const THEMES: { id: ThemeName; label: "theme.forest" | "theme.observatory" | "theme.terracotta" | "theme.lunar" | "theme.native" }[] = [
   { id: "forest", label: "theme.forest" },
   { id: "observatory", label: "theme.observatory" },
   { id: "terracotta", label: "theme.terracotta" },
   { id: "lunar", label: "theme.lunar" },
+  { id: "native", label: "theme.native" },
 ];
 
 export const SURFACES: { id: SurfaceName; label: "surface.crisp" | "surface.mist" | "surface.tinted" }[] = [
@@ -80,7 +81,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     el.dataset.mode = mode;
     el.dataset.surface = surface;
     // Sync mobile browser & PWA status bar color with the active chrome surface.
-    const chrome = getComputedStyle(el).getPropertyValue("--bg-canvas").trim() || (mode === "dark" ? "#141416" : "#FFFFFF");
+    const chrome = getComputedStyle(el).getPropertyValue("--bg-canvas").trim() || (mode === "dark" ? "#161616" : "#FFFFFF");
     let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!meta) {
       meta = document.createElement("meta");

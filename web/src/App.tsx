@@ -13,6 +13,7 @@ import { useNotificationFeed } from "./components/notifications/store";
 import { useAttentionTracking } from "./components/notifications/attention";
 import { usePrivateChat } from "./lib/privateChat";
 import { useViewport } from "./hooks/useViewport";
+import { useTheme } from "./theme/ThemeProvider";
 import { PagerPane, useAway, useSlide } from "./layout/Pager";
 import { Sidebar } from "./layout/Sidebar";
 import { SHELL_PAGES } from "./lib/pager";
@@ -82,7 +83,8 @@ export function App() {
   const slide = useSlide(pageAt, settingsOpen);
   const shell = useRef<HTMLDivElement>(null);
   const chatPane = useRef<HTMLDivElement>(null);
-  const shellGone = useAway(shell, settingsOpen);
+  // A desktop window does not scroll away for its settings.
+  const shellGone = useAway(shell, settingsOpen, false, useTheme().theme === "native");
   const chatGone = useAway(chatPane, shellMain !== null, slide.instant);
   const shownMain = shellGone ? null : shellMain;
   // Menus of the chat live in portals and would stay open over the page that covers it.

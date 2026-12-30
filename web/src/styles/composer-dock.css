@@ -24,7 +24,7 @@
 .dock-level { flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border-radius: 999px; background: var(--bg-active); color: var(--text-secondary); font-size: 11px; font-weight: 500; line-height: 18px; }
 .dock .dock-end > .adv-ctl { gap: 4px; }
 
-.model-pop { display: flex; flex-direction: column; width: min(340px, calc(100vw - 32px)); padding: 0; overflow: hidden; border-radius: 14px; }
+.model-pop { display: flex; flex-direction: column; width: min(340px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
 .model-pop.with-side { width: min(520px, calc(100vw - 32px)); }
 .model-pop-body { display: flex; flex: 0 1 auto; min-height: 0; }
 .model-pop-side { display: flex; flex-direction: column; gap: 1px; flex: none; width: 176px; max-height: 340px; padding: 4px 6px 8px; overflow-y: auto; border-right: 1px solid var(--border-subtle); }
@@ -40,6 +40,8 @@
 .model-pop .mono { font-size: 12px; }
 .model-source { position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 12.5px; font-weight: 400; text-align: left; cursor: pointer; }
 .model-source:hover { background: var(--bg-menu-hover); color: var(--text-primary); }
+/* The mark is its face already. */
+button.model-source.on:hover:not(:disabled) { background: transparent; }
 .model-source > * { position: relative; }
 .model-source > .model-source-mark { position: absolute; inset: 0; border-radius: 8px; background: var(--bg-active); }
 .model-source.on { color: var(--text-primary); font-weight: 500; }
@@ -64,7 +66,7 @@
 
 /* ----- the `+` menu ----- */
 /* One panel: the menu turns into the stickers (`Morph`). */
-.pop.add-pop { display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; }
+.pop.add-pop { display: flex; flex-direction: column; overflow: hidden; }
 .add-menu { width: 268px; padding: 6px; overflow-y: auto; }
 .add-btn .icon-svg { transition: rotate 240ms cubic-bezier(.22, 1, .36, 1); }
 .add-btn.open .icon-svg { rotate: 45deg; }
@@ -118,8 +120,6 @@
 /* Sources above the models instead of beside them. */
 @media (max-width: 560px) {
   .model-pop.with-side .model-pop-body { flex-direction: column; height: min(320px, 50dvh); }
-  .model-pop-side { flex-direction: row; align-items: center; gap: 4px; width: auto; max-height: none; padding: 8px; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
-  .model-pop-side .pop-section-head { display: none; }
-  .model-source { max-width: 170px; }
+  .model-pop-side { width: auto; max-height: none; padding: 8px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
   .model-pop-main { max-height: none; }
 }

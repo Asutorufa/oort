@@ -3,6 +3,7 @@ import { useState, type ReactNode, type RefObject } from "react";
 import type { AccountQuota, CardProtocol } from "../../api/missionControl";
 import { MenuIcon, PlusIcon, SearchIcon } from "../../brand/Icons";
 import { AcpQuotaPill } from "../../components/chat/AcpQuotaPill";
+import { EntityPicker } from "../../components/ui";
 import type { BoardConnection } from "../../hooks/useMissionBoard";
 import { useT } from "../../i18n";
 import { formatCost, type BoardFilter, type ProtocolFilter } from "../../lib/missionBoard";
@@ -97,14 +98,31 @@ export function MissionHeader({
       )}
     </div>
   );
-  const chip = (key: string, label: string, on: boolean, onClick: () => void, layoutId?: string) => (
-    <button key={key} type="button" className={`mc-chip ${on ? "on" : ""}`} aria-pressed={on} onClick={onClick}>
-      {on && <motion.span layoutId={layoutId} className="mc-chip-pill" transition={slide} />}
-      <span className="mc-chip-label">{label}</span>
-    </button>
-  );
-  const projectChips = projects.map((p) =>
-    chip(p.id, p.name, project === p.id, () => onFilter({ ...filter, project: phone && project === p.id ? null : p.id }), "mc-chip-on"),
+  const filters = (
+    <div className="mc-filters">
+      {projects.length > 0 && (
+        <>
+          <EntityPicker
+            compact
+            align="start"
+            className={project == null ? "" : "on"}
+            label={t("nav.projects")}
+            value={project ?? ""}
+            onPick={(id) => onFilter({ ...filter, project: id || null })}
+            items={[{ value: "", label: t("mc.allProjects") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+          />
+          <span className="mc-divider" aria-hidden="true" />
+        </>
+      )}
+      <div className="mc-tabs" role="radiogroup" aria-label={t("mc.dispatch.backend")}>
+        {(["all", ...PROTOCOLS] as ProtocolFilter[]).map((p) => (
+          <button key={p} type="button" role="radio" aria-checked={protocol === p} className={`mc-tab ${protocol === p ? "on" : ""}`} onClick={() => onFilter({ ...filter, protocol: p })}>
+            {protocol === p && <motion.span layoutId="mc-tab-on" className="mc-tab-pill" transition={slide} />}
+            <span className="mc-tab-label">{t(`mc.protocol.${p}`)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 
   if (phone) {
@@ -144,30 +162,11 @@ export function MissionHeader({
             {numbers}
           </div>
         )}
-        <div className="mc-strip">
-          {chip("all", t("mc.protocol.all"), project == null && protocol === "all", () => onFilter({ ...filter, project: null, protocol: "all" }))}
-          {projectChips}
-          {PROTOCOLS.map((p) => chip(p, t(`mc.protocol.${p}`), protocol === p, () => onFilter({ ...filter, protocol: protocol === p ? "all" : p })))}
-        </div>
+        {filters}
       </header>
     );
   }
 
-  const filters = (
-    <div className="mc-strip">
-      {chip("all", t("mc.allProjects"), project == null, () => onFilter({ ...filter, project: null }), "mc-chip-on")}
-      {projectChips}
-      <span className="mc-divider" aria-hidden="true" />
-      <div className="mc-tabs" role="radiogroup" aria-label={t("mc.dispatch.backend")}>
-        {(["all", ...PROTOCOLS] as ProtocolFilter[]).map((p) => (
-          <button key={p} type="button" role="radio" aria-checked={protocol === p} className={`mc-tab ${protocol === p ? "on" : ""}`} onClick={() => onFilter({ ...filter, protocol: p })}>
-            {protocol === p && <motion.span layoutId="mc-tab-on" className="mc-tab-pill" transition={slide} />}
-            <span className="mc-chip-label">{t(`mc.protocol.${p}`)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
   return (
     <header className="mc-head">
       <div className="mc-row">

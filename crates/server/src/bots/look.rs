@@ -13,7 +13,7 @@ use crate::registry::Registry;
 use crate::routes::AppState;
 
 /// The accent themes (the web's `THEMES`, `theme/ThemeProvider.tsx`).
-pub const ACCENTS: [&str; 4] = ["forest", "observatory", "terracotta", "lunar"];
+pub const ACCENTS: [&str; 5] = ["forest", "observatory", "terracotta", "lunar", "native"];
 
 /// What a chat scene may be besides one of a plugin (the web's `scene/scenes.ts`).
 pub const SCENES: [&str; 7] = [
@@ -94,7 +94,7 @@ pub(super) fn properties() -> [(&'static str, Value); 3] {
     [
         (
             "accent",
-            json!({ "type": "string", "enum": accents, "description": "Colors of the bot's chats: forest (green), observatory (ink on warm paper), terracotta (red-brown), lunar (black and white); default follows the user's own setting" }),
+            json!({ "type": "string", "enum": accents, "description": "Colors of the bot's chats: forest (green), observatory (ink on warm paper), terracotta (red-brown), lunar (black and white), native (green on neutral gray, like a desktop app); default follows the user's own setting" }),
         ),
         (
             "chat_scene",
@@ -208,7 +208,7 @@ mod tests {
         ] {
             assert!(check_scene(bad).is_err(), "{bad}");
         }
-        assert!(check_accent("lunar").is_ok());
+        assert!(check_accent("lunar").is_ok() && check_accent("native").is_ok());
         assert!(check_accent("violet").is_err());
         assert!(check_page("<script>1</script>").is_ok());
         assert!(check_page("rain, please").is_err());

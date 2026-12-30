@@ -56,8 +56,8 @@
 .sbx-tile .switch-row { width: 100%; }
 .sbx-tile input, .sbx-add input {
   width: 100%; min-width: 0; padding: 6px 10px; font-size: 12.5px;
-  border: 1px solid var(--border-subtle); border-radius: 10px;
-  background: var(--bg-elevated); color: var(--text-primary);
+  border: 1px solid var(--border-subtle); border-radius: var(--control-r);
+  background: var(--field); color: var(--text-primary);
 }
 .sbx-label { font-size: 11px; font-weight: 500; letter-spacing: 0.2px; color: var(--text-secondary); }
 .sbx-label.sub { margin-top: 6px; color: var(--text-muted); }

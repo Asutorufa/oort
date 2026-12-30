@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cursorColor } from "./cursorColor.ts";
 
-const BG = "#141416";
+const BG = "#161616";
 const FG = "#f4f4f5";
 
 describe("cursorColor", () => {

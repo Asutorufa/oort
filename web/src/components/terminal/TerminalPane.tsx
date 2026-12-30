@@ -27,7 +27,7 @@ export type ConnState = "connecting" | "open" | "closed" | "exited";
 /** The viewport always stays dark (as in the design); accents follow the app theme. */
 function xtermTheme(theme: ThemeName): ITheme {
   const css = (name: string, fallback: string) => token(name, undefined, theme) || fallback;
-  const background = "#141416";
+  const background = "#161616";
   const foreground = "#f4f4f5";
   return {
     background,
@@ -35,7 +35,7 @@ function xtermTheme(theme: ThemeName): ITheme {
     cursor: cursorColor(css("--accent", "#5FA987"), background, foreground),
     cursorAccent: background,
     selectionBackground: "rgba(140, 203, 175, 0.32)",
-    black: "#2a2a30",
+    black: "#2b2b2b",
     red: "#e5636a",
     green: "#5fa987",
     yellow: "#d8a657",

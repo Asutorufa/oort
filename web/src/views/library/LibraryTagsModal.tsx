@@ -33,23 +33,24 @@ export function LibraryTagsModal({ initialTags, onSave, onClose }: Props) {
   return (
     <Modal title={t("lib.editTags")} size="sm" onClose={onClose}>
       <div className="lib-tags-modal-body">
-        <div className="lib-tags-field" onClick={() => tagInputRef.current?.focus()}>
+        <div className="token-field" onClick={() => tagInputRef.current?.focus()}>
           <AnimatePresence initial={false} mode="popLayout">
             {draftTags.map((tag) => (
               <motion.span
                 key={tag}
                 layout="position"
-                className="lib-tag-chip removable"
+                className="token"
                 initial={away}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={away}
                 transition={snappy}
               >
-                <span className="lib-tag-hash">#</span>
-                <span>{tag}</span>
+                <span className="token-hash">#</span>
+                <span className="token-text">{tag}</span>
                 <button
                   type="button"
-                  aria-label={t("common.delete")}
+                  className="token-x"
+                  aria-label={`${t("common.delete")} ${tag}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     setDraftTags((prev) => prev.filter((x) => x !== tag));
@@ -63,8 +64,8 @@ export function LibraryTagsModal({ initialTags, onSave, onClose }: Props) {
           <input
             ref={tagInputRef}
             autoFocus
-            className="lib-tags-inline-input"
             value={tagDraftInput}
+            aria-label={t("lib.editTags")}
             placeholder={t("lib.addTagPlaceholder")}
             onChange={(e) => setTagDraftInput(e.target.value)}
             onKeyDown={(e) => {

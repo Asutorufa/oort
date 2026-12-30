@@ -1,26 +1,6 @@
 /* External ACP agents (#118): Settings → ACP agents, chat badge, mode switcher, picker, approvals. */
 
 /* ----- Settings → External Agents (Unified Detail Card inside MasterDetail) ----- */
-.acp-empty-wrap { padding: 20px 32px; display: flex; flex-direction: column; gap: 16px; }
-.acp-presets {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-  padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-shell) 65%, transparent);
-}
-.acp-presets-label { font-size: 11px; font-weight: 500; letter-spacing: 0.2px; text-transform: uppercase; color: var(--text-muted); margin-right: 4px; flex: none; }
-.acp-preset {
-  display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap;
-  padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 500;
-  border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary);
-}
-.acp-preset:hover { color: var(--text-primary); background: var(--bg-muted); border-color: var(--border-default); }
-.acp-preset.featured {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-subtle));
-  background: var(--accent-soft); color: var(--accent-text);
-}
-.acp-preset.featured:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.acp-preset.subtle { color: var(--text-secondary); }
-
 .acp-detail-card {
   background: var(--bg-surface); border: 1px solid var(--border-subtle);
   border-radius: 14px; overflow: hidden;
@@ -119,9 +99,6 @@
   .acp-delegation-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .acp-empty-wrap { padding: 12px; }
-  .acp-presets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .acp-presets::-webkit-scrollbar { display: none; }
   .acp-section { padding: 14px; }
   .acp-section-head { flex-wrap: wrap; }
   .acp-name-row,
@@ -213,13 +190,10 @@
   font-size: 11.5px; color: var(--text-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pop-row.on .pop-row-sub { color: var(--accent-text); }
 
-.pop-tag {
-  flex: none; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 500;
-  background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--accent-text);
-}
-.pop-check { flex: none; display: inline-flex; color: var(--accent); }
+/* An aside in the line of the name, not a badge: on the tint of the picked row that would be a box in a box. */
+.pop-tag { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; color: var(--text-muted); font-size: 11.5px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.pop-check { flex: none; display: inline-flex; width: 14px; color: var(--check); }
 .pop-kbd {
   flex: none; padding: 1px 6px; border-radius: 6px; font: 11px var(--mono);
   background: var(--bg-elevated); border: 1px solid var(--border-default); color: var(--text-muted);

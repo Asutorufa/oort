@@ -144,9 +144,10 @@ export function useChatLibrary({
     [openLibraryItem],
   );
 
-  const createAndOpenLibraryNote = useCallback(async () => {
+  const createAndOpenLibraryNote = useCallback(async (sectionId?: string) => {
     try {
       const created = await library.createItem({
+        section_id: sectionId,
         title: t("lib.titlePlaceholder"),
         kind: "markdown",
         content: "",

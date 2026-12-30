@@ -132,16 +132,15 @@
 }
 .edit-card .edit-input {
   width: 100%;
-  border-radius: 10px;
-  background: var(--bg-surface);
+  border-radius: var(--control-r);
+  background: var(--field);
   border: 1px solid var(--border-subtle);
-  padding: 8px 12px;
+  padding: 10px 12px;
   font-size: 14px;
   line-height: 22px;
-  resize: vertical;
 }
 .edit-card .edit-input:focus {
-  border-color: var(--border-default);
+  border-color: var(--focus-line);
   box-shadow: none;
 }
 .edit-attachments {
@@ -367,8 +366,6 @@
 }
 .regen-popover {
   width: 260px;
-  padding: 6px !important;
-  border-radius: 12px !important;
 }
 .regen-popover-head {
   display: flex;
@@ -441,19 +438,6 @@
   font-family: var(--mono);
   font-size: 11px;
   line-height: 16px;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  flex: none;
-}
-.chat-branch-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  font-size: 11.5px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   flex: none;

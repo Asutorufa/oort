@@ -278,12 +278,8 @@
   .canvas-head-title {
     gap: 5px;
   }
-  .canvas-head-title .canvas-kind-badge,
   .canvas-head-title .canvas-meta-note {
     display: none;
-  }
-  .canvas-select {
-    max-width: 140px;
   }
   .canvas-toolbar {
     padding: 6px 10px;

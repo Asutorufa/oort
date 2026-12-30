@@ -10,7 +10,7 @@ import { DiffView } from "../../../widgets/ApprovalDiff";
 import { THEMES } from "../../../theme/ThemeProvider";
 import { BotAvatar } from "../../everyday/BotAvatar";
 import { DecisionFooter } from "../Decision";
-import { useSceneChoices } from "../scene/SceneCards";
+import { useSceneChoices } from "../scene/SceneSelect";
 
 type BotPreview = Extract<ApprovalPreview, { kind: "bot" }>;
 

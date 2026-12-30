@@ -24,7 +24,7 @@ import { ConfirmModal, ErrorBar } from "../components/common";
 import { useI18n } from "../i18n";
 import { KeyValueEditor, SecretInput } from "../components/forms";
 import { Checkbox, Collapse, Combobox, SegmentedControl, Switch } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { forgetListedModels, useListedModels } from "../hooks/useListedModels";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
@@ -251,29 +251,32 @@ export function ProvidersView({ selected }: { selected: string | null }) {
     );
 
   return (
-    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
+    <>
       <HeaderActions>
         <AddButton label={t("common.add")} onClick={() => navigate("models", "new")} />
       </HeaderActions>
-      <aside className="pane left">
-        <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((p) => (
-            <ListItem
-              key={p.id}
-              selected={p.id === selected}
-              onSelect={() => navigate("models", p.id)}
-              icon={<ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />}
-              title={p.name}
-              sub={p.default_model || t("prov.noDefaultModel")}
-              mono
-              off={p.is_enabled ? undefined : t("common.disabled")}
+      <SplitView
+        list={
+          <>
+            <ErrorBar error={list.error} />
+            <MasterList
+              label={t("nav.models")}
+              icons={new Set(list.data?.map((p) => (p.kind === "mock" ? "mock" : p.vendor))).size > 1}
+              selected={selected}
+              onSelect={(id) => navigate("models", id)}
+              items={(list.data ?? []).map((p) => ({
+                id: p.id,
+                icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
+                title: p.name,
+                sub: p.default_model || t("prov.noDefaultModel"),
+                tag: p.default_model || undefined,
+                mono: true,
+                off: p.is_enabled ? undefined : t("common.disabled"),
+              }))}
             />
-          ))}
-        </ul>
-      </aside>
-
-      <main data-pane="" className="pane detail pf-pane">
+          </>
+        }
+      >
         {current || isNew ? (
           <div className="pf" key={current?.id ?? "new"}>
             <header className="pf-head">
@@ -719,7 +722,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
         ) : (
           null
         )}
-      </main>
+      </SplitView>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -733,6 +736,6 @@ export function ProvidersView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

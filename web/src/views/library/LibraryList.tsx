@@ -21,7 +21,8 @@ import { formatLibraryExcerpt } from "../../lib/libraryExcerpt";
 import { fade, fadeSlow, glide, grow, spring } from "../../lib/motion";
 import { paneSliding } from "../../lib/paneSlide";
 import { useScopeLook } from "../../theme/ThemeProvider";
-import { DRAG_MIME, type LibraryScope } from "./LibraryNav";
+import type { LibraryScope } from "../../lib/libraryScope";
+import { DRAG_MIME } from "./LibraryNav";
 import { LibraryMoveMenu } from "./LibraryMoveMenu";
 import { SearchClear } from "./SearchClear";
 

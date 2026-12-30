@@ -5,9 +5,9 @@ import type { CanvasThemeTokens } from "./srcdoc";
 export function readThemeTokens(mode: "light" | "dark", theme: ThemeName): CanvasThemeTokens {
   const dark = mode === "dark";
   return {
-    bg: token("--bg-canvas", mode, theme) || (dark ? "#141416" : "#FFFFFF"),
-    surface: token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB"),
-    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B"),
+    bg: token("--bg-canvas", mode, theme) || (dark ? "#161616" : "#FFFFFF"),
+    surface: token("--bg-surface", mode, theme) || (dark ? "#1C1C1C" : "#FAFAFB"),
+    text: token("--text-primary", mode, theme) || (dark ? "#F4F4F3" : "#18181B"),
     textSecondary: token("--text-secondary", mode, theme) || (dark ? "#B4B4BC" : "#52525B"),
     textMuted: token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93"),
     border: token("--border-default", mode, theme) || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),

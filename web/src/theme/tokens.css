@@ -1,9 +1,9 @@
 /* Oort design tokens.
-   90% quiet surfaces + a small accent. Four presets (forest sage, the default, observatory,
-   terracotta and lunar = monochrome) differ in the accent (and observatory also brings warm
-   archival paper surfaces); light / dark switch the neutrals, and in light mode the shell &
-   surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
-   <html data-theme="forest|observatory|terracotta|lunar" data-mode="light|dark" data-surface="crisp|mist|tinted">.
+   90% quiet surfaces + a small accent. Five presets (forest sage, the default, observatory,
+   terracotta, lunar = monochrome and native) differ in the accent (observatory also brings warm
+   archival paper surfaces, native neutral desktop ones and a layout, styles/native/); light / dark
+   switch the neutrals, and in light mode the shell & surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
+   <html data-theme="forest|observatory|terracotta|lunar|native" data-mode="light|dark" data-surface="crisp|mist|tinted">.
 
    The accent marks what can be acted on, what is selected and what matters: primary buttons, the
    selected chat, focus, active toggles, the send button, reasoning and tool badges, indicators
@@ -55,40 +55,46 @@
   --chart-2: #A1A1AA;
   --grid: #E7EFEA;
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 24px rgba(0, 0, 0, 0.06);
-  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-modal: 0 24px 48px -12px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.06);
-  /* Rows inside floating panels: solid colors (floating panels are never translucent). */
+  --shadow-pop: 0 10px 30px -4px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --shadow-modal: 0 24px 60px -10px rgba(0, 0, 0, 0.22), 0 6px 18px rgba(0, 0, 0, 0.07);
+  /* Floating panels (styles/surfaces.css): the two hairlines around them, and the glass. */
+  --panel-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.8), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  /* Whatever is under a menu, its face is white. */
+  --panel-opacity: 97%;
+  --panel-blur: blur(16px) saturate(1.3);
+  /* Rows inside floating panels: solid colors, whatever shows through the panel. */
   --bg-menu-hover: #EEF4F1;
   --bg-menu-active: #E7EFEA;
   --overlay: rgba(0, 0, 0, 0.28);
   color-scheme: light;
 }
 
-/* ----- neutrals: dark ----- */
+/* ----- neutrals: dark -----
+   Gray without a tint of its own: next to an accent, a trace of blue reads as violet. */
 [data-mode="dark"] {
-  --bg-shell: #0C0C0E;
-  --bg-canvas: #141416;
+  --bg-shell: #0F0F0F;
+  --bg-canvas: #161616;
   --bg-subcard: rgba(255, 255, 255, 0.025);
   --bg-tint: rgba(255, 255, 255, 0.025);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-canvas: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px -6px rgba(0, 0, 0, 0.5);
   --shadow-card: 0 6px 24px -6px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
-  --bg-sidebar: #101012;
-  --bg-surface: #1A1A1D;
-  --bg-elevated: #1E1E24;
-  --bg-user-bubble: #232327;
-  --bg-code: #1C1C21;
+  --bg-sidebar: #121212;
+  --bg-surface: #1C1C1C;
+  --bg-elevated: #242424;
+  --bg-user-bubble: #252525;
+  --bg-code: #1C1C1C;
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-selected: rgba(255, 255, 255, 0.08);
   --border-subtle: rgba(255, 255, 255, 0.07);
   --border-default: rgba(255, 255, 255, 0.12);
   --border-strong: rgba(255, 255, 255, 0.26);
-  --text-primary: #F4F4F5;
-  --text-secondary: #B4B4BB;
-  --text-muted: #7A7A82;
+  --text-primary: #F4F4F3;
+  --text-secondary: #B5B5B3;
+  --text-muted: #7E7E7B;
   --bg-active: rgba(255, 255, 255, 0.08);
-  --bg-muted: #2A2A30;
-  --text-on-muted: #B4B4BB;
+  --bg-muted: #2B2B2B;
+  --text-on-muted: #B5B5B3;
   --primary: var(--accent);
   --primary-hover: var(--accent-hover);
   --on-primary: var(--on-accent);
@@ -100,13 +106,16 @@
   --danger-hover: #EF4444;
   --diff-add: rgba(74, 222, 128, 0.10);
   --diff-del: rgba(248, 113, 113, 0.10);
-  --chart-2: #71717A;
-  --grid: #26262A;
+  --chart-2: #747472;
+  --grid: #272727;
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.35);
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-modal: 0 24px 48px -12px rgba(0, 0, 0, 0.55), 0 4px 12px -2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --bg-menu-hover: #2A2A32;
-  --bg-menu-active: #31313A;
+  --shadow-pop: 0 12px 34px -4px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --shadow-modal: 0 28px 72px -8px rgba(0, 0, 0, 0.6), 0 6px 18px rgba(0, 0, 0, 0.3);
+  --panel-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.7);
+  --panel-opacity: 89%;
+  --panel-blur: blur(24px) saturate(1.4);
+  --bg-menu-hover: #2E2E2E;
+  --bg-menu-active: #363636;
   --overlay: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
@@ -208,10 +217,13 @@
   --swatch-observatory: #1C1B18;
   --swatch-terracotta: #C2593E;
   --swatch-lunar: #18181B;       /* stays neutral dark in both modes */
+  --swatch-native: #55555D;
 }
 :root,
+/* `--check`: the mark of what is picked in a menu, in color also where the accent is black or white. */
 [data-theme="forest"][data-mode="light"] {
   --accent: #2F6B52;
+  --check: var(--accent);
   --accent-hover: #245540;
   --on-accent: #FFFFFF;
   --chart-1: #2F6B52;
@@ -222,6 +234,7 @@
 }
 [data-theme="forest"][data-mode="dark"] {
   --accent: #5FA987;
+  --check: var(--accent);
   --accent-hover: #72B999;
   --on-accent: #0B1712;
   --chart-1: #5FA987;
@@ -232,6 +245,7 @@
 }
 [data-theme="terracotta"][data-mode="light"] {
   --accent: #C2593E;
+  --check: var(--accent);
   --accent-hover: #A84830;
   --on-accent: #FFFFFF;
   --chart-1: #C2593E;
@@ -242,6 +256,7 @@
 }
 [data-theme="terracotta"][data-mode="dark"] {
   --accent: #E0805F;
+  --check: var(--accent);
   --accent-hover: #EA9377;
   --on-accent: #1F0D07;
   --chart-1: #E0805F;
@@ -252,6 +267,7 @@
 }
 [data-theme="lunar"][data-mode="light"] {
   --accent: #18181B;
+  --check: #2563EB;
   --accent-hover: #2E2E33;
   --on-accent: #FFFFFF;
   --chart-1: #27272A;
@@ -262,6 +278,7 @@
 }
 [data-theme="lunar"][data-mode="dark"] {
   --accent: #F4F4F5;
+  --check: #7AA7FF;
   --accent-hover: #DEDEE2;
   --on-accent: #18181B;
   --chart-1: #E4E4E7;
@@ -272,6 +289,7 @@
 }
 [data-theme="observatory"][data-mode="light"] {
   --accent: #1C1B18;
+  --check: #96600A;
   --accent-hover: #33312C;
   --on-accent: #F7F4EC;
   --chart-1: #2E2C27;
@@ -301,6 +319,7 @@
   --text-on-muted: #C5BEB0;
   --grid: #272520;
   --accent: #EAE4D6;
+  --check: #E3B75B;
   --accent-hover: #D8D1C1;
   --on-accent: #151412;
   --chart-1: #DDD6C5;
@@ -309,6 +328,98 @@
   --accent-border: rgba(234, 228, 214, 0.30);
   --accent-text: #EAE4D6;
 }
+/* Native: neutral planes (in light mode with a trace of blue), black (white in the dark) for what is on or acts, and
+   gray for what is selected. Color only tells a state: running, done, a warning. Three planes stand behind the text (shell, the second columns, canvas) and one fill groups
+   settings. After the surface tones, and more specific, so that none of them tints it. The chat of a bot
+   with another accent keeps these planes, and only the accent is its own. */
+[data-theme="native"][data-mode="light"],
+:root[data-theme="native"] [data-theme][data-mode="light"] {
+  --bg-shell: #F0F0F2;
+  --bg-sidebar: #F0F0F2;
+  --bg-column: #F8F8F9;
+  --bg-canvas: #FFFFFF;
+  --bg-subcard: #F6F6F7;
+  --bg-surface: #F6F6F7;
+  --bg-elevated: #FFFFFF;
+  --bg-user-bubble: #F1F1F3;
+  --bg-code: #F7F7F8;
+  --bg-muted: #E9E9EC;
+  --bg-hover: rgba(0, 0, 0, 0.045);
+  --bg-selected: rgba(0, 0, 0, 0.085);
+  --bg-active: rgba(0, 0, 0, 0.075);
+  --bg-menu-hover: #EFEFF1;
+  --bg-menu-active: #E8E8EB;
+  --text-primary: #1A1A1D;
+  --text-secondary: #55555D;
+  --text-muted: #6E6E77;
+  --text-on-muted: #55555D;
+  --grid: #E9E9EC;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-default: rgba(0, 0, 0, 0.14);
+  --border-strong: rgba(0, 0, 0, 0.26);
+  --overlay: rgba(0, 0, 0, 0.22);
+}
+[data-theme="native"][data-mode="light"] {
+  --accent: #1D1D20;
+  --check: #0A6FE0;
+  --accent-hover: #38383D;
+  --on-accent: #FFFFFF;
+  --chart-1: #2E2E33;
+  --accent-subtle: rgba(0, 0, 0, 0.06);
+  --accent-soft: rgba(0, 0, 0, 0.06);
+  --accent-border: rgba(0, 0, 0, 0.32);
+  --accent-text: #1A1A1D;
+}
+[data-theme="native"][data-mode="dark"],
+:root[data-theme="native"] [data-theme][data-mode="dark"] {
+  --bg-shell: #171717;
+  --bg-sidebar: #171717;
+  --bg-column: #1B1B1B;
+  --bg-canvas: #1F1F1F;
+  --bg-subcard: #272727;
+  --bg-surface: #272727;
+  --bg-elevated: #2B2B2B;
+  --bg-user-bubble: #2D2D2D;
+  --bg-code: #191919;
+  --bg-muted: #343434;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-selected: rgba(255, 255, 255, 0.10);
+  --bg-active: rgba(255, 255, 255, 0.09);
+  --bg-menu-hover: #363636;
+  --bg-menu-active: #3E3E3E;
+  --text-primary: #E9E9E8;
+  --text-secondary: #ACACAA;
+  --text-muted: #888885;
+  --text-on-muted: #B5B5B3;
+  --grid: #323232;
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.26);
+  --overlay: rgba(0, 0, 0, 0.42);
+}
+[data-theme="native"][data-mode="dark"] {
+  --accent: #EDEDEC;
+  --check: #4DA3FF;
+  --accent-hover: #D9D9D7;
+  --on-accent: #1A1A1A;
+  --chart-1: #D6D6D4;
+  --accent-subtle: rgba(255, 255, 255, 0.09);
+  --accent-soft: rgba(255, 255, 255, 0.09);
+  --accent-border: rgba(255, 255, 255, 0.34);
+  --accent-text: #E9E9E8;
+}
+
+/* ----- fields and menu buttons ----- */
+/* One family of soft faces, see-through, so that they suit whatever they stand on: a field is the lightest
+   tint of the text's color with a hairline, what opens a menu is a stronger one without a line. A field in
+   focus is a little lighter and has the line of the theme's color (`--check`: the accent where that is a
+   color, not black). Sizes are for a finger here, and tighter for a mouse. */
+[data-mode] { --field: color-mix(in srgb, var(--text-primary) 4%, transparent); --field-focus: var(--bg-elevated); --focus-line: var(--check); --control-fill: rgba(0, 0, 0, 0.05); --control-fill-hover: rgba(0, 0, 0, 0.08); }
+[data-mode="dark"] { --field-focus: color-mix(in srgb, var(--text-primary) 7%, transparent); --control-fill: rgba(255, 255, 255, 0.07); --control-fill-hover: rgba(255, 255, 255, 0.11); }
+/* On the paper a tint of black is gray: this one is the paper's own shade. */
+[data-mode="light"][data-theme="observatory"] { --field: color-mix(in srgb, var(--bg-muted) 45%, transparent); }
+:root { --control-h: 40px; --control-r: 10px; }
+@media (min-width: 768px) and (pointer: fine) { :root { --control-h: 34px; --control-r: 8px; } }
 
 /* ----- aliases used by older rules (again in a `ThemeScope`, whose neutrals differ) ----- */
 :root,

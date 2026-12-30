@@ -2,10 +2,10 @@ import { token, type Mode, type ThemeName } from "../theme/ThemeProvider";
 
 /** Colors and type of a diagram, from the design tokens of the app's mode and theme or of `mode` and `theme`. */
 export function diagramTheme(dark: boolean, mode?: Mode, theme?: ThemeName) {
-  const surface = token("--bg-surface", mode, theme) || (dark ? "#1A1A1D" : "#FAFAFB");
-  const elevated = token("--bg-elevated", mode, theme) || (dark ? "#1E1E24" : "#FFFFFF");
+  const surface = token("--bg-surface", mode, theme) || (dark ? "#1C1C1C" : "#FAFAFB");
+  const elevated = token("--bg-elevated", mode, theme) || (dark ? "#242424" : "#FFFFFF");
   const border = token("--border-default", mode, theme) || (dark ? "#3F3F46" : "#D4D4D8");
-  const text = token("--text-primary", mode, theme) || (dark ? "#F4F4F5" : "#18181B");
+  const text = token("--text-primary", mode, theme) || (dark ? "#F4F4F3" : "#18181B");
   const textSec = token("--text-secondary", mode, theme) || (dark ? "#B4B4BB" : "#52525B");
   const muted = token("--text-muted", mode, theme) || (dark ? "#7A7A82" : "#8E8E93");
   const accent = token("--accent", mode, theme) || (dark ? "#5FA987" : "#2F6B52");

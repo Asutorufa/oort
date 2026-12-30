@@ -23,7 +23,8 @@ import {
   type LibraryLinkTarget,
   type LibraryScrollTarget,
 } from "./LibraryLinkContext";
-import { LibraryNav, type LibraryScope } from "./LibraryNav";
+import { newNoteSection, scopeParams, type LibraryScope } from "../../lib/libraryScope";
+import { LibraryNav } from "./LibraryNav";
 import { LibraryStage } from "./LibraryStage";
 
 const PAGE = 50;
@@ -150,9 +151,7 @@ export function LibraryView({
 
         const page = await library.listItems(
           {
-            notebook_id: scope.mode === "notebook" ? scope.notebookId : scope.mode === "inbox" ? "inbox" : undefined,
-            section_id: scope.mode === "section" ? scope.sectionId : undefined,
-            pinned: scope.mode === "pinned",
+            ...scopeParams(scope),
             kind: kindFilter,
             cursor: nextCursor ?? undefined,
             limit: Math.min(Math.max(refresh, PAGE), 200),
@@ -226,15 +225,6 @@ export function LibraryView({
     return () => ctrl.abort();
   }, [selectedId, toast]);
 
-  const targetSectionId = (): string | undefined => {
-    if (scope.mode === "section") return scope.sectionId;
-    if (scope.mode === "notebook") {
-      const nb = tree?.notebooks.find((n) => n.id === scope.notebookId);
-      return nb?.sections[0]?.id;
-    }
-    return undefined;
-  };
-
   const openDetailWithSlide = (target: LibraryItemDetail, opts?: { resetRecent?: boolean; desktopSide?: Side }) => {
     const apply = () => {
       if (opts?.resetRecent && scope.mode === "recent") setScope({ mode: "all" });
@@ -265,7 +255,7 @@ export function LibraryView({
   const handleNewNote = async () => {
     try {
       const created = await library.createItem({
-        section_id: targetSectionId(),
+        section_id: newNoteSection(tree, scope),
         title: t("lib.titlePlaceholder"),
         kind: "markdown",
         content: "",
@@ -449,11 +439,13 @@ export function LibraryView({
     }
   })();
 
+  // Back on the list (or after deleting the item) there is no stage to maximize.
+  const stageMaximized = maximized && !(isSingleStage && !selectedId);
   const shellClass = [
     "lib-shell",
     selectedId ? "has-selection" : "",
     mobileNavOpen ? "mobile-nav-open" : "",
-    maximized ? "stage-maximized" : navCollapsed ? "nav-collapsed" : "",
+    stageMaximized ? "stage-maximized" : navCollapsed ? "nav-collapsed" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -470,7 +462,7 @@ export function LibraryView({
     <div ref={shellRef} className={shellClass}>
       <LibraryNav
         navRef={navRef}
-        collapsed={!mobileNavOpen && (maximized || (!isSingleStage && navCollapsed))}
+        collapsed={!mobileNavOpen && (stageMaximized || (!isSingleStage && navCollapsed))}
         tree={tree}
         scope={scope}
         onSelectScope={(next, trigger) => {
@@ -518,7 +510,7 @@ export function LibraryView({
 
       <LibraryList
         listScrollRef={listScrollRef}
-        collapsed={maximized}
+        collapsed={stageMaximized}
         scopeMode={scope.mode}
         isRecentMode={scope.mode === "recent"}
         scopeLabel={scopeLabel}

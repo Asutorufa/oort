@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { errorText, sessions } from "../../api";
 import { MERGE_MODES, worktrees, type MergeMode, type MergeResult, type WorktreeStatus } from "../../api/worktrees";
-import { BranchIcon, Spinner } from "../../brand/Icons";
+import { Spinner, TrashIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { useToast } from "../common/Toast";
 import { Checkbox, SegmentedControl } from "../ui";
@@ -17,8 +17,8 @@ const RESOLVE_PROMPT = (branch: string, base: string, files: string[]) =>
   `Merge \`${base}\` into \`${branch}\` in this worktree, resolve the conflicts, run the relevant checks and commit.`;
 
 /**
- * Worktree lifecycle footer of the Git changes drawer (#106): where the branch stands, then
- * Merge / Squash into the base branch, Open PR (handed to the agent) and Discard.
+ * Worktree lifecycle footer of the Git changes drawer (#106): its name and where the branch
+ * stands, then Merge / Squash into the base branch, Open PR (handed to the agent) and Discard.
  */
 export function WorktreeFooter({
   sessionId,
@@ -97,30 +97,21 @@ export function WorktreeFooter({
     }
   };
 
-  const stateLine = !status.exists ? (
-    <span className="wt-foot-state warn">{t("wt.gone")}</span>
-  ) : (
-    <span className={`wt-foot-state ${dirty ? "warn" : "ok"}`}>
-      <span className="wt-foot-dot" />
-      <span>
-        {[
-          dirty ? t("wt.dirty", { count: dirty }) : t("wt.clean"),
-          status.ahead > 0 ? t("wt.ahead", { count: status.ahead, base }) : null,
-          status.behind > 0 ? t("wt.behind", { count: status.behind }) : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </span>
-    </span>
-  );
+  const counts = [status.ahead > 0 ? `↑${status.ahead}` : "", status.behind > 0 ? `↓${status.behind}` : ""].filter(Boolean).join(" ");
+  // In full only in the tooltip: the list above has the changes, the arrows the rest.
+  const state = [
+    dirty ? t("wt.dirty", { count: dirty }) : t("wt.clean"),
+    status.ahead > 0 ? t("wt.ahead", { count: status.ahead, base }) : null,
+    status.behind > 0 ? t("wt.behind", { count: status.behind }) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <footer className="wt-foot">
-      <div className="wt-foot-row">
-        {stateLine}
-        <span className="wt-foot-path mono" title={status.worktree_path}>
-          {short}
-        </span>
+      <div className="wt-foot-row" title={`${status.worktree_path}\n${status.exists ? state : t("wt.gone")}`}>
+        <span className="wt-foot-path">{short}</span>
+        {status.exists ? counts && <span className="wt-foot-counts">{counts}</span> : <span className="wt-foot-gone">{t("wt.gone")}</span>}
       </div>
 
       <AnimatePresence initial={false}>
@@ -201,7 +192,8 @@ export function WorktreeFooter({
         <div className="wt-foot-buttons">
           <button
             type="button"
-            className="btn primary wt-merge-btn"
+            className="wb-bar-btn wt-merge-btn"
+            title={t("wt.mergeTo", { base })}
             disabled={!status.exists || busySession || (status.ahead === 0 && dirty === 0)}
             onClick={() => {
               setResult(null);
@@ -209,22 +201,23 @@ export function WorktreeFooter({
               setPanel("merge");
             }}
           >
-            <BranchIcon size={14} />
             <span>{t("wt.mergeTo", { base })}</span>
           </button>
-          <button type="button" className="btn ghost" disabled={busySession} onClick={() => void ask(PR_PROMPT(branch, base), t("wt.prSent"))}>
+          <button type="button" className="wb-bar-btn" disabled={busySession} onClick={() => void ask(PR_PROMPT(branch, base), t("wt.prSent"))}>
             {t("wt.openPr")}
           </button>
           <button
             type="button"
-            className="btn ghost wt-discard-btn"
+            className="wb-bar-btn wb-bar-icon wt-discard-btn"
+            title={t("wt.discard")}
+            aria-label={t("wt.discard")}
             disabled={busySession}
             onClick={() => {
               setError(null);
               setPanel("discard");
             }}
           >
-            {t("wt.discard")}
+            <TrashIcon size={14} />
           </button>
         </div>
       )}

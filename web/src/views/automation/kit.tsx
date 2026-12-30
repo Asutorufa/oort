@@ -1,8 +1,8 @@
 import { motion } from "motion/react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { MoreIcon, PlusIcon, XIcon } from "../../brand/Icons";
-import { HeaderActions, ItemHighlight } from "../../components/settings/MasterDetail";
-import { Popover, Select, Switch } from "../../components/ui";
+import { HeaderActions, ItemHighlight, SplitView, useCollapsedList } from "../../components/settings/MasterDetail";
+import { EntityPicker, Popover, Select, Switch } from "../../components/ui";
 import { useToast } from "../../components/common/Toast";
 import { errorText, presets } from "../../api";
 import type { Preset, ToolPolicy } from "../../api/types";
@@ -22,41 +22,37 @@ export interface AuItem {
 }
 
 export function AuShell({ items, selected, onSelect, label, children }: { items: AuItem[]; selected: string | null; onSelect: (id: string) => void; label: string; children: ReactNode }) {
-  const { isPhone } = useViewport();
-  if (isPhone)
-    return (
-      <div className="au au-phone">
-        <nav className="au-pills" aria-label={label}>
-          {items.map((i) => (
-            <button key={i.id} type="button" className={`au-switch-pill ${i.id === selected ? "on" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
-              {i.id === selected && <ItemHighlight />}
-              {i.title}
-            </button>
-          ))}
-        </nav>
-        <div data-pane="" className="au-detail">
-          {children}
-        </div>
-      </div>
-    );
+  const collapsed = useCollapsedList();
   return (
-    <div className="au">
-      <nav className="au-list" aria-label={label}>
-        {items.map((i) => (
-          <button key={i.id} type="button" className={`au-item ${i.id === selected ? "on" : ""} ${i.state === "off" ? "off" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
-            {i.id === selected && <ItemHighlight />}
-            <span className="au-item-text">
-              <span className="au-item-title">{i.title}</span>
-              <span className="au-item-sub">{i.sub}</span>
-            </span>
-            <AuDot state={i.state} />
-          </button>
-        ))}
-      </nav>
-      <div data-pane="" className="au-detail">
-        {children}
-      </div>
-    </div>
+    <SplitView
+      className="au"
+      pageClass="au-detail"
+      list={
+        collapsed ? (
+          <EntityPicker
+            label={label}
+            value={selected}
+            onPick={onSelect}
+            items={items.map((i) => ({ value: i.id, label: i.title, tag: i.sub, icon: <AuDot state={i.state} /> }))}
+          />
+        ) : (
+          <nav className="au-list" aria-label={label}>
+            {items.map((i) => (
+              <button key={i.id} type="button" className={`au-item ${i.id === selected ? "on" : ""} ${i.state === "off" ? "off" : ""}`} aria-current={i.id === selected || undefined} onClick={() => onSelect(i.id)}>
+                {i.id === selected && <ItemHighlight />}
+                <span className="au-item-text">
+                  <span className="au-item-title">{i.title}</span>
+                  <span className="au-item-sub">{i.sub}</span>
+                </span>
+                <AuDot state={i.state} />
+              </button>
+            ))}
+          </nav>
+        )
+      }
+    >
+      {children}
+    </SplitView>
   );
 }
 
@@ -342,8 +338,7 @@ export function AuPill({ tone = "accent", mono, children }: { tone?: "accent" | 
 export function AuPrimary({ label, short, onClick, children }: { label: string; short: string; onClick: () => void; children?: ReactNode }) {
   const { isPhone } = useViewport();
   return (
-    <HeaderActions>
-      {!isPhone && children}
+    <HeaderActions more={!isPhone && children}>
       <button type="button" className="head-action primary-action" aria-label={label} onClick={onClick}>
         <PlusIcon size={isPhone ? 14 : 16} />
         {isPhone ? short : label}

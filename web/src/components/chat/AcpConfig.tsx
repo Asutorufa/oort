@@ -38,7 +38,7 @@ export function splitAcpConfig(acp: AcpSessionView) {
   return splitAcpConfigOptions(acp.config_options);
 }
 
-function choices(o: SelectOption) {
+export function choices(o: SelectOption) {
   return o.options.map((c) => ({
     value: c.value,
     label: c.name,
@@ -107,8 +107,8 @@ export function AcpDockControls({ acp, onConfig }: { acp: AcpSessionView; onConf
   );
 }
 
-/** Header controls for the remaining options: a select, or a toggle for boolean options. */
-export function AcpHeaderOptions({ options, compact, onConfig }: { options: AcpConfigOption[]; compact?: boolean; onConfig: AcpConfigChange }) {
+/** Controls of the phone sheet for the remaining options: a select, or a toggle for boolean options. */
+export function AcpHeaderOptions({ options, onConfig }: { options: AcpConfigOption[]; onConfig: AcpConfigChange }) {
   return (
     <>
       {options.map((o) =>
@@ -116,10 +116,10 @@ export function AcpHeaderOptions({ options, compact, onConfig }: { options: AcpC
           <Select<string>
             key={o.id}
             variant="tool"
-            className={`acp-modes ${compact ? "icon-only" : ""}`}
+            className="acp-modes"
             icon={o.category === "mode" ? <LayersIcon size={12} /> : <SettingsIcon size={12} />}
             ariaLabel={o.name}
-            title={[o.name, compact && o.options.find((c) => c.value === o.current_value)?.name, o.description].filter(Boolean).join(" · ")}
+            title={[o.name, o.description].filter(Boolean).join(" · ")}
             value={o.current_value}
             onChange={(v) => v !== o.current_value && onConfig(o.id, v)}
             options={choices(o)}

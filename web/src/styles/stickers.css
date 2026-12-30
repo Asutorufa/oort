@@ -40,8 +40,9 @@
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 6px 8px; border-bottom: 1px solid var(--border-subtle);
 }
-.sticker-tabs { isolation: isolate; display: flex; flex: 1; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.sticker-tabs::-webkit-scrollbar { display: none; }
+.sticker-tabs { isolation: isolate; display: flex; flex: none; align-items: center; gap: 4px; }
+.sticker-tabs-bar .entity-pick { flex: 0 1 auto; min-width: 0; margin-left: auto; }
+.sticker-tabs-bar .entity-pick.on { background: var(--bg-muted); }
 .sticker-tabs button {
   flex: none; border: 0; background: transparent; padding: 4px 9px; border-radius: 8px;
   font-size: 12px; font-weight: 500; color: var(--text-secondary);
@@ -88,8 +89,6 @@
 .dock-stickers li { display: grid; place-items: center; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); }
 
 /* ----- Settings → Sticker packs ----- */
-.stickers-page { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
-.stickers-page > .master-detail { flex: 1; min-height: 0; }
 .sticker-muted { color: var(--text-muted); font-size: 12px; }
 .sticker-import { padding: 0 16px; }
 .sticker-import-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -180,7 +179,7 @@
   background-position: 0 0, 0 10px, 10px -10px, -10px 0;
 }
 .sticker-lightbox-stage.bg-light { background: #f5f5f7; }
-.sticker-lightbox-stage.bg-dark { background: #141416; }
+.sticker-lightbox-stage.bg-dark { background: #161616; }
 .sticker-lightbox-media { display: flex; align-items: center; justify-content: center; max-width: 100%; }
 .sticker-lightbox-nav {
   position: absolute; top: 50%; transform: translateY(-50%);
@@ -208,7 +207,6 @@
 .sticker-approval-diff .after { background: var(--diff-add); }
 
 @media (max-width: 900px) {
-  .stickers-page { height: auto; }
   .sticker-import-grid { grid-template-columns: 1fr; }
   .sticker-detail-body.editing { grid-template-columns: 1fr; }
   .sticker-editor { position: static; }

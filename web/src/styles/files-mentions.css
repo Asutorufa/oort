@@ -403,18 +403,18 @@
   font-weight: 400;
 }
 .mcp-prompt-arg-field input {
-  height: 36px;
+  height: var(--control-h);
   padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
+  border-radius: var(--control-r);
+  border: 1px solid var(--border-subtle);
+  background: var(--field);
   color: var(--text-primary);
   font-family: var(--mono);
   font-size: 12.5px;
 }
 .mcp-prompt-arg-field input:focus {
   outline: none;
-  border-color: var(--accent, #2f6b52);
+  border-color: var(--focus-line);
 }
 .mcp-prompt-popover-foot {
   padding-top: 10px;

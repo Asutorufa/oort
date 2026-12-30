@@ -16,9 +16,9 @@ kbd { font-size: 10.5px; padding: 0 5px; border: 1px solid var(--border-default)
 
 /* ----- controls ----- */
 button, .button, .btn {
-  font: inherit; font-size: 13px; padding: 6px 12px; border: 1px solid var(--border-default); background: var(--btn-secondary-bg);
+  font: inherit; font-size: var(--btn-size, 13px); padding: var(--btn-pad, 6px 12px); border: 1px solid var(--border-default); background: var(--btn-secondary-bg);
   color: var(--text-primary); border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center;
-  gap: 6px; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; line-height: 20px;
+  gap: 6px; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; line-height: var(--btn-line, 20px);
 }
 button:hover:not(:disabled), .button:hover, .btn:hover:not(:disabled) { background: var(--btn-secondary-hover); }
 button:disabled, .btn:disabled { opacity: .4; cursor: default; }
@@ -40,12 +40,31 @@ button.link, .text-btn {
 }
 button.link:hover:not(:disabled), .text-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 input, textarea, select {
-  font: inherit; font-size: 13.5px; width: 100%; padding: 8px 11px; border: 1px solid var(--border-default); border-radius: 8px;
-  background: var(--bg-elevated); color: var(--text-primary); transition: border-color .15s, box-shadow .15s;
+  font: inherit; font-size: var(--field-size, 13.5px); line-height: var(--field-line, inherit); width: 100%; padding: var(--field-pad, 8px 11px); border: 1px solid var(--border-subtle); border-radius: var(--control-r);
+  background: var(--field); color: var(--text-primary); transition: border-color .15s, background-color .15s;
 }
+textarea { padding: 10px 12px; }
 input::placeholder, textarea::placeholder { color: var(--text-muted); }
-input:focus, textarea:focus, select:focus { outline: none; border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
-textarea { resize: vertical; }
+/* A field in focus changes the color of its line and gets a little lighter: no ring or glow around it, in
+   any theme. A field in a box leaves that to the box. */
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--focus-line); }
+:is(input, textarea, select):focus, :is(.wsp-field, .pf-inline, .token-field, .mem-search, .u-input-wrap, .au-box, .ch-box, .winput, .wstep):focus-within { --field: var(--field-focus); }
+/* These have no line to color. */
+:is(input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent); outline-offset: 2px; }
+/* Without the browser's grip a text field grows with its text instead. There `rows` counts for nothing, so
+   it is said again as the least height; a browser that can't grow it goes by `rows`. */
+textarea { resize: none; }
+@supports (field-sizing: content) {
+  :where(.settings, .modal, .widget, .edit-card, .bubble) textarea:where([rows]) { field-sizing: content; min-height: calc(var(--rows, 3) * 1lh + 22px); max-height: 60dvh; }
+  textarea:where([rows="1"]) { --rows: 1; }
+  textarea:where([rows="2"]) { --rows: 2; }
+  textarea:where([rows="4"]) { --rows: 4; }
+  textarea:where([rows="5"]) { --rows: 5; }
+  textarea:where([rows="6"]) { --rows: 6; }
+  textarea:where([rows="8"]) { --rows: 8; }
+  textarea:where([rows="10"]) { --rows: 10; }
+  textarea:where([rows="16"]) { --rows: 16; }
+}
 textarea.mono { font-size: 12.5px; }
 textarea.invalid { border-color: var(--danger); }
 input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--accent); }
@@ -214,7 +233,7 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .table-search-trigger { width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
 .table-search-trigger:hover { background: var(--bg-hover); color: var(--text-primary); }
 .table-search-box { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-canvas); color: var(--text-muted); overflow: hidden; transition: border-color 120ms ease; }
-.table-search-box:focus-within { border-color: var(--accent); color: var(--text-secondary); }
+.table-search-box:focus-within { border-color: var(--focus-line); color: var(--text-secondary); }
 .table-search-input { width: 132px; max-width: 36vw; border: 0; outline: 0; background: transparent; padding: 0; font-size: 12px; color: var(--text-primary); box-shadow: none; }
 .table-search-input:focus { border: 0; box-shadow: none; }
 .table-search-clear { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
@@ -282,7 +301,8 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 /* Text scrolling under the composer fades out instead of being cut off. */
 .dock-wrap::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 32px; background: linear-gradient(to top, var(--bg-canvas), transparent); }
 .dock { pointer-events: auto; position: relative; max-width: 760px; margin: 0 auto; background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: 16px; box-shadow: var(--shadow-card); transition: border-color .15s, box-shadow .15s; }
-.dock:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent), var(--shadow-card); }
+/* In focus nearly always, so its line stays quiet. */
+.dock:focus-within { border-color: var(--border-strong); }
 .dock textarea { display: block; width: 100%; border: 0; box-shadow: none; padding: 14px 16px 8px; resize: none; max-height: 220px; background: transparent; font-size: 14px; line-height: 1.625; }
 .dock textarea::placeholder { color: var(--text-tertiary); }
 .dock textarea:focus { box-shadow: none; }
@@ -323,7 +343,7 @@ body > .wsp-backdrop { z-index: 1001; }
 .btn.send.stop, .btn.send.stop:hover:not(:disabled) { background: var(--text-primary); color: var(--bg-canvas); }
 .btn.send:disabled { background: var(--bg-muted); color: var(--text-tertiary); opacity: 1; cursor: not-allowed; }
 /* The popover takes the room there is; the list scrolls inside it. */
-.pop.slash-pop { display: flex; flex-direction: column; border-radius: var(--radius-lg); overflow: hidden; }
+.pop.slash-pop { display: flex; flex-direction: column; overflow: hidden; }
 .slash-menu { min-height: 0; max-height: 360px; margin: 0; padding: 6px; overflow: auto; }
 .slash-menu ul { list-style: none; margin: 0; padding: 0; }
 .slash-menu li { display: grid; grid-template-columns: 120px 136px minmax(0, 1fr); gap: 12px; align-items: center; padding: 7px 10px; border-radius: 8px; cursor: pointer; min-height: 34px; }
@@ -589,10 +609,6 @@ table { border-collapse: collapse; width: 100%; }
 .modal-confirm-body p { margin: 0; }
 
 /* ----- management screens ----- */
-.master-detail { display: grid; grid-template-columns: 300px 1fr; height: 100%; min-height: 0; }
-.pane { overflow: auto; min-height: 0; }
-.pane.left { border-right: 1px solid var(--border-subtle); padding: 16px 12px; background: var(--bg-canvas); }
-.pane.detail { padding: 26px 32px 60px; }
 .filter { margin-bottom: 10px; }
 .form { max-width: 760px; display: flex; flex-direction: column; gap: 12px; }
 .form.wide { max-width: 900px; }
@@ -636,7 +652,6 @@ pre.json { background: var(--bg-code); border: 1px solid var(--border-subtle); b
 @media (max-width: 900px) {
   .inspector-wrap { position: fixed; right: 0; top: 0; bottom: 0; z-index: 15; margin: 0; max-width: 92vw; }
   .inspector { box-shadow: var(--shadow-pop); margin-left: 8px; }
-  .master-detail { grid-template-columns: 1fr; }
   .grid2 { grid-template-columns: 1fr; }
   .slash-menu li { grid-template-columns: 120px minmax(0, 1fr); }
   .slash-menu .slash-hint { display: none; }

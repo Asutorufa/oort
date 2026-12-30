@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { capabilityBadges, transportLabel, type AcpAgent } from "../../api/acp";
 import { type Provider, type ReasoningEffort } from "../../api/types";
 import { BotIcon, SettingsIcon } from "../../brand/Icons";
@@ -7,11 +7,13 @@ import { ProviderIcon } from "../../brand/ProviderIcon";
 import { navigate } from "../../hooks/useHashRoute";
 import { useModelInfo, useReasoning } from "../../hooks/useModelInfo";
 import type { Saving } from "../../hooks/usePendingPick";
+import { useMediaQuery } from "../../hooks/useQuoteSelection";
 import { useT } from "../../i18n";
 import { modelList } from "../../lib/modelList";
 import { unfold } from "../../lib/motion";
 import { protocolBadgeLabel } from "../../lib/sessionGoal";
 import { agentMenu, type AcpConfigChange } from "./AcpConfig";
+import { EntityPicker, type PickItem } from "../ui";
 import { ModelMenu, type ModelLevels } from "./ModelMenu";
 
 /** What the picker shows of a provider; a chat knows its own even when it was deleted since. */
@@ -28,6 +30,9 @@ export interface PickedAgents {
   values: Record<string, string | boolean>;
   onConfig: AcpConfigChange;
 }
+
+/** A provider or an agent, wherever it is listed. */
+type Source = PickItem & { title: string; onPick: () => void };
 
 /** A provider or agent to take models from; the mark of the chosen one glides to the next. */
 function SourceButton({ on, group, title, onPick, children }: { on: boolean; group: string; title: string; onPick: () => void; children: ReactNode }) {
@@ -57,6 +62,8 @@ export function ModelPicker({ provider, providers = [], onProvider, model, onMod
 }) {
   const t = useT();
   const group = useId();
+  /** The sources stand above the models (composer-dock.css). */
+  const stacked = useMediaQuery("(max-width: 560px)");
   const [open, setOpen] = useState(false);
   /** The last list asked for, and whose it is. */
   const [fetched, setFetched] = useState<{ id: string; models: string[] | "failed" } | null>(null);
@@ -81,49 +88,58 @@ export function ModelPicker({ provider, providers = [], onProvider, model, onMod
 
   const models = fetched && fetched.id === providerId ? fetched.models : undefined;
   const agentList = agents?.list ?? [];
+  const sources: Source[] = [
+    ...providers.map((p) => ({
+      value: `provider:${p.id}`,
+      label: p.name,
+      title: p.name,
+      group: t("picker.provider"),
+      icon: <ProviderIcon vendor={vendorOf(p)} size={14} />,
+      onPick: () => onProvider?.(p.id),
+    })),
+    ...agentList.map((a) => {
+      const about = [protocolBadgeLabel(a.options.protocol), transportLabel(a.transport), ...capabilityBadges(a.probe)].join(" · ");
+      return {
+        value: `agent:${a.id}`,
+        label: a.name,
+        tag: protocolBadgeLabel(a.options.protocol),
+        keywords: about,
+        title: `${a.name} · ${about}`,
+        group: t("acp.picker.external"),
+        icon: (
+          <span className="model-source-agent">
+            <BotIcon size={14} />
+            <span className={`ssh-dot ${!a.probe ? "idle" : a.probe.ok ? "ok" : "error"}`} />
+          </span>
+        ),
+        onPick: () => agents?.onPick(a.id),
+      };
+    }),
+  ];
+  const picked = agent ? `agent:${agent.id}` : `provider:${provider?.id}`;
+  const manage = agentList.length > 0 ? { label: t("acp.picker.manage"), icon: <SettingsIcon size={14} />, onClick: () => (setOpen(false), navigate("acp")) } : undefined;
   const side = onProvider && (providers.length > 1 || agentList.length > 0) && (
-    <>
-      <div className="pop-section-head">{t("picker.provider")}</div>
-      {providers.map((p) => {
-        const on = !agent && p.id === provider?.id;
-        return (
-          <SourceButton key={p.id} on={on} group={group} title={p.name} onPick={() => onProvider(p.id)}>
-            <ProviderIcon vendor={vendorOf(p)} size={14} />
-            <span>{p.name}</span>
-          </SourceButton>
-        );
-      })}
-      {agents && agentList.length > 0 && (
-        <>
-          <div className="pop-section-head">{t("acp.picker.external")}</div>
-          {agentList.map((a) => {
-            const on = a.id === agent?.id;
-            const about = [protocolBadgeLabel(a.options.protocol), transportLabel(a.transport), ...capabilityBadges(a.probe)].join(" · ");
-            return (
-              <SourceButton key={a.id} on={on} group={group} title={`${a.name} · ${about}`} onPick={() => agents.onPick(a.id)}>
-                <span className="model-source-agent">
-                  <BotIcon size={14} />
-                  <span className={`ssh-dot ${!a.probe ? "idle" : a.probe.ok ? "ok" : "error"}`} />
-                </span>
-                <span>{a.name}</span>
-              </SourceButton>
-            );
-          })}
-          <button
-            type="button"
-            className="model-source manage"
-            title={t("acp.picker.manage")}
-            onClick={() => {
-              setOpen(false);
-              navigate("acp");
-            }}
-          >
-            <SettingsIcon size={14} />
-            <span>{t("acp.picker.manage")}</span>
+    stacked ? (
+      <EntityPicker label={t("picker.provider")} items={sources} value={picked} onPick={(v) => sources.find((s) => s.value === v)?.onPick()} action={manage} />
+    ) : (
+      <>
+        {sources.map((s, i) => (
+          <Fragment key={s.value}>
+            {s.group !== sources[i - 1]?.group && <div className="pop-section-head">{s.group}</div>}
+            <SourceButton on={s.value === picked} group={group} title={s.title} onPick={s.onPick}>
+              {s.icon}
+              <span>{s.label}</span>
+            </SourceButton>
+          </Fragment>
+        ))}
+        {manage && (
+          <button type="button" className="model-source manage" title={manage.label} onClick={manage.onClick}>
+            {manage.icon}
+            <span>{manage.label}</span>
           </button>
-        </>
-      )}
-    </>
+        )}
+      </>
+    )
   );
 
   if (agents && agent) {

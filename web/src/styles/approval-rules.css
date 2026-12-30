@@ -119,28 +119,28 @@
 .approvals-test-bar .select-trigger {
   width: 152px;
   flex: none;
-  height: 36px;
-  border-radius: 10px;
   font-family: var(--mono);
   font-size: 12.5px;
 }
 
 .approvals-test-bar .btn.primary {
-  height: 36px;
+  height: var(--control-h);
   padding: 0 14px;
   flex: none;
 }
 
 .approvals-test-bar input:not([type="checkbox"]) {
-  height: 36px;
+  height: var(--control-h);
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--control-r);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background: var(--field);
   color: var(--text-primary);
   font-family: var(--mono);
   font-size: 12.5px;
 }
+
+:is(.approvals-test-bar, .approvals-form-grid, .approvals-reviewer-grid) input:not([type="checkbox"], [type="range"]):focus { border-color: var(--focus-line); }
 
 .approvals-input-grow {
   flex: 1 1 200px;
@@ -234,11 +234,11 @@
 }
 
 .approvals-form-grid input:not([type="checkbox"]) {
-  height: 40px;
+  height: var(--control-h);
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--control-r);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background: var(--field);
   color: var(--text-primary);
   font-size: 13px;
 }
@@ -466,11 +466,11 @@
 }
 
 .approvals-reviewer-grid input {
-  height: 40px;
+  height: var(--control-h);
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--control-r);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background: var(--field);
   color: var(--text-primary);
   font-family: var(--mono);
   font-size: 12.5px;

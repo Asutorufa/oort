@@ -8,6 +8,6 @@
 .msg-action-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .assistant-actions { margin-top: 4px; }
 .bubble.user.editing { width: min(640px, 100%); max-width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
-.edit-input { width: 100%; resize: vertical; background: var(--bg-canvas); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 8px 10px; font: inherit; line-height: 1.5; }
+.edit-input { width: 100%; background: var(--field); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: var(--control-r); padding: 10px 12px; font: inherit; line-height: 1.5; }
 .edit-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .edit-hint { font-size: 11.5px; margin-right: auto; }

@@ -204,6 +204,7 @@
   background: var(--bg-muted);
   border-color: var(--border-default);
 }
+.sb-search:focus-within { border-color: var(--focus-line); }
 
 .sb-search input {
   flex: 1;

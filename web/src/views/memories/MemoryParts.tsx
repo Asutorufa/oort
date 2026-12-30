@@ -1,52 +1,29 @@
-/** Pieces of the Memory Notebook (#257): category tabs, list rows and the bot visibility card. */
-import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef } from "react";
+/** Pieces of the Memory Notebook (#257): category filter, list rows and the bot visibility card. */
 import type { Memory, Preset } from "../../api/types";
 import { BotIcon, LockIcon } from "../../brand/Icons";
 import { BotAvatar } from "../../components/everyday/BotAvatar";
 import { ItemHighlight } from "../../components/settings/MasterDetail";
-import { Checkbox, SegmentedControl } from "../../components/ui";
+import { Checkbox, EntityPicker, SegmentedControl } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
 import { botName } from "../../lib/bots";
 import { MEMORY_CATEGORIES, type Category } from "../../lib/memories";
 
 export const categoryLabel = (c: Category) => `memnb.cat.${c}` as Key;
 
-/**
- * All and the categories that hold something (or the one picked), with how many. One line that
- * scrolls when it is longer than the pane; the pick moves to its middle, so its neighbours show.
- */
-export function CategoryTabs({ value, counts, onChange }: { value: Category | ""; counts: Map<string, number>; onChange: (c: Category | "") => void }) {
+/** All and the categories that hold something (or the one picked), with how many. */
+export function CategoryFilter({ value, counts, onChange }: { value: Category | ""; counts: Map<string, number>; onChange: (c: Category | "") => void }) {
   const t = useT();
-  const strip = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion();
   const total = [...counts.values()].reduce((a, b) => a + b, 0);
-  const tab = (c: Category | "", label: Key, n: number) => ({
-    value: c,
-    label: (
-      <>
-        {t(label)}
-        <span className="mem-filter-count">{n}</span>
-      </>
-    ),
-  });
-  useEffect(() => {
-    const el = strip.current;
-    const on = el?.querySelector<HTMLElement>("button.on");
-    if (!el || !on) return;
-    el.scrollTo({ left: on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2, behavior: reduced ? "auto" : "smooth" });
-  }, [value, reduced]);
   return (
-    <motion.div ref={strip} layoutScroll className="mem-cats">
-      <SegmentedControl<Category | "">
-        size="sm"
-        full
-        ariaLabel={t("memnb.category")}
-        value={value}
-        onChange={onChange}
-        options={[tab("", "memnb.cat.all", total), ...MEMORY_CATEGORIES.filter((c) => c === value || counts.get(c)).map((c) => tab(c, categoryLabel(c), counts.get(c) ?? 0))]}
-      />
-    </motion.div>
+    <EntityPicker
+      label={t("memnb.category")}
+      value={value}
+      onPick={(c) => onChange(c as Category | "")}
+      items={[
+        { value: "", label: t("memnb.cat.all"), tag: String(total) },
+        ...MEMORY_CATEGORIES.filter((c) => c === value || counts.get(c)).map((c) => ({ value: c, label: t(categoryLabel(c)), tag: String(counts.get(c) ?? 0) })),
+      ]}
+    />
   );
 }
 
@@ -122,11 +99,17 @@ export function VisibilityCard({
                 const toggle = (v: boolean) => onPicked(v ? [...picked, b.id] : picked.filter((id) => id !== b.id));
                 return (
                   <li key={b.id}>
-                    <Checkbox checked={on} onChange={toggle} ariaLabel={botName(b)} />
-                    <button type="button" className="mem-bot-name" onClick={() => toggle(!on)}>
-                      <BotAvatar bot={b} size={22} />
-                      <span>{botName(b)}</span>
-                    </button>
+                    <Checkbox
+                      checked={on}
+                      onChange={toggle}
+                      ariaLabel={botName(b)}
+                      label={
+                        <>
+                          <BotAvatar bot={b} size={22} />
+                          {botName(b)}
+                        </>
+                      }
+                    />
                   </li>
                 );
               })}

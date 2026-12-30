@@ -6,7 +6,7 @@ import { ToolIcon } from "../brand/Icons";
 import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
 import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
 import { SegmentedControl, Select, Switch } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
@@ -230,7 +230,7 @@ function Playground({ server, tools, tool, onTool }: { server: McpServer; tools:
             value={tool ?? null}
             onChange={onTool}
             menuClassName="mono-menu"
-            options={tools.map((x) => ({ value: x.name, label: x.name, description: x.read_only ? undefined : t("mcp.hasSideEffects") }))}
+            options={tools.map((x) => ({ value: x.name, label: x.name, tag: x.read_only ? undefined : t("mcp.hasSideEffects") }))}
           />
         </Field>
         <Field label={t("mcp.timeout")}>
@@ -443,29 +443,32 @@ export function McpView({ selected }: { selected: string | null }) {
     );
 
   return (
-    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
+    <>
       <HeaderActions>
         <AddButton label={t("common.add")} onClick={() => navigate("mcp", "new")} />
       </HeaderActions>
-      <aside className="pane left">
-        <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((m) => (
-            <ListItem
-              key={m.id}
-              selected={m.id === selected}
-              onSelect={() => navigate("mcp", m.id)}
-              icon={<ToolIcon size={15} />}
-              title={m.name}
-              sub={m.transport === "stdio" ? `stdio · ${[m.command, ...m.args].join(" ")}` : m.url}
-              mono
-              off={m.is_enabled ? undefined : t("common.disabled")}
+      <SplitView
+        list={
+          <>
+            <ErrorBar error={list.error} />
+            <MasterList
+              label="MCP"
+              selected={selected}
+              onSelect={(id) => navigate("mcp", id)}
+              items={(list.data ?? []).map((m) => ({
+                id: m.id,
+                icon: <ToolIcon size={15} />,
+                title: m.name,
+                tag: m.transport === "stdio" ? "stdio" : "HTTP",
+                sub: m.transport === "stdio" ? `stdio · ${[m.command, ...m.args].join(" ")}` : (m.url ?? ""),
+                mono: true,
+                off: m.is_enabled ? undefined : t("common.disabled"),
+              }))}
             />
-          ))}
-        </ul>
-      </aside>
-
-      <main data-pane="" className="pane detail mcp-detail-form">
+          </>
+        }
+        pageClass="mcp-detail-form"
+      >
         {current || isNew ? (
           <>
             <div className="form mcp-detail-form">
@@ -687,7 +690,7 @@ export function McpView({ selected }: { selected: string | null }) {
         ) : (
           null
         )}
-      </main>
+      </SplitView>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -701,6 +704,6 @@ export function McpView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

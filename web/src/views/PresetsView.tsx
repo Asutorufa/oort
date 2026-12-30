@@ -7,9 +7,10 @@ import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { Badge, ConfirmModal, ErrorBar } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
-import { onImported } from "../components/share/events";
-import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
+import { AddMenu } from "../components/settings/AddMenu";
+import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
+import { onImported, openShare } from "../components/share/events";
+import { ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
 import { useModelInfo, useReasoning } from "../hooks/useModelInfo";
 import { useResource } from "../hooks/useResource";
@@ -123,42 +124,51 @@ export function PresetsView({ selected }: { selected: string | null }) {
     }
   };
 
+  const addGroups = [
+    [
+      { id: "new", label: t("presets.new"), onPick: () => navigate("presets", "new") },
+      { id: "import", label: t("share.import.title"), onPick: () => openShare({ type: "import" }) },
+    ],
+  ];
+
   if (list.data?.length === 0 && !isNew)
     return (
       <>
-        <HeaderActions more={<ImportShareButton />}>
-          <AddButton label={t("common.add")} onClick={() => navigate("presets", "new")} />
+        <HeaderActions>
+          <AddMenu label={t("common.add")} groups={addGroups} />
         </HeaderActions>
         <ErrorBar error={list.error} />
-        <EmptyState icon={<LayersIcon size={20} />} title={t("presets.emptyTitle")} action={{ label: t("common.add"), onClick: () => navigate("presets", "new") }}>
+        <EmptyState icon={<LayersIcon size={20} />} title={t("presets.emptyTitle")} menu={<AddMenu plain label={t("common.add")} groups={addGroups} />}>
           {t("presets.emptyHint")}
         </EmptyState>
       </>
     );
 
   return (
-    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
-      <HeaderActions more={<ImportShareButton />}>
-        <AddButton label={t("common.add")} onClick={() => navigate("presets", "new")} />
+    <>
+      <HeaderActions>
+        <AddMenu label={t("common.add")} groups={addGroups} />
       </HeaderActions>
-      <aside className="pane left">
-        <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((p) => (
-            <ListItem
-              key={p.id}
-              selected={p.id === selected}
-              onSelect={() => navigate("presets", p.id)}
-              icon={<LayersIcon size={15} />}
-              title={p.name}
-              sub={`${providerName(p.provider_id)} / ${p.model || t("presets.defaultModel")}`}
-              mono
+      <SplitView
+        list={
+          <>
+            <ErrorBar error={list.error} />
+            <MasterList
+              label={t("nav.presets")}
+              selected={selected}
+              onSelect={(id) => navigate("presets", id)}
+              items={(list.data ?? []).map((p) => ({
+                id: p.id,
+                icon: <LayersIcon size={15} />,
+                title: p.name,
+                tag: p.model || providerName(p.provider_id),
+                sub: `${providerName(p.provider_id)} / ${p.model || t("presets.defaultModel")}`,
+                mono: true,
+              }))}
             />
-          ))}
-        </ul>
-      </aside>
-
-      <main data-pane="" className="pane detail">
+          </>
+        }
+      >
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form">
@@ -190,7 +200,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
                   options={(providerList.data ?? []).map((p) => ({
                     value: p.id,
                     label: p.name,
-                    description: `${p.default_model || t("presets.noDefaultModel")}${p.is_enabled ? "" : ` · ${t("common.disabled")}`}`,
+                    tag: p.is_enabled ? p.default_model || t("presets.noDefaultModel") : t("common.disabled"),
                     icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
                   }))}
                 />
@@ -338,7 +348,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
         ) : (
           null
         )}
-      </main>
+      </SplitView>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -352,6 +362,6 @@ export function PresetsView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

@@ -156,7 +156,7 @@ export function DispatchModal({
               onChange={setPresetId}
               options={[
                 { value: NONE, label: t("mc.dispatch.defaultPreset") },
-                ...(presetList.data ?? []).map((p) => ({ value: p.id, label: p.name, description: p.model })),
+                ...(presetList.data ?? []).map((p) => ({ value: p.id, label: p.name, tag: p.model })),
               ]}
             />
             {needsProvider && (
@@ -165,7 +165,7 @@ export function DispatchModal({
                 ariaLabel={t("mc.dispatch.provider")}
                 placeholder={t("mc.dispatch.provider")}
                 onChange={setProviderId}
-                options={enabledProviders.map((p) => ({ value: p.id, label: p.name, description: p.default_model }))}
+                options={enabledProviders.map((p) => ({ value: p.id, label: p.name, tag: p.default_model }))}
               />
             )}
           </div>
@@ -220,7 +220,7 @@ export function DispatchModal({
                   setPlace(p);
                   setRemotePath(machineAt(p)?.default_path ?? "");
                 }}
-                options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
+                options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), tag: machineHint(t, m) }))}
               />
               <WorkspacePathPicker
                 key={place}

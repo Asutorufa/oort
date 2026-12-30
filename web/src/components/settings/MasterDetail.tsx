@@ -3,9 +3,11 @@ import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PlusIcon, Spinner } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
+import { useMediaQuery } from "../../hooks/useQuoteSelection";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { glide } from "../../lib/motion";
+import { EntityPicker } from "../ui";
 
 /** Centered loading spinner for settings pages and list panes. */
 export function SettingsLoading({ compact }: { compact?: boolean }) {
@@ -19,13 +21,29 @@ export function SettingsLoading({ compact }: { compact?: boolean }) {
 
 /**
  * Where a page puts its buttons: `main` is the right side of the header, on phones of the bar with
- * the page's name; `more` is the row below that bar, and the same place as `main` elsewhere.
+ * the page's name; `more` is the row below that bar, and the same place as `main` elsewhere. `list`
+ * is the top of the list beside the details, while there is one (`SplitView`).
  */
-export const HeaderSlot = createContext<{ main: HTMLElement | null; more: HTMLElement | null }>({ main: null, more: null });
+export const HeaderSlot = createContext<{ main: HTMLElement | null; more: HTMLElement | null; list: HTMLElement | null; setList: (el: HTMLElement | null) => void }>({
+  main: null,
+  more: null,
+  list: null,
+  setList: () => {},
+});
 
-/** `more`: what there is no room for next to the page's name on a phone (anything but the primary action). */
+/**
+ * The children add to the list, so they stand on top of it when it is shown. `more`: what concerns
+ * the page, and has no room next to its name on a phone.
+ */
 export function HeaderActions({ more, children }: { more?: ReactNode; children?: ReactNode }) {
   const slot = useContext(HeaderSlot);
+  if (slot.list)
+    return (
+      <>
+        {slot.main && more && createPortal(more, slot.main)}
+        {createPortal(children, slot.list)}
+      </>
+    );
   if (slot.more === slot.main) return slot.main && createPortal(<>{more}{children}</>, slot.main);
   return (
     <>
@@ -43,6 +61,26 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
       <PlusIcon size={14} />
       {isPhone ? t("common.add") : label}
     </button>
+  );
+}
+
+/**
+ * A page of items: the list is a column of its own from the header to the bottom, and the details
+ * of the selected one scroll beside it. Without room for both, `list` stands above the details.
+ */
+export function SplitView({ list, className = "", pageClass = "", children }: { list: ReactNode; className?: string; pageClass?: string; children: ReactNode }) {
+  const { setList } = useContext(HeaderSlot);
+  const collapsed = useCollapsedList();
+  return (
+    <div className={`split ${className}`}>
+      <aside className="split-list">
+        {!collapsed && <div className="split-list-head" ref={setList} />}
+        <div className="split-list-body">{list}</div>
+      </aside>
+      <main data-pane="" className="split-detail">
+        <div className={`split-page ${pageClass}`}>{children}</div>
+      </main>
+    </div>
   );
 }
 
@@ -66,8 +104,11 @@ export function useAutoSelect<T extends { id: string }>(view: SettingsView, item
  */
 export const ItemHighlight = ({ id = "item-active" }: { id?: string }) => <motion.span layoutId={id} className="nav-highlight item-highlight" transition={glide} aria-hidden="true" />;
 
+/** No room for a list beside the details (responsive-settings.css collapses the columns there). */
+export const useCollapsedList = () => useMediaQuery("(max-width: 900px)");
+
 /** One row of a settings list: icon, name and a line about it; a dot only when it is switched off. */
-export function ListItem({
+function ListItem({
   selected,
   onSelect,
   icon,
@@ -107,17 +148,74 @@ export function ListItem({
   );
 }
 
+export interface MasterItem {
+  id: string;
+  icon: ReactNode;
+  iconTitle?: string;
+  title: string;
+  /** Beside the title, in the list only. */
+  badge?: ReactNode;
+  /** The word or two about it in the picker, which has no room for `sub`. */
+  tag?: string;
+  sub: string;
+  /** Drawn in the list instead of `sub`. */
+  subNode?: ReactNode;
+  mono?: boolean;
+  off?: string;
+  /** Titles the run of items that share it, in the picker. */
+  group?: string;
+  /** Also found by these words, in the picker. */
+  keywords?: string;
+}
+
+/** The items of a master-detail page: a list beside the details or, without room for it, one searchable picker. */
+export function MasterList({ label, items, icons, selected, onSelect, empty }: { label: string; items: MasterItem[]; /** The icons tell the items apart, so that the picker shows them, too. */ icons?: boolean; selected: string | null; onSelect: (id: string) => void; empty?: string }) {
+  const t = useT();
+  const collapsed = useCollapsedList();
+  if (collapsed)
+    return items.length === 0 ? null : (
+      <EntityPicker
+        label={label}
+        value={selected}
+        onPick={onSelect}
+        placeholder={selected === "new" ? t("picker.newItem") : undefined}
+        items={items.map((i) => ({ value: i.id, label: i.title, icon: icons ? i.icon : undefined, tag: i.tag, state: i.off, group: i.group, keywords: [i.sub, i.keywords].filter(Boolean).join(" ") }))}
+      />
+    );
+  return (
+    <ul className="md-list">
+      {items.map((i) => (
+        <ListItem
+          key={i.id}
+          selected={i.id === selected}
+          onSelect={() => onSelect(i.id)}
+          icon={i.icon}
+          iconTitle={i.iconTitle}
+          title={i.badge ? <>{i.title}{i.badge}</> : i.title}
+          sub={i.subNode ?? i.sub}
+          mono={i.mono}
+          off={i.off}
+        />
+      ))}
+      {items.length === 0 && empty && <li className="md-none">{empty}</li>}
+    </ul>
+  );
+}
+
 /** Shown only when there is nothing at all. */
-export function EmptyState({ icon, title, children, action }: { icon: ReactNode; title: string; children: ReactNode; action: { label: string; onClick: () => void } }) {
+export function EmptyState({ icon, title, children, action, menu }: { icon: ReactNode; title: string; children: ReactNode; action?: { label: string; onClick: () => void }; menu?: ReactNode }) {
   return (
     <div className="md-empty">
       <span className="md-empty-icon">{icon}</span>
       <h2>{title}</h2>
       <p>{children}</p>
-      <button type="button" className="head-action" onClick={action.onClick}>
-        <PlusIcon size={14} />
-        {action.label}
-      </button>
+      {action && (
+        <button type="button" className="head-action" onClick={action.onClick}>
+          <PlusIcon size={14} />
+          {action.label}
+        </button>
+      )}
+      {menu}
     </div>
   );
 }

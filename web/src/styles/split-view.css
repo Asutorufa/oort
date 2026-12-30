@@ -1,0 +1,81 @@
+/* Settings pages with a list (`SplitView`): the list is a column that reaches the header, the rail and
+   the bottom of the window, on a tone of its own. The details scroll beside it in one column, which is
+   as wide on every page. Their sections are told apart by a line, not by a box. */
+
+.settings-container.is-split { max-width: none; padding: 0; }
+.is-split > .settings-head { align-items: center; margin: 0; padding: 14px 20px 12px; }
+.is-split > .settings-head h1 { font-size: 18px; line-height: 24px; }
+.is-split > .settings-head p { margin-top: 1px; line-height: 18px; }
+.is-split > .settings-body { display: flex; flex-direction: column; }
+/* What a page without items has instead of the two columns. */
+.is-split > .settings-body > :not(.split, .modal-backdrop) { flex: none; width: min(100% - 48px, 760px); margin: 24px auto 0; }
+
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.split-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border-subtle); background: var(--bg-column, var(--bg-subcard)); }
+.split-list-head { flex: none; padding: 10px 10px 0; }
+.split-list-head .head-action { width: 100%; justify-content: center; }
+.split-list-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 10px; }
+.split-detail { min-width: 0; min-height: 0; overflow: auto; }
+.split-page { display: flex; flex-direction: column; box-sizing: border-box; max-width: 824px; min-height: 100%; margin: 0 auto; padding: 20px 32px 40px; }
+/* The bar of a form sticks to the bottom: a padding below would show what scrolls by. */
+.split-page:has(> .pf) { padding-bottom: 0; }
+.split-page :is(.form, .discovery, .playground, .oauth-panel) { max-width: none; }
+
+/* ----- rows of the list ----- */
+.split-list :is(.md-item, .mem-item, .au-item, .ch-item, .proj-list-item) { padding: 7px 10px; border-radius: 8px; line-height: 18px; }
+.split-list :is(.md-title, .mem-item-title, .au-item-title, .ch-item-name, .proj-list-item-name) { font-size: 13px; line-height: 18px; font-weight: 500; }
+.split-list :is(.md-sub, .mem-item-sub, .au-item-sub, .ch-item-sub, .proj-list-item-meta) { font-size: 11.5px; line-height: 16px; }
+.split-list .mem-item { gap: 0; }
+.split-list .md-item { gap: 8px; }
+.split-list :is(.md-icon, .md-item.selected .md-icon) { width: 20px; background: transparent; }
+.split-list .ssh-list-icon .ssh-dot { box-shadow: none; }
+/* What is said about all of them, under a line. */
+.split-list .skill-suggest { margin-top: 10px; padding: 12px 10px 0; border-top: 1px solid var(--border-subtle); }
+.split-list .mcp-skills { padding-inline: 10px; }
+
+/* ----- details: a title, then sections ----- */
+.split-page :is(.proj-head, .pf-head, .mcp-head, .mem-head, .au-head, .ch-editor-title, .ssh-title, .acp-identity, .sticker-detail-head, .form > .row) h2 { font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.split-page :is(
+  .pf-section, .proj-card, .mem-card, .mem-danger-card, .pf-danger, .sticker-card, .ch-card, .au-section, .kb-list,
+  .ssh-card:where(:not(.is-danger, .is-warn)), .playground, .oauth-panel, .skill-preview, .acp-detail-card
+) { margin: 0; padding: 20px 0 4px; border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
+.split-page > section:first-child { padding-top: 0; border-top: 0; }
+.split-page .acp-detail-card { padding: 0; border-top: 0; overflow: visible; }
+.split-page .acp-section:not(.is-warn) { padding-inline: 0; background: transparent; }
+.split-page .pf-section :is(.pf-section-head, .pf-section-body) { padding: 0; }
+.split-page .pf-section .pf-section-body { padding-top: 14px; }
+.split-page .pf-disclosure { padding: 0; }
+.split-page :is(.proj-card-head, .pf-section-head, .pf-disclosure, .mem-card-head, .mem-danger-card, .ch-card-head, .au-section-head, .ssh-card-head, .acp-section-head, .sticker-card-head, .mcp-playground-head) :is(h2, h3) { font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; }
+/* Panels inside a section are part of it. */
+.split-page :is(.acp-recessed-box, .acp-recessed-panel, .acp-toggle-tile, .acp-inline-pill, .au-card) { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.split-page .ssh-tile { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.split-page .acp-seg-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.split-page .acp-seg-head { flex-direction: column; align-items: flex-start; }
+/* The box before its name, like every other checkbox. */
+.split-page .ch-event { flex-direction: row-reverse; justify-content: flex-end; padding: 4px 0; border: 0; border-radius: 6px; background: transparent; }
+
+/* ----- the bar under a form: from edge to edge of it ----- */
+.split-page :is(.proj-actions, .mem-foot, .mcp-actions, .form > .actions, .ssh-detail > .actions) { margin: 0; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+.split-page .ssh-detail { padding-bottom: 0; }
+
+@media (max-width: 1080px) {
+  .split { grid-template-columns: 216px minmax(0, 1fr); }
+  .split-page { padding-inline: 24px; }
+}
+
+/* No room for both: a picker over the details, and the page scrolls as one (`useCollapsedList`). */
+@media (max-width: 900px) {
+  .settings-container.is-split { height: auto; min-height: 100%; }
+  .split { display: flex; flex-direction: column; }
+  .split-list { border: 0; background: transparent; }
+  .split-list-body { overflow: visible; padding: 14px 24px 0; }
+  .split-list-body .mem-list-pane { gap: 8px; }
+  .split-detail { flex: 1; display: flex; flex-direction: column; overflow: visible; }
+  .split-page { flex: 1; width: 100%; max-width: none; min-height: 0; padding-top: 16px; }
+}
+@media (max-width: 767px) {
+  .split-list-body { padding: 12px 14px 0; }
+  .split-page { padding-inline: 14px; }
+  .is-split > .settings-more-actions:not(:empty) { margin: 0; padding: 12px 14px 0; }
+  .is-split > .settings-body > :not(.split, .modal-backdrop) { width: calc(100% - 28px); margin-top: 14px; }
+}

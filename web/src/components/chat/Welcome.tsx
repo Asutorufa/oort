@@ -596,7 +596,7 @@ export function Welcome({
                     ...machines.map((m) => ({
                       value: m.place,
                       label: machineLabel(t, m),
-                      description: machineHint(t, m),
+                      tag: machineHint(t, m),
                       disabled: !!agentPlace && m.place !== agentPlace,
                     })),
                   ]}

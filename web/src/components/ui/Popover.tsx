@@ -7,8 +7,15 @@ import { MARGIN, place, type Align, type Placement, type Pos } from "./popoverPl
 
 export type { Placement };
 
+/** The `cap` of a menu of names. */
+export const MENU_CAP = 420;
+
 /** Dispatched on `window` to dismiss every open popover (e.g. when a full-screen layer opens). */
 export const CLOSE_POPOVERS = "oort:close-popovers";
+
+/** The open popovers, the last one on top: Esc closes only the topmost that is in sight. */
+const layers: RefObject<HTMLElement | null>[] = [];
+const inSight = (anchor: RefObject<HTMLElement | null>) => (anchor.current?.getClientRects().length ?? 0) > 0;
 
 /**
  * A floating layer anchored to an element: rendered in a portal, flips to the side with room
@@ -26,6 +33,7 @@ export function Popover({
   role,
   labelledBy,
   keepOnOutsideClick = false,
+  cap,
 }: {
   anchor: RefObject<HTMLElement | null>;
   open: boolean;
@@ -38,6 +46,8 @@ export function Popover({
   labelledBy?: string;
   /** For a form, whose input a stray click must not throw away. */
   keepOnOutsideClick?: boolean;
+  /** A list of names: never wider than this, or their check marks end up far away. */
+  cap?: number;
 }) {
   const look = useScopeLook();
   const box = useRef<HTMLDivElement>(null);
@@ -56,11 +66,11 @@ export function Popover({
     if (el.getClientRects().length === 0) return setPos(null);
     const a = el.getBoundingClientRect();
     const content = { width: box.current?.offsetWidth ?? a.width, height: box.current?.scrollHeight ?? 240 };
-    const next = place(a, content, placement, align, { width: document.documentElement.clientWidth || window.innerWidth, height: window.innerHeight });
+    const next = place(a, content, placement, align, { width: document.documentElement.clientWidth || window.innerWidth, height: window.innerHeight }, cap);
     setOrigin(Math.round(a.left + a.width / 2 - next.left));
     // Skip no-op updates (scroll/resize fire often; equal positions must not re-render).
     setPos((cur) => (cur && (Object.keys(next) as (keyof Pos)[]).every((k) => cur[k] === next[k]) ? cur : next));
-  }, [anchor, placement, align]);
+  }, [anchor, placement, align, cap]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -90,6 +100,12 @@ export function Popover({
       own.disconnect();
     };
   }, [open, anchor, update]);
+
+  useEffect(() => {
+    if (!open) return;
+    layers.push(anchor);
+    return () => void layers.splice(layers.lastIndexOf(anchor), 1);
+  }, [open, anchor]);
 
   useEffect(() => {
     if (!open) return;
@@ -125,8 +141,9 @@ export function Popover({
       if (e.key !== "Escape" || e.isComposing) return;
       // Esc belongs to a folder browser or a large image on top of the popover, not to the popover under it.
       if (document.querySelector("body > .wsp-backdrop, body > .lightbox")) return;
-      if (anchor.current?.getClientRects().length === 0) return;
-      e.stopPropagation();
+      if (layers.filter(inSight).at(-1) !== anchor) return;
+      // Not to the popover under this one either, which is the topmost from here on.
+      e.stopImmediatePropagation();
       onCloseRef.current();
     };
     window.addEventListener("pointerdown", outside);
@@ -170,7 +187,7 @@ export function Popover({
             width: pos?.width,
             minWidth: pos?.minWidth,
             maxHeight: pos?.maxHeight,
-            maxWidth: `calc(100vw - ${MARGIN * 2}px)`,
+            maxWidth: `min(calc(100vw - ${MARGIN * 2}px), ${cap ? `${cap}px` : "100vw"})`,
             transformOrigin: `${origin}px ${pos?.side === "top" ? "100%" : "0%"}`,
           }}
         >

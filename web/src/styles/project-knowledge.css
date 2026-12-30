@@ -3,6 +3,8 @@
 .proj-tabs {
   align-self: flex-start;
 }
+/* Over the width of a phone each takes what its name needs: thirds are too narrow for the longest. */
+@media (max-width: 767px) { .proj-tabs.segmented button { flex: 1 1 auto; padding-inline: 4px; font-size: 12px; } }
 
 .kb-card {
   gap: 14px;
@@ -137,7 +139,7 @@
 
 .kb-search-input input {
   width: 100%;
-  height: 34px;
+  height: var(--control-h);
   padding-left: 32px;
   font-family: var(--mono);
   font-size: 12px;
@@ -324,7 +326,6 @@
   font-family: var(--mono);
   font-size: 12px;
   line-height: 18px;
-  resize: vertical;
 }
 
 .kb-preview {

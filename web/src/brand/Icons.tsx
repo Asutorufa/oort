@@ -400,6 +400,12 @@ export const BranchIcon = (p: P) => (
     <path d="M6 8.5v7M18 10.5c0 4-6 3-12 5" />
   </Svg>
 );
+/** Changed lines: a plus over a minus. */
+export const DiffIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 3.5v10M7 8.5h10M7 19.5h10" />
+  </Svg>
+);
 export const HistoryIcon = (p: P) => (
   <Svg {...p}>
     <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6.05L3.5 8.5" />

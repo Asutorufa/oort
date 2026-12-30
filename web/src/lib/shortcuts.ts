@@ -19,6 +19,7 @@ export type ShortcutId =
   | "toggleInspector"
   | "toggleChanges"
   | "toggleTerminal"
+  | "toggleLibraryEdit"
   | "toggleSettings"
   | "prevSession"
   | "nextSession"
@@ -75,6 +76,12 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
     id: "toggleTerminal",
     category: "panels",
     combos: [{ key: "`", mod: true }],
+    allowInInput: true,
+  },
+  toggleLibraryEdit: {
+    id: "toggleLibraryEdit",
+    category: "panels",
+    combos: [{ key: "e", mod: true }],
     allowInInput: true,
   },
   toggleSettings: {
@@ -139,6 +146,9 @@ export const COMMAND_PALETTE_SHORTCUT = formatShortcut(SHORTCUTS.commandPalette.
 
 /** Label of the shortcut that starts a new chat (⌘N or Ctrl+N). */
 export const NEW_CHAT_SHORTCUT = formatShortcut(SHORTCUTS.newChat.combos[0]);
+
+/** Label of the shortcut between reading and editing a Library item (⌘E or Ctrl+E). */
+export const LIBRARY_EDIT_SHORTCUT = formatShortcut(SHORTCUTS.toggleLibraryEdit.combos[0]);
 
 /** Returns true while an IME composition (CJK input) is active. */
 export function isImeComposing(e: KeyboardEvent): boolean {

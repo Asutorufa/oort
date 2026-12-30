@@ -86,8 +86,7 @@
 .nc-screen .nc-foot { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
 
 /* ----- Settings → Notifications & Channels ----- */
-.ch-page { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
-.ch-list { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 16px; background: color-mix(in srgb, var(--bg-shell) 70%, transparent); }
+.ch-list { display: flex; flex-direction: column; gap: 2px; }
 .ch-item {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px; text-align: left;
   border: 0; border-radius: 12px; background: transparent; cursor: pointer; transition: background 150ms ease-out;
@@ -104,7 +103,6 @@
 .ch-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--border-default); }
 .ch-dot.on { background: var(--ok); }
 .ch-dot.warn { background: var(--warn); }
-.ch-chips { display: none; }
 
 .ch-editor { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .ch-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -139,10 +137,10 @@
 .ch-label { font-size: 11px; line-height: 16px; letter-spacing: .2px; font-weight: 500; color: var(--text-secondary); }
 .ch-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ch-input, .ch-box {
-  height: 36px; padding: 0 8px; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated);
+  height: var(--control-h); padding: 0 8px; border-radius: var(--control-r); border: 1px solid var(--border-subtle); background: var(--field);
   font-size: 13px; color: var(--text-primary); min-width: 0;
 }
-.ch-input:focus { border-color: var(--border-default); box-shadow: none; outline: none; }
+.ch-input:focus { border-color: var(--focus-line); box-shadow: none; outline: none; }
 .ch-input.mono { font-size: 12px; }
 .ch-input.invalid, .ch-textarea.invalid { border-color: var(--danger); }
 .ch-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -152,10 +150,10 @@
 .ch-box .ok { color: var(--ok); font-size: 11px; }
 .ch-box .bad { color: var(--danger); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-textarea {
-  padding: 4px 8px; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated);
-  font: 12px/18px var(--mono); color: var(--text-primary); resize: vertical; min-height: 64px;
+  border-radius: var(--control-r); border: 1px solid var(--border-subtle); background: var(--field);
+  font: 12px/18px var(--mono); color: var(--text-primary); min-height: 64px;
 }
-.ch-textarea:focus { border-color: var(--border-default); box-shadow: none; outline: none; }
+.ch-textarea:focus { border-color: var(--focus-line); box-shadow: none; outline: none; }
 .ch-error { font-size: 11px; color: var(--danger); }
 .ch-notice { margin: 0; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text-primary); font-size: 12.5px; line-height: 19px; }
 .ch-hint { font-size: 11px; line-height: 16px; color: var(--text-muted); }
@@ -173,7 +171,6 @@
 .ch-unbind:hover { text-decoration: underline; }
 .ch-req { color: var(--danger); }
 .ch-schema { align-items: start; }
-.ch-kind-item { flex-direction: column; align-items: flex-start; gap: 0; }
 .ch-runtime { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); }
 .ch-runtime-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ch-runtime-name { font-size: 13px; font-weight: 500; color: var(--text-primary); }
@@ -193,16 +190,7 @@
 @media (prefers-reduced-motion: reduce) { .ch-state.starting .ch-state-dot { animation: none; } }
 
 @media (max-width: 900px) {
-  .ch-page { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .ch-page > * { min-width: 0; }
-  .ch-list { display: none; }
   .ch-pill-state { display: inline; }
-  .ch-chips { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .ch-chips button {
-    flex: none; padding: 6px 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--bg-shell) 80%, transparent);
-    font-size: 11px; line-height: 16px; font-weight: 500; color: var(--text-secondary);
-  }
-  .ch-chips button.on { background: transparent; color: var(--text-primary); }
 }
 @media (max-width: 767px) {
   .ch-card { padding: 12px; gap: 8px; }

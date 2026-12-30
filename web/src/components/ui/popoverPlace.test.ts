@@ -11,6 +11,12 @@ describe("place", () => {
     assert.deepEqual(pos, { left: 100, bottom: 206, width: undefined, minWidth: 700, side: "top", maxHeight: 578 });
   });
 
+  it("is no wider for a wide anchor than the cap, and keeps its end at that of the anchor", () => {
+    const pos = place(rect(100, 100, 700, 36), { width: 240, height: 300 }, "auto", "end", vp, 360);
+    assert.equal(pos.minWidth, 360);
+    assert.equal(pos.left, 440);
+  });
+
   it("stays inside a short viewport, sliding over the anchor", () => {
     const short = { width: 1000, height: 260 };
     for (const height of [80, 160, 420]) {

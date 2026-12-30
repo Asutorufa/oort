@@ -8,110 +8,95 @@
 }
 .conn-banner .ctx-dot { background: var(--warn); }
 
-/* Two rows when there is context: the header grows instead of scrolling sideways. */
-.chat-top { height: auto; min-height: 48px; background: var(--bg-canvas); }
-.chat-top.two-row { padding-top: 6px; padding-bottom: 6px; }
-.chat-head-main { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; flex: 1 1 auto; }
-.chat-head-main .chat-title-fit { max-width: 100%; margin-left: -8px; }
+/* One row, whatever the chat works on: title, what it is doing, where (SessionEnvPopover) on the left; on
+   the right what runs, the panes as icons, the context ring and the menu. Anything new belongs in the
+   environment or the menu. */
+.chat-top { background: var(--bg-canvas); }
+.chat-head-main { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.chat-head-main .chat-title-fit { margin-left: -8px; }
 .chat-title { border: 0; border-radius: 6px; font-size: 15px; }
 .chat-title:hover { border: 0; background: var(--bg-hover); }
 .chat-title:focus { background: var(--bg-hover); }
-
-/* Context row: borderless 20px items split by dots within a group and bars between groups; wraps when crowded. */
-.chat-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; margin-left: -4px; color: var(--text-secondary); }
-.ctx-sep { display: inline-flex; align-items: center; height: 20px; color: var(--border-strong); user-select: none; font-size: 12px; }
-/* Between groups (status | workspace and agent | ACP session controls). */
-.ctx-bar { width: 1px; height: 12px; margin: 0 4px; background: var(--border-default); flex: none; }
-.ctx-group { display: inline-flex; align-items: center; gap: 4px; }
-.ctx-item {
-  display: inline-flex; align-items: center; gap: 4px; flex: none; box-sizing: border-box;
-  height: 20px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent;
-  color: var(--text-secondary); font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap;
-}
-button.ctx-item { cursor: pointer; }
-button.ctx-item:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
-button.ctx-item:disabled { cursor: default; opacity: 1; }
-.ctx-item .icon-svg { color: var(--text-muted); flex: none; }
-.ctx-muted { color: var(--text-muted); }
 .ctx-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
+
+.env-trigger, .head-mark {
+  display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 24px; min-width: 0; padding: 0 7px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 400; line-height: 1; white-space: nowrap;
+}
+.env-trigger { flex: 0 1 auto; max-width: 300px; }
+.env-trigger > .icon-svg { flex: none; color: var(--text-muted); }
+.env-trigger > span, .head-mark > span:last-child:not(.ctx-dot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
+.env-trigger:hover, .env-trigger.open { background: var(--bg-hover); color: var(--text-primary); }
+.head-mark { flex: 0 1 auto; max-width: 220px; }
+/* Only a dot: as easy to hit as the others. */
+.head-mark.running { flex: none; justify-content: center; width: 24px; padding: 0; }
+.head-mark:disabled { cursor: default; opacity: 1; }
+.head-mark:hover:not(:disabled) { background: var(--bg-hover); }
+.head-plan { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; color: var(--warn); }
+
+/* ----- the environment ----- */
+.pop.env-pop { width: min(340px, calc(100vw - 24px)); padding: 6px; }
+.env-group + .env-group { margin-top: 5px; padding-top: 5px; background: linear-gradient(var(--border-subtle), var(--border-subtle)) top / calc(100% - 20px) 1px no-repeat; }
+.env-group h3 { margin: 0; padding: 5px 10px 3px; color: var(--text-muted); font-size: 11px; font-weight: 500; line-height: 16px; }
+.env-row { display: flex; align-items: center; gap: 2px; }
+.env-row-main { display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex: 1; min-width: 0; min-height: 32px; padding: 5px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 400; text-align: left; }
+button.env-row-main:hover:not(:disabled) { background: var(--bg-menu-hover); }
+.env-row-main > .icon-svg { flex: none; color: var(--text-muted); }
+.env-row-icon { display: inline-grid; place-items: center; flex: none; width: 16px; opacity: .88; }
+.env-row-text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 18px; }
+.env-row-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-row-sub { color: var(--text-muted); font-size: 11.5px; line-height: 16px; }
+.env-agent.on .env-row-icon { color: var(--ok); opacity: 1; }
+.env-agent:is(.idle, .gone) .env-row-icon { color: var(--text-muted); }
+.env-agent.gone .env-row-text > span:first-child { color: var(--text-muted); }
+.env-stop { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted); }
+.env-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+.env-roots { margin: 0; padding: 0 0 4px; list-style: none; }
+.env-roots li { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 2px 10px 2px 36px; color: var(--text-secondary); font-size: 12px; line-height: 18px; }
+.env-roots .icon-svg { flex: none; color: var(--text-muted); }
+.env-roots li > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-roots li > .mono { flex: 1 1 0; color: var(--text-muted); font-size: 11px; direction: rtl; text-align: right; }
+.env-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; padding: 2px 6px 2px 10px; font-size: 13px; }
+.env-option > span:first-child { flex: 0 1 auto; min-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-option .select-trigger.tool { width: auto; min-width: 0; max-width: 200px; height: 26px; padding: 0 6px; border: 0; background: transparent; box-shadow: none; color: var(--text-secondary); font-size: 12.5px; }
+.env-option .select-trigger.tool:is(:hover:not(:disabled), .open) { background: var(--bg-menu-hover); color: var(--text-primary); }
+.env-pop .ssh-head-badge { display: flex; gap: 10px; min-height: 32px; box-sizing: border-box; padding: 5px 6px 5px 10px; border: 0; border-radius: 0; background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 400; }
+.env-pop .ssh-head-badge > .icon-svg { flex: none; width: 16px; height: 15px; }
+.env-pop .ssh-head-badge > span:nth-of-type(1) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.env-pop .ssh-head-state { font-size: 11.5px; }
+.env-pop .ssh-head-badge button { height: 24px; margin-left: auto; border-radius: 6px; background: var(--bg-hover); }
 
 /* Turn status: running (ok), retrying / needs approval (warn), error / stopped (danger). */
 .ctx-status.running { color: var(--ok); }
 .ctx-status.warn { color: var(--warn); }
 .ctx-status.danger { color: var(--danger); }
-button.ctx-status:hover:not(:disabled) { color: inherit; }
-.ctx-status.running:hover:not(:disabled) { color: var(--ok); }
-.ctx-status.warn:hover:not(:disabled) { color: var(--warn); }
-.ctx-status.danger:hover:not(:disabled) { color: var(--danger); }
 /* The global `button.danger` (a filled red button) must not reach these status buttons: its red
    fill under red text hid the error label. */
 button.ctx-status.danger { background: transparent; border-color: transparent; }
 button.ctx-status.danger:hover:not(:disabled) { background: var(--bg-hover); }
 
-/* ACP agent: the icon carries the connection (ok / muted / muted and struck through). */
-.acp-agent { color: var(--text-primary); }
-.acp-agent.on .icon-svg { color: var(--ok); }
-.acp-agent.idle, .acp-agent.gone { color: var(--text-muted); }
-.acp-agent.gone > span { text-decoration: line-through; }
-.acp-stop-btn { color: var(--text-muted); padding: 0 4px; }
-.acp-stop-btn:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
-
-/* Existing pills restyled as context items. */
-.chat-ctx .chat-branch-pill, .chat-ctx .wt-head-pill {
-  height: 20px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary);
-  font-family: var(--mono); font-size: 12px; font-weight: 400;
+/* Right side. Every control is a tint of the bar and 28px high. */
+.chat-top-right { flex: none; gap: 2px; }
+.chat-pops, .chat-panes { display: inline-flex; align-items: center; gap: 1px; }
+.chat-pops:not(:has(> button)), .chat-panes:empty { display: none; }
+.pane-btn, .chat-pops > :is(.btn, .plan-pill), .chat-top-right .insp-icon, .chat-top-right .ev-ctx-pill, .chat-top-right .ev-advanced {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: none; gap: 3px; min-width: 28px; height: 28px; min-height: 0; padding: 0 6px;
+  border: 0; border-radius: 7px; background: transparent; box-shadow: none; color: var(--text-secondary); font-size: 12px; font-weight: 500;
 }
-.chat-ctx .wt-head-pill > svg { display: none; }
-.chat-ctx .wt-head-pill:hover { filter: none; background: var(--bg-hover); color: var(--text-primary); }
-.chat-ctx .ssh-head-badge {
-  height: 20px; box-sizing: border-box; padding: 0 0 0 4px; border: 0; border-radius: 6px; gap: 5px;
-  background: transparent; color: var(--text-secondary); font-family: var(--mono); font-size: 12px; font-weight: 400;
+.chat-pops > :is(.btn, .plan-pill) { gap: 5px; padding: 0 7px; }
+:is(.pane-btn, .chat-pops > :is(.btn, .plan-pill), .chat-top-right .insp-icon, .chat-top-right .ev-ctx-pill):hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+:is(.pane-btn, .chat-pops > .btn, .chat-top-right .insp-icon, .chat-top-right .ev-ctx-pill).on, .chat-pops > .plan-pill.open { background: var(--bg-active); color: var(--text-primary); }
+.pane-count, .chat-pops .obs-pill-count, .chat-pops .plan-count {
+  min-width: 0; padding: 0; background: transparent; color: inherit; font-family: var(--font); font-size: 11px; font-weight: 500; line-height: 16px; font-variant-numeric: tabular-nums;
 }
-.chat-ctx .ssh-head-badge > .icon-svg { color: var(--text-muted); }
-.chat-ctx .ssh-head-badge button { background: transparent; padding: 0 4px; height: 18px; border-radius: 4px; }
-.chat-ctx .ssh-head-badge button:hover:not(:disabled) { background: var(--bg-hover); }
-/* ACP mode and option selects read as inline text with a chevron. */
-.chat-ctx .select-trigger.tool { box-sizing: border-box; width: auto; min-width: 0; max-width: 180px; height: 20px; padding: 0 4px; gap: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; white-space: nowrap; box-shadow: none; }
-.chat-ctx .select-trigger.tool:hover:not(:disabled), .chat-ctx .select-trigger.tool.open { background: var(--bg-hover); color: var(--text-primary); box-shadow: none; }
-.chat-ctx .select-trigger.tool .select-icon { color: var(--text-muted); }
-.chat-ctx .select-trigger.icon-only .select-value { display: none; }
-.chat-ctx .acp-toggle { height: 20px; padding: 0 6px; border: 0; border-radius: 6px; font-weight: 500; }
-.chat-ctx .acp-toggle.on { background: var(--accent-soft); }
-
-/* Right side: ghost popover buttons, the pane switcher, a divider, Inspect and ···. All 32px, no borders. */
-.chat-top-right { align-self: center; flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; gap: 4px; }
-.chat-pops { display: inline-flex; align-items: center; gap: 2px; }
-.chat-pops:empty, .chat-panes:empty { display: none; }
-.chat-pops > .plan-pill, .chat-pops > .btn {
-  box-sizing: border-box; height: 32px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--radius-lg);
-  background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; transition: background-color .15s ease-out, color .15s ease-out;
+.pane-btn.on .icon-svg { color: var(--accent-text); }
+.chat-top-div { width: 1px; height: 14px; margin: 0 5px; background: var(--border-default); flex: none; }
+.chat-top-left > .mobile-menu-btn { width: 32px; height: 32px; border-radius: var(--radius-lg); }
+@media (pointer: coarse) {
+  :is(.pane-btn, .chat-pops > :is(.btn, .plan-pill), .chat-top-right .insp-icon) { min-width: 36px; height: 36px; }
+  .env-trigger, .head-mark { height: 32px; }
+  .env-row-main, .env-option { min-height: 40px; }
 }
-.chat-pops > .plan-pill:hover:not(:disabled), .chat-pops > .plan-pill.open,
-.chat-pops > .btn:hover:not(:disabled), .chat-pops > .btn.on { background: var(--bg-surface); color: var(--text-primary); }
-.chat-pops .obs-pill-count { background: var(--bg-surface); color: var(--text-secondary); font-family: var(--mono); font-weight: 500; }
-.chat-pops .plan-title { font-weight: 500; color: inherit; }
-.chat-pops .plan-count { font-family: var(--mono); color: var(--text-muted); }
-.chat-pops .plan-current, .chat-pops .plan-pill > .icon-svg:last-child, .chat-pops > .btn > .icon-svg:last-child { display: none; }
-
-.chat-panes {
-  display: inline-flex; align-items: center; gap: 2px; box-sizing: border-box; height: 32px; padding: 2px;
-  border: 0; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
-}
-.chat-panes > .btn {
-  box-sizing: border-box; height: 28px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--radius);
-  background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; transition: background-color .15s ease-out, color .15s ease-out;
-}
-.chat-panes > .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-canvas) 60%, transparent); color: var(--text-primary); }
-.chat-panes > .btn.on, .chat-panes > .btn.on:hover:not(:disabled) {
-  background: var(--bg-canvas); color: var(--text-primary); box-shadow: var(--shadow-xs);
-}
-.chat-panes .obs-pill-count { background: var(--bg-canvas); color: var(--text-secondary); font-family: var(--mono); font-weight: 500; }
-.chat-panes > .btn .icon-svg { color: var(--text-muted); }
-.chat-panes > .btn.on .obs-pill-count { background: var(--accent-soft); color: var(--accent-text); }
-
-.chat-top-div { width: 1px; height: 16px; margin: 0 2px; background: var(--border-subtle); flex: none; }
-.chat-top-right > .btn.ghost { height: 32px; gap: 4px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 12px; font-weight: 500; }
-.chat-top-right > .insp-icon, .chat-top-right .insp-icon, .chat-top-left > .mobile-menu-btn { width: 32px; height: 32px; border-radius: var(--radius-lg); }
 
 /* ===== Phone: one line under the title opens the session sheet ===== */
 .chat-head-summary {
@@ -132,7 +117,7 @@ button.chat-head-summary.danger { background: transparent; border-color: transpa
 @media (max-width: 767px) {
   .conn-banner { padding: 3px 12px; }
   .chat-top { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; min-height: 0; }
-  .chat-head-main { gap: 0; border-radius: var(--radius-lg); }
+  .chat-head-main { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; border-radius: var(--radius-lg); }
   .chat-head-main .chat-title-fit { margin-left: -4px; }
   .chat-head-main .chat-title { padding: 1px 4px; line-height: 1.25; }
   .chat-head-summary { margin-top: 0; padding: 0 4px; height: 16px; }
@@ -168,12 +153,13 @@ button.sheet-row:hover { background: color-mix(in srgb, var(--bg-muted) 50%, tra
 .sheet-row-sub { font-size: 11px; font-weight: 400; color: var(--text-secondary); }
 .sheet-row-ctrls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; flex: 1; }
 .sheet-row-ssh { flex-wrap: wrap; gap: 6px; }
-.sheet-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sheet-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .sheet-tile {
   display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 8px 12px;
   border: 0; border-radius: 12px; background: color-mix(in srgb, var(--bg-surface) 60%, transparent); color: var(--text-primary);
   font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; transition: background-color .15s ease-out;
 }
+.sheet-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .sheet-tile:hover:not(:disabled) { background: var(--bg-surface); }
 .sheet-tile.on { background: var(--accent-soft); color: var(--accent-text); }
 .sheet-tile .obs-pill-count { padding: 0 8px; background: var(--bg-canvas); color: var(--text-secondary); font-family: var(--mono); font-weight: 500; }
@@ -183,33 +169,18 @@ button.sheet-row:hover { background: color-mix(in srgb, var(--bg-muted) 50%, tra
 /* Prevent header overlap when chat-main narrows beside a side pane (Workbench / Canvas / Inspector).
    The query sits on .chat-main so it can restyle .chat-top itself (a container can't query itself). */
 .chat-main { container-type: inline-size; container-name: chat-main; }
-/* Title and context row reach out to the left so their text, not their hover box, meets the edge:
-   the clip starts further left to leave those boxes whole. */
+/* The title reaches out to the left so that its text, not its hover box, meets the edge: the clip
+   starts further left to leave that box whole. */
 .chat-top-left { overflow: hidden; margin-left: -8px; padding-left: 8px; }
-/* Context row stays on one line and scrolls sideways (wheel, trackpad, touch) instead of wrapping
-   item by item and leaving dangling separators; the right edge fades when it overflows. */
-.chat-ctx {
-  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
-}
-.chat-ctx::-webkit-scrollbar { display: none; }
-@container chat-main (max-width: 760px) {
-  .chat-pops > .handoff-head-btn > span,
-  .chat-pops > .fork-head-btn > span,
-  .chat-panes > .btn:has(svg) > span:not(.obs-pill-count),
-  .chat-top-right > .btn.ghost:has(svg) > span { display: none; }
-  .chat-pops > .handoff-head-btn,
-  .chat-pops > .fork-head-btn,
-  .chat-panes > .btn:has(svg),
-  .chat-top-right > .btn.ghost:has(svg) { padding: 0 7px; }
-}
+/* Beside a pane: first the words of the state go, then those of the environment; its button stays. */
 @container chat-main (max-width: 640px) {
   .chat-top { gap: 8px; padding-left: 12px; padding-right: 12px; }
-  /* Narrow: title and actions share the first row; the context row takes the full width below. */
-  .chat-top.two-row { flex-wrap: wrap; row-gap: 2px; }
-  .chat-top.two-row > .chat-top-left,
-  .chat-top.two-row .chat-head-main { display: contents; }
-  .chat-top.two-row .chat-title-fit { flex: 0 1 auto; min-width: 0; margin-right: auto; }
-  .chat-top.two-row .chat-ctx { order: 1; flex: 1 0 100%; margin-left: -4px; }
+  .head-mark { flex: none; justify-content: center; width: 24px; padding: 0; }
+  .head-mark > span:last-child:not(.ctx-dot) { display: none; }
+}
+@container chat-main (max-width: 440px) {
+  .env-trigger { flex: none; padding: 0 5px; }
+  .env-trigger > :not(:first-child) { display: none; }
+  .chat-top-div { margin: 0 2px; }
+  .chat-top-right > .ev-ctx-pill { padding: 0 4px; }
 }

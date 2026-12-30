@@ -1,29 +1,7 @@
 /* Settings — Memory (Refined) */
 .mem-list-pane { display: flex; flex-direction: column; gap: 12px; }
-/* The categories: one line, as wide as the pane or scrolling. Where it goes on, its edge fades. */
-.mem-cats { position: relative; flex: none; overflow-x: auto; border-radius: 10px; scrollbar-width: none; overscroll-behavior-x: contain; }
-.mem-cats::-webkit-scrollbar { display: none; }
-.mem-cats .segmented.full { min-width: max-content; }
-.mem-cats .segmented.full button { flex: 1 0 auto; padding: 3px 10px; }
-.mem-cats .mem-filter-count { margin-left: 0; }
-@property --cats-left { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --cats-right { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@supports (animation-timeline: scroll(self inline)) {
-  .mem-cats {
-    mask-image: linear-gradient(to right, transparent, #000 var(--cats-left), #000 calc(100% - var(--cats-right)), transparent);
-    animation: mem-cats-edges linear both;
-    animation-timeline: scroll(self inline);
-  }
-}
-@keyframes mem-cats-edges {
-  0% { --cats-left: 0px; --cats-right: 28px; }
-  15% { --cats-left: 28px; }
-  85% { --cats-right: 28px; }
-  100% { --cats-left: 28px; --cats-right: 0px; }
-}
-.mem-filter-count { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.mem-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
-.mem-search:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mem-search { display: flex; align-items: center; gap: 8px; height: var(--control-h); padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: var(--control-r); background: var(--field); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
+.mem-search:focus-within { border-color: var(--focus-line); }
 .mem-search input { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
 .mem-search input:focus { outline: none; border: 0; box-shadow: none; }
 
@@ -57,17 +35,9 @@
 .mem-card > p.muted { margin: -6px 0 0; font-size: 12.5px; line-height: 18px; }
 .mem-card-head h3 { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
 .mem-card-head p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 18px; }
-.mem-card input, .mem-card textarea { background: var(--bg-elevated); }
 
 .mem-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 
-.mem-tags-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; padding: 5px 10px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); transition: border-color .15s, box-shadow .15s; }
-.mem-tags-box:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
-.mem-tag { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; font-weight: 500; color: var(--text-primary); line-height: 18px; }
-.mem-tag-rm { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
-.mem-tag-rm:hover { background: var(--bg-hover); color: var(--text-primary); }
-.field .mem-tags-box input { flex: 1 1 72px; min-width: 72px; height: 28px; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
-.field .mem-tags-box input:focus { outline: none; border: 0; box-shadow: none; }
 
 .mem-danger-card { border: 0; border-radius: 16px; background: var(--bg-surface); padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .mem-danger-card h3 { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
@@ -86,8 +56,9 @@
 .mem-source:hover { text-decoration: underline; }
 .mem-switch-card { padding: 12px 20px; }
 .mem-bot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.mem-bot-list li { display: flex; align-items: center; gap: 10px; }
-.mem-bot-name { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; font-size: 13px; color: var(--text-primary); cursor: pointer; }
+.mem-bot-list .checkbox { align-items: center; gap: 10px; color: var(--text-primary); }
+.mem-bot-list .checkbox-box { margin-top: 0; }
+.mem-bot-list .checkbox-label { display: inline-flex; align-items: center; gap: 8px; }
 .mem-warn { margin: 0; font-size: 12.5px; color: var(--warn); }
 .mem-remembered { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 2px 0; padding: 3px 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--bg-surface); font-size: 12px; color: var(--text-secondary); }
 .mem-remembered-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

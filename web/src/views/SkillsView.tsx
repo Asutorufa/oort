@@ -6,9 +6,10 @@ import { Markdown } from "../components/chat/LazyMarkdown";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
-import { onImported } from "../components/share/events";
-import { ImportShareButton, ShareBundleButton } from "../components/share/ShareButtons";
+import { AddMenu } from "../components/settings/AddMenu";
+import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
+import { onImported, openShare } from "../components/share/events";
+import { ShareBundleButton } from "../components/share/ShareButtons";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useResetOn } from "../hooks/useResetOn";
@@ -84,7 +85,9 @@ export function SkillsView({ selected }: { selected: string | null }) {
   const { reload: reloadAll } = all;
   useEffect(() => onImported(reloadAll), [reloadAll]);
 
-  const q = query.trim().toLowerCase();
+  const collapsed = useCollapsedList();
+  // The picker has a search field of its own.
+  const q = collapsed ? "" : query.trim().toLowerCase();
   const shown = (all.data ?? []).filter((k) => !q || `${k.name} ${k.description} ${k.tags.join(" ")}`.toLowerCase().includes(q));
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -125,26 +128,30 @@ export function SkillsView({ selected }: { selected: string | null }) {
 
   const editable = isNew || !!current?.editable;
 
+  const addGroups = [
+    [
+      { id: "new", label: t("skills.newTitle"), onPick: () => navigate("skills", "new") },
+      { id: "import", label: t("share.import.title"), onPick: () => openShare({ type: "import" }) },
+    ],
+  ];
+
   if (all.data?.length === 0 && !isNew)
     return (
       <>
         <HeaderActions
           more={
-            <>
-              <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-                <RefreshIcon size={14} />
-                {t("skills.reload")}
-              </button>
-              <ImportShareButton />
-            </>
+            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+              <RefreshIcon size={14} />
+              {t("skills.reload")}
+            </button>
           }
         >
-          <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
+          <AddMenu label={t("common.add")} groups={addGroups} />
         </HeaderActions>
         <ErrorBar error={all.error} />
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {reload && <div className="reload-note">{t("skills.loaded", { count: reload.file_skills })}{reload.warnings.map((w) => <div key={w} className="warn-text">{w}</div>)}</div>}
-        <EmptyState icon={<SparkIcon size={20} />} title={t("skills.none")} action={{ label: t("skills.create"), onClick: () => navigate("skills", "new") }}>
+        <EmptyState icon={<SparkIcon size={20} />} title={t("skills.none")} menu={<AddMenu plain label={t("common.add")} groups={addGroups} />}>
           {t("skills.intro")} <code>~/.oort/skills/&lt;name&gt;/SKILL.md</code> {t("skills.introAfter")}
         </EmptyState>
         <SkillSuggestToggle />
@@ -153,52 +160,52 @@ export function SkillsView({ selected }: { selected: string | null }) {
     );
 
   return (
-    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
+    <>
       <HeaderActions
         more={
+          <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
+            <RefreshIcon size={14} />
+            {t("skills.reload")}
+          </button>
+        }
+      >
+        <AddMenu label={t("common.add")} groups={addGroups} />
+      </HeaderActions>
+      <SplitView
+        list={
           <>
-            <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
-              <RefreshIcon size={14} />
-              {t("skills.reload")}
-            </button>
-            <ImportShareButton />
+            {!collapsed && <input className="filter" placeholder={t("skills.search")} value={query} onChange={(e) => setQuery(e.target.value)} />}
+            {reload && (
+              <div className="reload-note">
+                {t("skills.loaded", { count: reload.file_skills })}
+                {reload.warnings.map((w) => (
+                  <div key={w} className="warn-text">
+                    {w}
+                  </div>
+                ))}
+              </div>
+            )}
+            <ErrorBar error={all.error} />
+            <MasterList
+              label={t("nav.skills")}
+              selected={selected}
+              onSelect={(id) => navigate("skills", id)}
+              empty={t("skills.none")}
+              items={shown.map((k) => ({
+                id: k.id,
+                icon: k.source.kind !== "db" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />,
+                iconTitle: k.source.kind === "db" ? t("skills.app") : k.source.kind === "mcp" ? `MCP · ${k.source.server}` : "SKILL.md",
+                title: `/${k.name}`,
+                tag: k.source.kind === "db" ? undefined : k.source.kind === "mcp" ? "MCP" : "SKILL.md",
+                sub: k.execution_mode === "subagent" ? `Subagent · ${k.description}` : k.description,
+                keywords: k.tags.join(" "),
+              }))}
+            />
+            <SkillSuggestToggle />
+            <McpSkillsPanel onChanged={() => void all.reload()} />
           </>
         }
       >
-        <AddButton label={t("skills.create")} onClick={() => navigate("skills", "new")} />
-      </HeaderActions>
-      <aside className="pane left">
-        <input className="filter" placeholder={t("skills.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
-        {reload && (
-          <div className="reload-note">
-            {t("skills.loaded", { count: reload.file_skills })}
-            {reload.warnings.map((w) => (
-              <div key={w} className="warn-text">
-                {w}
-              </div>
-            ))}
-          </div>
-        )}
-        <ErrorBar error={all.error} />
-        <ul className="md-list">
-          {shown.map((k) => (
-            <ListItem
-              key={k.id}
-              selected={k.id === selected}
-              onSelect={() => navigate("skills", k.id)}
-              icon={k.source.kind !== "db" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />}
-              iconTitle={k.source.kind === "db" ? t("skills.app") : k.source.kind === "mcp" ? `MCP · ${k.source.server}` : "SKILL.md"}
-              title={`/${k.name}`}
-              sub={k.execution_mode === "subagent" ? `Subagent · ${k.description}` : k.description}
-            />
-          ))}
-          {shown.length === 0 && <li className="md-none">{t("skills.none")}</li>}
-        </ul>
-        <SkillSuggestToggle />
-        <McpSkillsPanel onChanged={() => void all.reload()} />
-      </aside>
-
-      <main data-pane="" className="pane detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form wide">
@@ -328,7 +335,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
         ) : (
           null
         )}
-      </main>
+      </SplitView>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -342,6 +349,6 @@ export function SkillsView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

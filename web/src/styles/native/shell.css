@@ -1,0 +1,148 @@
+/* The Native theme (#325), 1 of 4: the window. Panes meet at 1px lines, every bar at the top is one
+   height, and rows of a list are gray when they are chosen.
+
+   The theme is five parts: colors in theme/tokens.css, fonts and messages in message.css (shared pages
+   contain both), and shell, controls, pages and chat here.
+
+   `:root[data-theme="native"]` is the app in this theme. `[data-theme="native"]` alone is also the chat of
+   a bot that has it as its accent, in an app of another theme: that keeps the shell around it, so nothing
+   about the shell may be under the shorter one. Phones keep their own layout, and touch screens their
+   large targets. */
+
+:root[data-theme="native"] { --bar: 44px; }
+
+/* ===== 1. Panes, edge to edge ===== */
+@media (min-width: 768px) {
+  :root[data-theme="native"] .view-pane { padding: 0; }
+  /* The line belongs to the frame, so it stands still while pages slide past it. */
+  :root[data-theme="native"] .view { border-left: 1px solid var(--border-subtle); }
+  :root[data-theme="native"] :is(.chat-main, .chat-loading, .welcome, .main-view, .mission, .lib-shell, .inspector, .canvas-pane, .wb-pane, .term-drawer) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  /* ChatView animates this margin as an inline style, which only `!important` can overrule. */
+  :root[data-theme="native"] .chat-main { margin-right: 0 !important; }
+
+  /* The panes beside the chat. Their frames no longer have a padding to reach into. */
+  :root[data-theme="native"] :is(.canvas-wrap:not(.maximized), .inspector-wrap) { margin: 0; }
+  :root[data-theme="native"] :is(.canvas-wrap > .canvas-pane, .canvas-wrap > .wb-pane, .inspector-wrap > .inspector) { border-left: 1px solid var(--border-subtle); }
+  :root[data-theme="native"] :is(.canvas-wrap.maximized, .workbench-maximized .canvas-wrap) > :is(.canvas-pane, .wb-pane) { border-left: 0; }
+  :root[data-theme="native"] .wb-pane.wb-mobile { border: 0; }
+  /* On the line between two panes, and seen only when it is wanted. */
+  :root[data-theme="native"] .canvas-resize-handle { left: -8px; }
+  :root[data-theme="native"] :is(.canvas-resize-handle, .term-resize):not(:hover, .dragging)::after { opacity: 0; }
+
+  /* The terminal under the chat: the strip to drag it by is part of the canvas. */
+  :root[data-theme="native"] .term-resize { margin-right: 0; background: var(--bg-canvas); }
+  :root[data-theme="native"] .term-drawer:not(.embedded) { border-top: 1px solid var(--border-subtle); }
+
+  :root[data-theme="native"] .settings-rail { border-right: 1px solid var(--border-subtle); }
+  /* Columns between the sidebar and the canvas lie between the two in tone as well. */
+  :root[data-theme="native"] :is(.lib-nav, .lib-list-pane, .wb-explorer, .wb-git-side) { background: var(--bg-column); }
+}
+/* The inspector was as wide as its frame less the margins. */
+@media (min-width: 768px) and (max-width: 1100px) {
+  :root[data-theme="native"] .inspector { width: min(456px, 52vw); }
+}
+
+/* ===== 2. Sidebar ===== */
+/* "New chat" is a row like the others. */
+:root[data-theme="native"] .new-chat { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-primary); }
+:root[data-theme="native"] :is(.new-chat, .sb-rail-new):hover { background: var(--bg-hover); }
+:root[data-theme="native"] .sb-icon.sb-rail-new { background: transparent; color: var(--text-primary); }
+:root[data-theme="native"] .sb-private { border-color: transparent; }
+:root[data-theme="native"] .sb-private.active { background: var(--bg-selected); color: var(--text-primary); }
+:root[data-theme="native"] :is(.conv:not(.active), .sb-icon, .sb-foot-status):hover { background: var(--bg-hover); }
+:root[data-theme="native"] :is(.sb-icon, .sb-foot-status).active { background: var(--bg-selected); }
+:root[data-theme="native"] :is(.conv, .settings-nav) .nav-highlight { border-radius: 6px; background: var(--bg-selected); }
+:root[data-theme="native"] .conv .nav-highlight::before { display: none; }
+:root[data-theme="native"] :is(.conv, .settings-nav, .settings-nav .icon-svg):is(.active, .active *) { color: var(--text-primary); }
+/* Headings of a list are words, not capitals. */
+:root[data-theme="native"] :is(.conv-group-label, .settings-group, .lib-nav-heading span, .lib-appear-label, .ch-list-head, .shortcuts-cat, .dsk-sig) { letter-spacing: 0; text-transform: none; }
+
+:root[data-theme="native"] :is(.new-chat, .sb-private, .sb-icon, .sb-search, .sb-mission, .ev-nav-item, .conv, .conv-reorder-item, .conv-group-btn, .sb-foot-status, .settings-nav, .settings-back) { border-radius: 6px; }
+
+@media (min-width: 768px) and (pointer: fine) {
+  :root[data-theme="native"] .sb-panel { padding: 0 8px 4px; }
+  :root[data-theme="native"] .sb-rail { padding: 0 0 4px; }
+  :root[data-theme="native"] .sb-top { height: var(--bar); margin-bottom: 2px; }
+  :root[data-theme="native"] .brand { gap: 7px; font-size: 13px; line-height: 20px; }
+  :root[data-theme="native"] :is(.sb-top-actions .nc-rail-btn, .sb-icon.sb-toggle) { width: 28px; height: 28px; }
+  :root[data-theme="native"] :is(.new-chat, .sb-mission, .ev-nav-item, .settings-nav, .settings-back) { height: 28px; padding: 0 8px; font-size: 13px; font-weight: 400; }
+  :root[data-theme="native"] :is(.new-chat, .sb-mission, .settings-nav) .icon-svg { width: 15px; height: 15px; }
+  :root[data-theme="native"] .settings-nav.active { font-weight: 500; }
+  :root[data-theme="native"] .sb-private { width: 28px; height: 28px; }
+  :root[data-theme="native"] .sb-search { height: 28px; }
+  :root[data-theme="native"] .conv { min-height: 28px; padding: 2px 8px; }
+  :root[data-theme="native"] .conv-title { font-size: 13px; }
+  :root[data-theme="native"] .conv-more { width: 22px; height: 22px; }
+  :root[data-theme="native"] :is(.conv-age, .conv-group-count, .new-chat-shortcut) { font-size: 11px; color: var(--text-muted); }
+  :root[data-theme="native"] .conv-section + .conv-section { margin-top: 10px; }
+  :root[data-theme="native"] .conv-group-btn { padding: 2px 8px 3px; }
+  :root[data-theme="native"] .conv-group-label { font-size: 11px; font-weight: 500; }
+  :root[data-theme="native"] .conv-group-proj-name { font-size: 12px; }
+  :root[data-theme="native"] .settings-rail { padding: 8px; }
+  :root[data-theme="native"] .settings-back { margin: 0 0 4px; }
+  :root[data-theme="native"] .settings-group { padding: 0 8px; margin: 12px 0 3px; font-size: 11px; font-weight: 500; }
+  :root[data-theme="native"] .sb-bottom.sb-foot { padding-top: 4px; }
+  :root[data-theme="native"] :is(.sb-foot-status, .sb-icon.sb-foot-btn) { height: 28px; }
+  :root[data-theme="native"] .sb-icon.sb-foot-btn { width: 28px; }
+
+  /* ----- bars: one height across the window, whatever pane they are of ----- */
+  [data-theme="native"] .chat-top { height: var(--bar, 44px); gap: 8px; padding-inline: 14px 10px; }
+  [data-theme="native"] .chat-title { padding-block: 0; font-size: 13px; line-height: 20px; }
+  [data-theme="native"] :is(.inspector-head, .canvas-head, .wb-header) { min-height: var(--bar, 44px); }
+  [data-theme="native"] :is(.canvas-head, .wb-header) { height: var(--bar, 44px); box-sizing: border-box; }
+  [data-theme="native"] :is(.inspector-head, .canvas-head) { height: var(--bar, 44px); }
+  :root[data-theme="native"] :is(.lib-nav-head, .lib-list-top, .lib-stage-bar) { height: var(--bar); }
+  :root[data-theme="native"] :is(.lib-title-inline, .canvas-head-title h3, .canvas-head .canvas-select) { font-size: 13px; letter-spacing: 0; }
+  :root[data-theme="native"] :is(.lib-stage-bar, .canvas-head) .insp-icon { width: 26px; height: 26px; border-radius: 6px; }
+  :root[data-theme="native"] :is(.wb-tab-bar, .wb-diff-bar) { height: 36px; }
+  [data-theme="native"] .wb-mode-tabs :is(.obs-pill-count, .wb-count-pill) { padding: 0 1px; background: transparent; color: var(--text-muted); }
+}
+
+/* ===== 3. Text of the interface ===== */
+/* Monospace is for code. Elsewhere it is a web page's idea of a technical look: names, counts and times
+   are in the font of the system, with figures of one width. `--mono` is what those rules ask for. */
+:root[data-theme="native"] :is(.sidebar, .settings, .mission, .mc-drawer, .chat-top, .dock-wrap, .msg-actions, .pop, .cmdk-dialog, .shortcuts-dialog, .wb-header, .wb-explorer, .wb-git-layout, .term-bar, .ev-pane, .inspector, .insp-panel, .wb-tab-bar, .wb-editor-footer, .msg-live-speed, .canvas-head, .canvas-viewports),
+:root[data-theme="native"] :is(.nc-rail-badge, .code-head) {
+  --mono: var(--font);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="native"] :is(
+  .settings :is(input.mono:not(.ch-input, .ch-box *, .au-box *), textarea.mono, pre, code), .hint-chip, .ssh-cmd, .sbx-copy, .au-endpoint, .au-payload, .wb-diff-lines, .wb-diff-body, .wb-def-preview, .insp-panel pre, .insp-panel code, .mc-tool pre, .mc-tool code
+) { --mono: var(--font-code); }
+
+/* What runs or waits for an answer has a green light. The accent itself is black or white. */
+[data-theme="native"] :is(
+  .pulse, .status-dot, .state-dot, .insp-pulse, .plan-live, .sa-tl-dot, .ch-state-dot, .mc-dot, .thread-waiting-dot, .goal-dot,
+  .has-active .sb-proj-dot, .cmdk-session-dot
+) { --accent: var(--ok); }
+
+/* ===== 4. Cursor and selection ===== */
+/* Controls, but not what is zoomed, dragged or turned off: those cursors say something. */
+:root[data-theme="native"] :is(
+  button, .button, .btn, select, summary, label, input[type="range"],
+  [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="radio"], [role="switch"],
+  .sidebar a, .settings-nav, .menu-item, .cmdk-item, .conv, .pop-row, .slash-menu li, .switch-row, .check,
+  .data-table th, .approvals-tr, .approvals-mcard, .ch-event, .ch-item, .insp-table tbody tr, .lib-item-row,
+  .mc-card, .mc-srow, .mc-toast, .mem-item, .proj-list-item, .term-tab, .wb-commit-card, .wb-commit-file, .wsp-row
+):where(:not(
+  :disabled, .dragging, .conv-grip, .plan-grip, .dock-thumb, .sticker-editor-thumb, .mcard-media, .md-image,
+  .msg-images button, .chat-scene button
+)) { cursor: default; }
+
+/* The chrome is not text: only what is read, or what could be needed elsewhere, can be selected. */
+:root[data-theme="native"] :is(
+  .sidebar, .settings-rail, .settings-head, .setting-title, .dock-bar-box, .menu-pop, .segmented, .modal-head, .cmdk-dialog, .shortcuts-dialog,
+  .mc-head, .mc-zone-head, .mc-standby-title, .lib-nav, .lib-list-top, .lib-stage-bar, .wb-header, .wb-explorer, .term-bar, button, .btn, label
+),
+[data-theme="native"] :is(.chat-top, .dock-bar-box, .segmented, button, .btn),
+[data-theme="native"].menu-pop {
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Safari types nothing into a field that cannot be selected. */
+[data-theme="native"] :is(input, textarea) { -webkit-user-select: text; user-select: text; }

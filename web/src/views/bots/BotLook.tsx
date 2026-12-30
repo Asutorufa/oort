@@ -1,6 +1,6 @@
-import { SceneCards } from "../../components/chat/scene/SceneCards";
+import { SceneSelect } from "../../components/chat/scene/SceneSelect";
 import type { BotScene, ScenePreference } from "../../components/chat/scene/scenes";
-import { AccentCards } from "../../components/common/AccentCards";
+import { AccentSelect } from "../../components/common/AccentSelect";
 import { Switch } from "../../components/ui";
 import { useT } from "../../i18n";
 import type { ThemeName } from "../../theme/ThemeProvider";
@@ -34,12 +34,12 @@ export function BotLook({ value, onChange }: { value: Look; onChange: (v: Look) 
       {chat_scene !== "own" && (
         <div className="ev-field">
           <span>{t("scene.title")}</span>
-          <SceneCards<ScenePreference | null> value={chat_scene} onChange={(scene) => onChange({ ...value, chat_scene: scene })} inherit={t("bots.lookDefault")} />
+          <SceneSelect<ScenePreference | null> value={chat_scene} onChange={(scene) => onChange({ ...value, chat_scene: scene })} inherit={t("bots.lookDefault")} />
         </div>
       )}
       <div className="ev-field">
         <span>{t("settings.accent")}</span>
-        <AccentCards<ThemeName | null> value={value.accent} onChange={(accent) => onChange({ ...value, accent })} inherit={t("bots.lookDefault")} />
+        <AccentSelect<ThemeName | null> value={value.accent} onChange={(accent) => onChange({ ...value, accent })} inherit={t("bots.lookDefault")} />
       </div>
     </section>
   );

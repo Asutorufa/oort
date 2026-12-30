@@ -6,7 +6,6 @@ import {
   type GitStatusResponse,
   type GitWorktreeEntry,
   type WorkbenchRootInfo,
-  remoteRoot,
 } from "../../../api/workspaceWorkbench";
 import { workspaceLsp } from "../../../api/workspaceLsp";
 import { errorText } from "../../../api";
@@ -21,7 +20,7 @@ import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, RefreshIcon, SearchIcon, XIc
 import type { EditorSelectionRange } from "./CodeEditor";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import { clearTabViewState } from "./codeNav";
-import { GitBranchSyncBar, GitPanel } from "./GitPanel";
+import { GitPanel } from "./GitPanel";
 import { WorktreeContextBanner, WorktreeSwitcher } from "./WorktreeSwitcher";
 import { formatSelectionRef } from "./diffUtils";
 import { CtxIcon } from "./treeIcons";
@@ -110,7 +109,6 @@ export function WorkspaceWorkbenchPane({
   const [worktrees, setWorktrees] = useState<GitWorktreeEntry[]>([]);
   const [activeWorktreeId, setActiveWorktreeId] = useState<string | null>(null);
   const [unlockedWorktrees, setUnlockedWorktrees] = useState<Record<string, boolean>>({});
-  const [historyRefRequest, setHistoryRefRequest] = useState<{ ref: string; seq: number } | null>(null);
   const initialTabs = useRef<{ sessionId: string; snap: ReturnType<typeof loadSessionTabs> } | null>(null);
   if (!initialTabs.current || initialTabs.current.sessionId !== sessionId) {
     initialTabs.current = { sessionId, snap: loadSessionTabs(sessionId) };
@@ -483,9 +481,7 @@ export function WorkspaceWorkbenchPane({
 
   const primaryRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
   const branchText = gitStatus?.branch ?? primaryRoot?.branch ?? null;
-  const badgeText = [primaryRoot && remoteRoot(primaryRoot), branchText]
-    .filter(Boolean)
-    .join(" · ");
+
 
   const effectiveTabs = tabs.map((tab) => {
     const locked =
@@ -562,12 +558,17 @@ export function WorkspaceWorkbenchPane({
               <span className="wb-header-title">{t("wb.title")}</span>
             </div>
             <div className="wb-header-right">
-              <WorktreeSwitcher
-                worktrees={worktrees}
-                activeWorktreeId={activeWorktreeId}
-                onSelectWorktree={setActiveWorktreeId}
-              />
-              {branchText && <span className="wb-env-pill wb-env-pill-sq mono">{branchText}</span>}
+              {/* The Git tab has them in its own bar. */}
+              {mobileTab !== "git" && (
+                <>
+                  <WorktreeSwitcher
+                    worktrees={worktrees}
+                    activeWorktreeId={activeWorktreeId}
+                    onSelectWorktree={setActiveWorktreeId}
+                  />
+                  {branchText && <span className="wb-env-pill wb-env-pill-sq mono">{branchText}</span>}
+                </>
+              )}
               <button
                 type="button"
                 className="wb-icon-btn"
@@ -682,32 +683,6 @@ export function WorkspaceWorkbenchPane({
               </LayoutGroup>
             </div>
             <div className="wb-header-right">
-              <WorktreeSwitcher
-                worktrees={worktrees}
-                activeWorktreeId={activeWorktreeId}
-                onSelectWorktree={setActiveWorktreeId}
-              />
-              {mode === "git" && (!gitStatus || gitStatus.is_git_repo) ? (
-                <GitBranchSyncBar
-                  sessionId={sessionId}
-                  activeRoot={activeRoot}
-                  worktreeId={worktreeArg}
-                  worktrees={worktrees}
-                  forceReadOnly={isConcurrentReadOnly}
-                  status={gitStatus}
-                  onSelectWorktree={setActiveWorktreeId}
-                  onViewBranchHistory={(branch) => {
-                    onModeChange("git");
-                    setHistoryRefRequest((prev) => ({ ref: branch, seq: (prev?.seq ?? 0) + 1 }));
-                  }}
-                  onOpenSession={openLinkedSession}
-                  onMutated={() => setLocalRefresh((n) => n + 1)}
-                  onError={setErrMsg}
-                  onToast={toast}
-                />
-              ) : (
-                badgeText && <span className="wb-env-pill mono">{badgeText}</span>
-              )}
               {onToggleMaximize && (
                 <button
                   type="button"
@@ -855,7 +830,6 @@ export function WorkspaceWorkbenchPane({
             forceReadOnly={isConcurrentReadOnly}
             onSelectWorktree={setActiveWorktreeId}
             onOpenSession={openLinkedSession}
-            historyRefRequest={historyRefRequest}
             refreshKey={refreshKey + localRefresh}
             isPhone={isPhone}
             initialFile={gitInitialFile}
@@ -863,6 +837,7 @@ export function WorkspaceWorkbenchPane({
               setGitStatus(st);
               onChangesCountChange?.(count);
             }}
+            onMutated={() => setLocalRefresh((n) => n + 1)}
             onSendReviewComment={(prompt) => {
               if (onSendToAgent) onSendToAgent(prompt);
               else onQuoteToChat(prompt);
@@ -905,6 +880,15 @@ export function WorkspaceWorkbenchPane({
                   exit={{ width: 0, opacity: 0 }}
                   transition={reduced || resizingExplorer ? { duration: 0 } : unfold}
                 >
+                  {worktrees.length > 1 && (
+                    <div className="wb-explorer-wt">
+                      <WorktreeSwitcher
+                        worktrees={worktrees}
+                        activeWorktreeId={activeWorktreeId}
+                        onSelectWorktree={setActiveWorktreeId}
+                      />
+                    </div>
+                  )}
                   <FileExplorerTree
                     sessionId={sessionId}
                     roots={roots}

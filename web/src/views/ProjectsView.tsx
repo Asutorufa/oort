@@ -2,14 +2,15 @@ import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { errorText, presets, projects, PROJECTS_CHANGED, providers } from "../api";
 import type { CreateProjectRootInput, Project, ProjectRoot } from "../api/types";
-import { FolderIcon, PlusIcon, ServerIcon, XIcon } from "../brand/Icons";
+import { FolderIcon, PlusIcon, ServerIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, ItemHighlight, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ItemHighlight, SettingsLoading, SplitView, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
+import { ProjectRootRow } from "../components/settings/ProjectRootRow";
 import { ProjectInstructionsCard } from "../components/settings/ProjectInstructionsCard";
 import { ProjectKnowledgeCard, useProjectDocCount } from "../components/settings/ProjectKnowledgeCard";
-import { Checkbox, SegmentedControl, Select } from "../components/ui";
+import { Checkbox, EntityPicker, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
 import { machineHint, machineLabel, useMachines } from "../hooks/useMachines";
@@ -66,6 +67,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const t = useT();
   const toast = useToast();
   const { isPhone } = useViewport();
+  const collapsed = useCollapsedList();
   const list = useResource(projects.list);
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
@@ -208,18 +210,14 @@ export function ProjectsView({ selected }: { selected: string | null }) {
 
   type AnyRoot = Pick<CreateProjectRootInput, "path" | "read_only" | "ssh_host_id" | "remote_node_id">;
   const rootPath = (r: AnyRoot) => machineUri(placeOfRoot(r), r.path);
-  const locationBadge = (r: AnyRoot) => {
-    const place = placeOfRoot(r);
-    if (!place) return <span className="ssh-badge local">{t("ssh.root.local")}</span>;
-    const m = machineAt(place);
-    return (
-      <span className={`ssh-badge ${r.read_only ? "warn" : ""}`} title={m && machineHint(t, m)}>
-        <ServerIcon size={11} />
-        {m ? machineLabel(t, m) : "?"}
-      </span>
-    );
-  };
   const shownRoots: AnyRoot[] = current ? current.roots : draftRoots;
+  /** Said only of a remote root, or where both kinds are in the list. */
+  const rootLocation = (r: AnyRoot) => {
+    const place = placeOfRoot(r);
+    if (!place) return shownRoots.some(placeOfRoot) ? { label: t("ssh.root.local") } : undefined;
+    const m = machineAt(place);
+    return { label: m ? machineLabel(t, m) : "?", hint: m && machineHint(t, m), remote: true };
+  };
 
   const handleAddRoot = async () => {
     const alias = newAlias.trim();
@@ -365,24 +363,27 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const projectsList = list.data ?? [];
 
   const detailContent = (current || isNew) && (
-    <div data-pane="" className="proj-detail">
+    <div className="proj-detail">
       <ErrorBar error={error ?? list.error} onDismiss={() => setError(null)} />
 
-      {current && (
-        <SegmentedControl<ProjectTab>
-          className="proj-tabs"
-          size="sm"
-          full={isPhone}
-          value={tab}
-          ariaLabel={current.name}
-          onChange={(next) => next !== tab && showTab(next)}
-          options={[
-            { value: "roots", label: t("projects.tabRoots", { count: shownRoots.length }) },
-            { value: "knowledge", label: docCount == null ? t("knowledge.title") : t("projects.tabKnowledge", { count: docCount }) },
-            { value: "instructions", label: t("projects.tabInstructions") },
-          ]}
-        />
-      )}
+      <div className="proj-head">
+        <h2 title={current?.name}>{current ? current.name : t("projects.new")}</h2>
+        {current && (
+          <SegmentedControl<ProjectTab>
+            className="proj-tabs"
+            size="sm"
+            full={isPhone}
+            value={tab}
+            ariaLabel={current.name}
+            onChange={(next) => next !== tab && showTab(next)}
+            options={[
+              { value: "roots", label: t("projects.tabRoots", { count: shownRoots.length }) },
+              { value: "knowledge", label: docCount == null ? t("knowledge.title") : t("projects.tabKnowledge", { count: docCount }) },
+              { value: "instructions", label: t("projects.tabInstructions") },
+            ]}
+          />
+        )}
+      </div>
 
       <div ref={tabRef} className="proj-tab">
         {/* Knowledge base (#109) */}
@@ -504,7 +505,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                           setNewPath("");
                           pickHost(v);
                         }}
-                        options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), description: machineHint(t, m) }))}
+                        options={machines.map((m) => ({ value: m.place, label: machineLabel(t, m), tag: machineHint(t, m) }))}
                       />
                     )}
                   </Field>
@@ -579,147 +580,41 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                 <div className="muted">{t("projects.noRoots")}</div>
               ) : (
                 current.roots.map((root, idx) => (
-                  <div key={root.id} className={`proj-root-row ${root.is_primary ? "is-primary" : ""}`}>
-                    <div className="proj-root-left">
-                      {!isPhone && current.roots.length > 1 && (
-                        <div className="proj-root-reorder">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            aria-label={t("projects.moveUp")}
-                            title={t("projects.moveUp")}
-                            onClick={() => void moveRoot(idx, -1)}
-                          >
-                            ▲
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === current.roots.length - 1}
-                            aria-label={t("projects.moveDown")}
-                            title={t("projects.moveDown")}
-                            onClick={() => void moveRoot(idx, 1)}
-                          >
-                            ▼
-                          </button>
-                        </div>
-                      )}
-                      <span className="proj-root-alias-chip">{root.alias}</span>
-                      <span className="proj-root-path-text" title={rootPath(root)}>
-                        {rootPath(root)}
-                      </span>
-                    </div>
-                    <div className="proj-root-actions">
-                      {locationBadge(root)}
-                      {root.is_primary ? (
-                        <span className="proj-badge primary">
-                          {isPhone ? t("projects.rootPrimary") : t("projects.rootPrimaryCwd")}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="proj-root-link-btn"
-                          onClick={() => void setPrimaryRoot(root)}
-                        >
-                          {t("projects.setPrimary")}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className={`proj-badge ${root.read_only ? "ro" : "rw"}`}
-                        onClick={() => void toggleReadOnlyRoot(root)}
-                        title={root.read_only ? t("projects.rootReadOnly") : t("projects.rootReadWrite")}
-                      >
-                        {root.read_only
-                          ? t("projects.rootReadOnly")
-                          : isPhone
-                            ? t("projects.rootRwShort").toUpperCase()
-                            : t("projects.rootReadWrite")}
-                      </button>
-                      {!placeOfRoot(root) && (() => {
-                        const instOn =
-                          root.instructions_enabled ??
-                          (!root.read_only || Boolean(current.load_from_read_only_roots));
-                        return (
-                          <button
-                            type="button"
-                            className={`proj-badge ${instOn ? "ok" : "ro"}`}
-                            onClick={() => void toggleRootInstructions(root)}
-                            title={instOn ? t("projects.rootInstructionsOn") : t("projects.rootInstructionsOff")}
-                          >
-                            {instOn ? t("projects.rootInstructionsOn") : t("projects.rootInstructionsOff")}
-                          </button>
-                        );
-                      })()}
-                      <button
-                        type="button"
-                        className="proj-root-link-btn danger"
-                        aria-label={t("projects.removeRoot")}
-                        title={t("projects.removeRoot")}
-                        onClick={() => void removeRoot(root)}
-                      >
-                        <XIcon size={13} />
-                      </button>
-                    </div>
-                  </div>
+                  <ProjectRootRow
+                    key={root.id}
+                    root={root}
+                    path={rootPath(root)}
+                    location={rootLocation(root)}
+                    instructions={placeOfRoot(root) ? undefined : (root.instructions_enabled ?? (!root.read_only || Boolean(current.load_from_read_only_roots)))}
+                    onMove={!isPhone && current.roots.length > 1 ? (by) => void moveRoot(idx, by) : undefined}
+                    first={idx === 0}
+                    last={idx === current.roots.length - 1}
+                    onPrimary={() => void setPrimaryRoot(root)}
+                    onReadOnly={() => void toggleReadOnlyRoot(root)}
+                    onInstructions={() => void toggleRootInstructions(root)}
+                    onRemove={() => void removeRoot(root)}
+                  />
                 ))
               )
             ) : draftRoots.length === 0 ? (
               <div className="muted">{t("projects.noRoots")}</div>
             ) : (
               draftRoots.map((root, idx) => (
-                <div key={`${root.alias}-${idx}`} className={`proj-root-row ${root.is_primary ? "is-primary" : ""}`}>
-                  <div className="proj-root-left">
-                    <span className="proj-root-alias-chip">{root.alias}</span>
-                    <span className="proj-root-path-text" title={rootPath(root)}>
-                      {rootPath(root)}
-                    </span>
-                  </div>
-                  <div className="proj-root-actions">
-                    {locationBadge(root)}
-                    {root.is_primary ? (
-                      <span className="proj-badge primary">{t("projects.rootPrimaryCwd")}</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="proj-root-link-btn"
-                        onClick={() =>
-                          setDraftRoots((prev) =>
-                            prev.map((r, i) => ({ ...r, is_primary: i === idx })),
-                          )
-                        }
-                      >
-                        {t("projects.setPrimary")}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={`proj-badge ${root.read_only ? "ro" : "rw"}`}
-                      onClick={() =>
-                        setDraftRoots((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, read_only: !r.read_only } : r)),
-                        )
-                      }
-                    >
-                      {root.read_only ? t("projects.rootReadOnly") : t("projects.rootReadWrite")}
-                    </button>
-                    <button
-                      type="button"
-                      className="proj-root-link-btn danger"
-                      aria-label={t("projects.removeRoot")}
-                      onClick={() =>
-                        setDraftRoots((prev) => {
-                          const next = prev.filter((_, i) => i !== idx);
-                          if (next.length > 0 && !next.some((r) => r.is_primary)) {
-                            next[0] = { ...next[0], is_primary: true };
-                          }
-                          return next;
-                        })
-                      }
-                    >
-                      <XIcon size={13} />
-                    </button>
-                  </div>
-                </div>
+                <ProjectRootRow
+                  key={`${root.alias}-${idx}`}
+                  root={root}
+                  path={rootPath(root)}
+                  location={rootLocation(root)}
+                  onPrimary={() => setDraftRoots((prev) => prev.map((r, i) => ({ ...r, is_primary: i === idx })))}
+                  onReadOnly={() => setDraftRoots((prev) => prev.map((r, i) => (i === idx ? { ...r, read_only: !r.read_only } : r)))}
+                  onRemove={() =>
+                    setDraftRoots((prev) => {
+                      const next = prev.filter((_, i) => i !== idx);
+                      if (next.length > 0 && !next.some((r) => r.is_primary)) next[0] = { ...next[0], is_primary: true };
+                      return next;
+                    })
+                  }
+                />
               ))
             )}
           </div>
@@ -780,6 +675,8 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     </div>
   );
 
+  const projectMeta = (p: Project) => [t("projects.rootCount", { count: p.roots.length }), presetName(p.default_preset_id) ?? t("projects.defaultProviderNone")].join(" · ");
+
   return (
     <>
       <HeaderActions>
@@ -789,57 +686,42 @@ export function ProjectsView({ selected }: { selected: string | null }) {
         />
       </HeaderActions>
 
-      {isPhone ? (
-        <>
-          <div className="proj-mobile-pills">
-            {projectsList.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`proj-mobile-pill ${current?.id === p.id ? "active" : ""}`}
-                aria-current={current?.id === p.id || undefined}
-                onClick={() => navigate("projects", p.id)}
-              >
-                {current?.id === p.id && <ItemHighlight />}
-                {p.name} ({p.roots.length})
-              </button>
-            ))}
-          </div>
-          {detailContent}
-        </>
-      ) : projectsList.length === 0 ? (
-        <div className="proj-layout single">{detailContent}</div>
-      ) : (
-        <div className="proj-layout">
-          <aside className="proj-list">
-            {projectsList.map((p) => {
-              const pName = presetName(p.default_preset_id);
-              const meta = [
-                t("projects.rootCount", { count: p.roots.length }),
-                pName ?? t("projects.defaultProviderNone"),
-              ].join(" · ");
-              const active = current?.id === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`proj-list-item ${active ? "active" : ""}`}
-                  aria-current={active || undefined}
-                  onClick={() => navigate("projects", p.id)}
-                >
-                  {active && <ItemHighlight />}
-                  <div className="min-w-0">
-                    <div className="proj-list-item-name">{p.name}</div>
-                    <div className="proj-list-item-meta">{meta}</div>
-                  </div>
-                  {active && <span className="welcome-proj-dot" />}
-                </button>
-              );
-            })}
-          </aside>
-          {detailContent}
-        </div>
-      )}
+      <SplitView
+        list={
+          collapsed || projectsList.length === 0 ? (
+            projectsList.length > 0 && (
+              <EntityPicker
+                label={t("nav.projects")}
+                value={current?.id}
+                placeholder={selected === "new" ? t("picker.newItem") : undefined}
+                onPick={(id) => navigate("projects", id)}
+                items={projectsList.map((p) => ({ value: p.id, label: p.name, tag: t("projects.rootCount", { count: p.roots.length }), keywords: p.roots.map((r) => r.path).join(" ") }))}
+              />
+            )
+          ) : (
+            <nav className="proj-list" aria-label={t("nav.projects")}>
+              {projectsList.map((p) => {
+                const active = current?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`proj-list-item ${active ? "active" : ""}`}
+                    aria-current={active || undefined}
+                    onClick={() => navigate("projects", p.id)}
+                  >
+                    {active && <ItemHighlight />}
+                    <span className="proj-list-item-name">{p.name}</span>
+                    <span className="proj-list-item-meta">{projectMeta(p)}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )
+        }
+      >
+        {detailContent}
+      </SplitView>
 
       <AnimatePresence>
         {confirmDelete && current && (

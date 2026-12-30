@@ -66,10 +66,10 @@ fn theme_head_snippet(mode: &str) -> String {
     let dark = mode == "dark";
     let (bg, surface, text, text_muted, border, accent) = if dark {
         (
-            "#141416",
-            "#1A1A1D",
-            "#F4F4F5",
-            "#7A7A82",
+            "#161616",
+            "#1C1C1C",
+            "#F4F4F3",
+            "#7E7E7B",
             "rgba(255,255,255,0.12)",
             "#5FA987",
         )

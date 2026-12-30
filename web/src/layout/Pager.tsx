@@ -13,14 +13,22 @@ export function useSlide(current: number, covered = false): Slide {
 
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/** How long a page that stands still takes to fade over another. */
+const FADE_MS = 130;
+/** What is under it stays a little longer: the first frames of a new page can be late. */
+const UNDER_MS = 260;
+
 /** Slides an element to `to` (percent of its height) whenever that changes; it is mounted at `from`. */
-function useGlide(ref: RefObject<HTMLElement | null>, from: number, to: number, instant: boolean, onRest?: () => void) {
+function useGlide(ref: RefObject<HTMLElement | null>, from: number, to: number, instant: boolean, onRest?: () => void, after = 0) {
   const glider = useRef<Glider | null>(null);
   // Layout effect: pages that move together start in the same commit, so in the same frame.
   useLayoutEffect(() => {
     if (!ref.current) return;
-    glider.current ??= new Glider(ref.current, from);
-    glider.current.go(to, instant || document.hidden || reduced(), onRest);
+    const own = (glider.current ??= new Glider(ref.current, from));
+    const still = document.hidden || reduced();
+    if (after === 0 || still) return own.go(to, instant || still, onRest);
+    const wait = window.setTimeout(() => own.go(to, instant, onRest), after);
+    return () => window.clearTimeout(wait);
   }, [to, instant, onRest]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(
     () => () => {
@@ -33,15 +41,35 @@ function useGlide(ref: RefObject<HTMLElement | null>, from: number, to: number, 
 
 /**
  * For what stays mounted while it is out of the frame (the chat, the shell): slides it out to the
- * top. Returns whether it got there; that ends in the very render that brings it back.
+ * top. Returns whether it got there; that ends in the very render that brings it back. `under`: what
+ * covers it fades in over it (`SlidingPage` with `fade`), so it stays until that is done.
  */
-export function useAway(ref: RefObject<HTMLElement | null>, away: boolean, instant = false): boolean {
+export function useAway(ref: RefObject<HTMLElement | null>, away: boolean, instant = false, under = false): boolean {
   const [arrived, setArrived] = useState(away);
   if (arrived && !away) setArrived(false);
   const to = away ? -100 : 0;
   const onRest = useCallback(() => setArrived(away), [away]);
-  useGlide(ref, to, to, instant, onRest);
+  useGlide(ref, to, to, instant || under, onRest, under && away ? UNDER_MS : 0);
   return away && arrived;
+}
+
+/** Fades an element in, or out before `leave`, if `on`. */
+function useFade(ref: RefObject<HTMLElement | null>, on: boolean, present: boolean, atRest: boolean, leave?: () => void) {
+  const first = useRef(atRest);
+  useLayoutEffect(() => {
+    const skip = first.current;
+    first.current = false;
+    if (!on || !ref.current || skip) return;
+    const time = document.hidden || reduced() ? 0 : FADE_MS;
+    const run = ref.current.animate({ opacity: present ? [0, 1] : [1, 0] }, { duration: time, easing: "ease-out", fill: present ? "none" : "forwards" });
+    // By the clock, since the end of an animation is not told in a tab that is put away; and never at
+    // once, since `AnimatePresence` does not listen yet.
+    const done = present ? 0 : window.setTimeout(() => leave?.(), time);
+    return () => {
+      window.clearTimeout(done);
+      run.cancel();
+    };
+  }, [present]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 const PagePresent = createContext(true);
@@ -52,15 +80,18 @@ export const usePagePresent = () => useContext(PagePresent);
  * A page directly in an `AnimatePresence`: comes in from `from` and leaves to `to` (percent of its
  * height). What is in it does not hear of that from `motion`, which would render and measure every
  * `layout` element of the page just when it starts to leave; who needs to know asks `usePagePresent`.
+ * With `fade` it does not move, but appears and goes in its place.
  */
-export function SlidingPage({ from, to, instant = false, ref: given, children, ...props }: { from: number; to: number; instant?: boolean; ref?: RefObject<HTMLDivElement | null> } & Omit<ComponentProps<"div">, "ref">) {
+export function SlidingPage({ from, to, instant = false, fade = false, ref: given, children, ...props }: { from: number; to: number; instant?: boolean; fade?: boolean; ref?: RefObject<HTMLDivElement | null> } & Omit<ComponentProps<"div">, "ref">) {
   const own = useRef<HTMLDivElement>(null);
   const ref = given ?? own;
   const outer = useContext(PresenceContext);
   const [present, leave] = usePresence();
   // Only whether this was there from the start: then nothing in it animates in.
   const [inner] = useState(() => ({ id: "page", isPresent: true, initial: outer?.initial, register: () => () => undefined }));
-  useGlide(ref, outer?.initial === false ? 0 : from, present ? 0 : to, instant, leave ?? undefined);
+  const atRest = outer?.initial === false;
+  useGlide(ref, atRest || fade ? 0 : from, present || fade ? 0 : to, instant, fade ? undefined : (leave ?? undefined));
+  useFade(ref, fade, present, atRest, leave ?? undefined);
   return (
     <div ref={ref} inert={!present} {...props}>
       <PresenceContext.Provider value={inner}>
