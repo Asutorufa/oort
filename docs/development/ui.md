@@ -74,7 +74,7 @@ Projects, Models, Presets, Tools & MCP, Skills and every other settings page wit
 
 ## The Native theme (#325)
 
-Accent themes change colors; `native` also changes the layout, in CSS only. It should read as a desktop app: panes meet edge to edge at 1px lines, every bar is 44px high, controls use the system's fonts, the arrow cursor and no text selection.
+Accent themes change colors; `native` also changes the layout, in CSS only. It should read as a desktop app: panes meet edge to edge at 1px lines, every bar is 44px high (the header of a chat that also names its project has two rows and is 52px), controls use the system's fonts, the arrow cursor and no text selection.
 
 - **Planes, not cards.** Three planes stand behind the text: the shell (sidebar), the columns beside a page, and the canvas. Groups on settings pages without a list and widgets share one fill, `--bg-surface`, without a frame, and nothing inside a group gets another box.
 - **Black and white.** `--accent` marks what is on or acts: primary buttons, switches, checkboxes, progress. It is black in light and white in dark mode. A selected row is gray. Color only tells a state, such as the green (`--ok`) of something that runs. The one other color is the system blue of the focus (`--focus-line` of fields, `--ring` around buttons). Colors are in `theme/tokens.css` and are the same with every "Shell & surface" tone. A bot with another accent keeps its accent, on the planes of this theme.
