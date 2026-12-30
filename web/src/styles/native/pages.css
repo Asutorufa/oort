@@ -65,10 +65,6 @@
   :root[data-theme="native"] .setting-row { padding: 13px 0; }
   :root[data-theme="native"] .setting-title { font-size: 13px; font-weight: 500; }
   :root[data-theme="native"] .setting-hint { font-size: 12px; color: var(--text-muted); }
-  /* Swatches to pick from: the name is enough, and the one in use lies on gray. */
-  :root[data-theme="native"] .accent-card { height: 28px; padding: 0 10px 0 8px; border: 1px solid transparent; background: transparent; box-shadow: none; }
-  :root[data-theme="native"] .accent-card:hover:not(:disabled) { background: var(--bg-hover); }
-  :root[data-theme="native"] .accent-card:is(.on, .active, .selected, [aria-checked="true"], [aria-pressed="true"]) { background: var(--bg-selected); }
 
   /* ===== 3. Mission Control ===== */
   :root[data-theme="native"] .mc-head { gap: 0; padding: 0 16px; }

@@ -1,5 +1,5 @@
 import { setScenePreference, useScenePreference } from "../../components/chat/scene/preference";
-import { SceneCards } from "../../components/chat/scene/SceneCards";
+import { SceneSelect } from "../../components/chat/scene/SceneSelect";
 import { useI18n } from "../../i18n";
 import { Row } from "./Row";
 
@@ -8,7 +8,7 @@ export function ChatSceneRow() {
   const { t } = useI18n();
   return (
     <Row title={t("scene.title")} hint={t("scene.desc")}>
-      <SceneCards value={useScenePreference()} onChange={setScenePreference} />
+      <SceneSelect value={useScenePreference()} onChange={setScenePreference} />
     </Row>
   );
 }

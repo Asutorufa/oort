@@ -42,7 +42,7 @@
 /* No stronger than the plain rules for these elements: many buttons are round, or parts of a strip. */
 :where([data-theme="native"]) :is(button, input, textarea, select) { border-radius: 6px; }
 [data-theme="native"] :is(.btn, .button):where(:not(.send, [class*="pill"], [class*="chip"])) { border-radius: 6px; }
-[data-theme="native"] :is(.select-trigger, .head-action, .accent-card, .modal-close) { border-radius: 6px; }
+[data-theme="native"] :is(.select-trigger, .head-action, .modal-close) { border-radius: 6px; }
 [data-theme="native"] .settings :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: 6px; }
 
 /* ===== focus ===== */
