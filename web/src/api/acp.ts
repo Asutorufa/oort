@@ -36,6 +36,8 @@ export type AcpTransport =
       cwd_override?: string | null;
     }
   | { type: "ssh"; ssh_host_id: string; command: string; args: string[]; env: Record<string, string>; cwd_override?: string | null }
+  /** Runs on a remote node (#322), over the node's own connection. */
+  | { type: "node"; remote_node_id: string; command: string; args: string[]; env: Record<string, string>; cwd_override?: string | null }
   | { type: "http" | "ws"; url: string; headers: Record<string, string>; tls_insecure_skip_verify?: boolean };
 
 export type AcpTransportType = AcpTransport["type"];
@@ -344,7 +346,8 @@ export function transportLabel(t: AcpTransport): string {
       return `stdio · ${cmd || "—"}`;
     }
     case "ssh":
-      return `ssh · ${t.command || "—"}`;
+    case "node":
+      return `${t.type} · ${t.command || "—"}`;
     default:
       return `${t.type} · ${t.url.replace(/^\w+:\/\//, "")}`;
   }

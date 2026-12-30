@@ -61,6 +61,7 @@ import type {
 
 export { ApiError, errorText } from "./client";
 export { projects, PROJECTS_CHANGED } from "./projects";
+export { nodes, NODES_CHANGED } from "./nodes";
 export { ssh, SSH_HOSTS_CHANGED } from "./ssh";
 import type { GoalAction } from "./acp";
 

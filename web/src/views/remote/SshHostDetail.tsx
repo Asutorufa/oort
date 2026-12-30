@@ -1,19 +1,18 @@
 import { AnimatePresence } from "motion/react";
-import { useCallback, useEffect, useState } from "react";
-import { errorText } from "../api";
-import { ssh, sshAddress, type SshConfigHost, type SshHost, type SshHostInput, type SshProbeReport, type StrictHostKey } from "../api/ssh";
-import { AlertIcon, CheckIcon, CopyIcon, KeyIcon, RefreshIcon, ServerIcon, Spinner } from "../brand/Icons";
-import { ConfirmModal, ErrorBar, Modal } from "../components/common";
-import { useToast } from "../components/common/Toast";
-import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
-import { SegmentedControl } from "../components/ui";
-import { navigate } from "../hooks/useHashRoute";
-import { useResource } from "../hooks/useResource";
-import { useResetOn } from "../hooks/useResetOn";
-import { useT, type Key } from "../i18n";
+import { useState } from "react";
+import { errorText } from "../../api";
+import { ssh, sshAddress, type SshConfigHost, type SshHost, type SshHostInput, type SshProbeReport, type StrictHostKey } from "../../api/ssh";
+import { AlertIcon, KeyIcon, RefreshIcon, ServerIcon, Spinner } from "../../brand/Icons";
+import { ConfirmModal, ErrorBar } from "../../components/common";
+import { useToast } from "../../components/common/Toast";
+import { Field } from "../../components/forms";
+import { SegmentedControl } from "../../components/ui";
+import { navigate } from "../../hooks/useHashRoute";
+import { useResetOn } from "../../hooks/useResetOn";
+import { useT, type Key } from "../../i18n";
+import { CopyCommand } from "./CopyCommand";
 
-interface Form {
+export interface SshForm {
   name: string;
   host: string;
   username: string;
@@ -24,7 +23,7 @@ interface Form {
   strict_host_key: StrictHostKey;
 }
 
-const blank: Form = {
+const blank: SshForm = {
   name: "",
   host: "",
   username: "",
@@ -35,7 +34,7 @@ const blank: Form = {
   strict_host_key: "yes",
 };
 
-const toForm = (h: SshHost): Form => ({
+const toForm = (h: SshHost): SshForm => ({
   name: h.name,
   host: h.host,
   username: h.username ?? "",
@@ -46,7 +45,7 @@ const toForm = (h: SshHost): Form => ({
   strict_host_key: h.strict_host_key,
 });
 
-const fromConfig = (c: SshConfigHost): Form => ({
+export const fromConfig = (c: SshConfigHost): SshForm => ({
   ...blank,
   name: c.alias,
   // The alias keeps every other `~/.ssh/config` option (certificates, agents, …) in effect.
@@ -56,7 +55,7 @@ const fromConfig = (c: SshConfigHost): Form => ({
   proxy_jump: c.proxy_jump ?? "",
 });
 
-function toInput(f: Form): SshHostInput {
+function toInput(f: SshForm): SshHostInput {
   const port = Number.parseInt(f.port, 10);
   return {
     name: f.name.trim(),
@@ -70,39 +69,16 @@ function toInput(f: Form): SshHostInput {
   };
 }
 
-type Probe = { state: "running" } | { state: "done"; report: SshProbeReport } | { state: "failed"; error: string };
+export type Probe = { state: "running" } | { state: "done"; report: SshProbeReport } | { state: "failed"; error: string };
 
 /** The status dot of a host: green when the last probe worked, red when it failed. */
-function probeTone(p: Probe | undefined): "ok" | "error" | "pending" | "idle" {
+export function probeTone(p: Probe | undefined): "ok" | "error" | "pending" | "idle" {
   if (!p) return "idle";
   if (p.state === "running") return "pending";
   return p.state === "done" && p.report.ok ? "ok" : "error";
 }
 
 const ms = (n: number | undefined) => (n == null ? "—" : `${n} ms`);
-
-function CopyCommand({ command }: { command: string }) {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="ssh-cmd">
-      <code className="mono">{command}</code>
-      <button
-        type="button"
-        className="btn small"
-        onClick={() =>
-          void navigator.clipboard?.writeText(command).then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
-          })
-        }
-      >
-        {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-        {t(copied ? "ssh.copied" : "ssh.copy")}
-      </button>
-    </div>
-  );
-}
 
 /** The connection probe: three tiles when it works, a diagnosis panel when it does not. */
 function ProbeCard({ probe, strict, onRun }: { probe: Probe | undefined; strict: StrictHostKey; onRun: () => void }) {
@@ -240,98 +216,43 @@ function ProbeCard({ probe, strict, onRun }: { probe: Probe | undefined; strict:
   );
 }
 
-function ImportModal({ existing, onPick, onClose }: { existing: SshHost[]; onPick: (c: SshConfigHost) => void; onClose: () => void }) {
-  const t = useT();
-  const list = useResource(ssh.configHosts);
-  const taken = new Set(existing.map((h) => h.host));
-  return (
-    <Modal title={t("ssh.import.title")} subtitle={t("ssh.import.desc")} onClose={onClose}>
-      <ErrorBar error={list.error} />
-      {list.loading && !list.data && <div className="ssh-muted">{t("common.loading")}</div>}
-      {list.data?.length === 0 && <div className="ssh-muted">{t("ssh.import.none")}</div>}
-      <ul className="ssh-import-list">
-        {(list.data ?? []).map((c) => {
-          const added = taken.has(c.alias);
-          return (
-            <li key={c.alias}>
-              <button type="button" className="ssh-import-item" disabled={added} onClick={() => onPick(c)}>
-                <ServerIcon size={15} />
-                <span className="ssh-import-text">
-                  <span className="ssh-import-name">{c.alias}</span>
-                  <span className="ssh-import-sub mono">
-                    {[sshAddress({ host: c.hostname ?? c.alias, username: c.user, port: c.port }), c.proxy_jump && `via ${c.proxy_jump}`]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </span>
-                {added && <span className="ssh-muted">{t("ssh.import.added")}</span>}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </Modal>
-  );
-}
-
-export function SshHostsView({ selected }: { selected: string | null }) {
+/** One SSH host's probe and settings; `host` is `null` for a new one, which starts from `prefill`. */
+export function SshHostDetail({
+  host: current,
+  prefill,
+  probe,
+  onProbe,
+  onSaved,
+  onRemoved,
+}: {
+  host: SshHost | null;
+  prefill: SshForm | null;
+  probe: Probe | undefined;
+  onProbe: (run: () => Promise<SshProbeReport>) => void;
+  onSaved: (created: SshHost | null) => Promise<void>;
+  onRemoved: () => Promise<void>;
+}) {
   const t = useT();
   const toast = useToast();
-  const list = useResource(ssh.list);
-  const isNew = selected === "new";
-  const current = isNew ? null : (list.data?.find((h) => h.id === selected) ?? null);
-  const [form, setForm] = useState<Form>(blank);
-  const [prefill, setPrefill] = useState<Form | null>(null);
+  const [form, setForm] = useState<SshForm>(() => (current ? toForm(current) : (prefill ?? blank)));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [importing, setImporting] = useState(false);
-  /** Last probe per host id ("new" for the unsaved draft). */
-  const [probes, setProbes] = useState<Record<string, Probe>>({});
 
-  useAutoSelect("ssh", list.data, selected);
-
-  useResetOn([current?.id, current?.updated_at, isNew, prefill], () => {
+  useResetOn([current?.id, current?.updated_at, prefill], () => {
     setForm(current ? toForm(current) : (prefill ?? blank));
     setError(null);
   });
 
-  const runProbe = useCallback(async (key: string, run: () => Promise<SshProbeReport>) => {
-    setProbes((p) => ({ ...p, [key]: { state: "running" } }));
-    try {
-      const report = await run();
-      setProbes((p) => ({ ...p, [key]: { state: "done", report } }));
-    } catch (e) {
-      setProbes((p) => ({ ...p, [key]: { state: "failed", error: errorText(e) } }));
-    }
-  }, []);
-
-  // Probe a saved host the first time it is opened (and again after its settings change).
-  const probeKey = current ? `${current.id}@${current.updated_at}` : null;
-  const [probed, setProbed] = useState<Set<string>>(() => new Set());
-  useEffect(() => {
-    if (!current || !probeKey || probed.has(probeKey)) return;
-    setProbed((s) => new Set(s).add(probeKey));
-    void runProbe(current.id, () => ssh.test(current.id));
-  }, [probeKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const set = <K extends keyof SshForm>(k: K, v: SshForm[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      if (current) {
-        await ssh.update(current.id, toInput(form));
-        await list.reload();
-        toast(t("ssh.saved"));
-      } else {
-        const created = await ssh.create(toInput(form));
-        setPrefill(null);
-        await list.reload();
-        toast(t("ssh.created"));
-        navigate("ssh", created.id);
-      }
+      const saved = current ? await ssh.update(current.id, toInput(form)) : await ssh.create(toInput(form));
+      await onSaved(current ? null : saved);
+      toast(t(current ? "ssh.saved" : "ssh.created"));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -344,190 +265,104 @@ export function SshHostsView({ selected }: { selected: string | null }) {
     if (!current) return;
     try {
       await ssh.remove(current.id);
-      await list.reload();
-      navigate("ssh");
+      await onRemoved();
     } catch (e) {
       setError(errorText(e));
     }
   };
 
-  const startNew = (from: Form | null) => {
-    setPrefill(from);
-    setProbes((p) => {
-      const { new: _, ...rest } = p;
-      return rest;
-    });
-    navigate("ssh", "new");
-  };
-
-  const headerActions = (
-    <HeaderActions
-      more={
-        <button type="button" className="head-action" onClick={() => setImporting(true)}>
-          {t("ssh.import")}
-        </button>
-      }
-    >
-      <AddButton label={t("ssh.add")} onClick={() => startNew(null)} />
-    </HeaderActions>
-  );
-
-  const importModal = (
-    <AnimatePresence>
-      {importing && (
-        <ImportModal
-          key="import"
-          existing={list.data ?? []}
-          onClose={() => setImporting(false)}
-          onPick={(c) => {
-            setImporting(false);
-            startNew(fromConfig(c));
-          }}
-        />
-      )}
-    </AnimatePresence>
-  );
-
-  if (list.data?.length === 0 && !isNew)
-    return (
-      <>
-        {headerActions}
-        <ErrorBar error={list.error} />
-        <EmptyState icon={<ServerIcon size={20} />} title={t("ssh.emptyTitle")} action={{ label: t("ssh.add"), onClick: () => startNew(null) }}>
-          {t("ssh.emptyHint")}
-        </EmptyState>
-        {importModal}
-      </>
-    );
-
-  const probeId = current?.id ?? "new";
-  const probe = probes[probeId];
   const canSave = form.name.trim() !== "" && form.host.trim() !== "";
 
   return (
-    <div className={`master-detail ${current || isNew ? "has-selection" : ""}`}>
-      {headerActions}
-      <aside className="pane left">
-        <ErrorBar error={list.error} />
-        <ul className="md-list">
-          {(list.data ?? []).map((h) => {
-            const p = probes[h.id];
-            const tone = probeTone(p);
-            const latency = p?.state === "done" && p.report.ok ? (p.report.rtt_ms ?? p.report.connect_ms) : null;
-            return (
-              <ListItem
-                key={h.id}
-                selected={h.id === selected}
-                onSelect={() => navigate("ssh", h.id)}
-                icon={
-                  <span className="ssh-list-icon">
-                    <ServerIcon size={15} />
-                    <span className={`ssh-dot ${tone}`} />
-                  </span>
-                }
-                iconTitle={t(`ssh.status.${tone}`)}
-                title={h.name}
-                sub={[sshAddress(h), latency != null ? `${latency} ms` : null].filter(Boolean).join(" · ")}
-                mono
-              />
-            );
-          })}
-        </ul>
-      </aside>
-
-      <main data-pane="" className="pane detail">
+    <>
+      <div className="ssh-detail">
         <ErrorBar error={error} onDismiss={() => setError(null)} />
-        {(current || isNew) && (
-          <div className="ssh-detail">
-            <div className="ssh-title">
-              <span className="ssh-title-icon">
-                <ServerIcon size={18} />
-              </span>
-              <div className="ssh-title-text">
-                <h2>{current ? current.name : t("ssh.new")}</h2>
-                {current && <span className="ssh-muted mono">{sshAddress(current)}</span>}
-              </div>
-            </div>
+        <div className="ssh-title">
+          <span className="ssh-title-icon">
+            <ServerIcon size={18} />
+          </span>
+          <div className="ssh-title-text">
+            <h2>{current ? current.name : t("ssh.new")}</h2>
+            {current && <span className="ssh-muted mono">{sshAddress(current)}</span>}
+          </div>
+        </div>
 
-            <ProbeCard
-              probe={probe}
-              strict={form.strict_host_key}
-              onRun={() => void runProbe(probeId, () => (current ? ssh.test(current.id) : ssh.testDraft(toInput(form))))}
-            />
+        <ProbeCard
+          probe={probe}
+          strict={form.strict_host_key}
+          onRun={() => onProbe(() => (current ? ssh.test(current.id) : ssh.testDraft(toInput(form))))}
+        />
 
-            <section className="ssh-card">
-              <div className="ssh-card-head">
-                <div>
-                  <h2>{t("ssh.config.title")}</h2>
-                </div>
-              </div>
-              <div className="grid2">
-                <Field label={t("ssh.field.name")}>
-                  <input value={form.name} placeholder="gpu-box" onChange={(e) => set("name", e.target.value)} />
-                </Field>
-                <Field label={t("ssh.field.host")} hint={t("ssh.field.hostHint")}>
-                  <input className="mono" value={form.host} placeholder="gpu-box.lan" spellCheck={false} autoCapitalize="off" onChange={(e) => set("host", e.target.value)} />
-                </Field>
-              </div>
-              <div className="grid2">
-                <Field label={t("ssh.field.username")}>
-                  <input className="mono" value={form.username} placeholder={t("ssh.field.fromConfig")} spellCheck={false} autoCapitalize="off" onChange={(e) => set("username", e.target.value)} />
-                </Field>
-                <div className="ssh-port-jump">
-                  <Field label={t("ssh.field.port")}>
-                    <input className="mono" inputMode="numeric" value={form.port} placeholder="22" onChange={(e) => set("port", e.target.value.replace(/[^0-9]/g, ""))} />
-                  </Field>
-                  <Field label={t("ssh.field.proxyJump")}>
-                    <input className="mono" value={form.proxy_jump} placeholder="bastion" spellCheck={false} autoCapitalize="off" onChange={(e) => set("proxy_jump", e.target.value)} />
-                  </Field>
-                </div>
-              </div>
-              <div className="grid2">
-                <Field label={t("ssh.field.defaultPath")} hint={t("ssh.field.defaultPathHint")}>
-                  <input className="mono" value={form.default_path} placeholder="/srv/train" spellCheck={false} autoCapitalize="off" onChange={(e) => set("default_path", e.target.value)} />
-                </Field>
-                <Field label={t("ssh.field.identityFile")} hint={t("ssh.field.identityFileHint")}>
-                  <input className="mono" value={form.identity_file} placeholder="~/.ssh/id_ed25519" spellCheck={false} autoCapitalize="off" onChange={(e) => set("identity_file", e.target.value)} />
-                </Field>
-              </div>
-              <Field label={t("ssh.field.strict")} hint={t(form.strict_host_key === "yes" ? "ssh.strict.yesHint" : "ssh.strict.acceptNewHint")}>
-                <SegmentedControl<StrictHostKey>
-                  size="sm"
-                  ariaLabel={t("ssh.field.strict")}
-                  value={form.strict_host_key}
-                  onChange={(v) => set("strict_host_key", v)}
-                  options={[
-                    { value: "yes", label: t("ssh.strict.yes") },
-                    { value: "accept-new", label: t("ssh.strict.acceptNew") },
-                  ]}
-                />
-              </Field>
-              <div className="ssh-keynote">
-                <KeyIcon size={14} />
-                <span>{t("ssh.keyNote")}</span>
-              </div>
-            </section>
-
-            <div className="row actions">
-              <button type="button" className="primary" disabled={saving || !canSave} onClick={() => void save()}>
-                {current ? t("common.save") : t("common.create")}
-              </button>
-              {isNew && (
-                <button type="button" className="ghost" disabled={saving} onClick={() => navigate("ssh")}>
-                  {t("common.cancel")}
-                </button>
-              )}
-              <span className="spacer" />
-              {current && (
-                <button type="button" className="danger-outline" onClick={() => setConfirm(true)}>
-                  {t("ssh.remove")}
-                </button>
-              )}
+        <section className="ssh-card">
+          <div className="ssh-card-head">
+            <div>
+              <h2>{t("ssh.config.title")}</h2>
             </div>
           </div>
-        )}
-      </main>
-      {importModal}
+          <div className="grid2">
+            <Field label={t("ssh.field.name")}>
+              <input value={form.name} placeholder="gpu-box" onChange={(e) => set("name", e.target.value)} />
+            </Field>
+            <Field label={t("ssh.field.host")} hint={t("ssh.field.hostHint")}>
+              <input className="mono" value={form.host} placeholder="gpu-box.lan" spellCheck={false} autoCapitalize="off" onChange={(e) => set("host", e.target.value)} />
+            </Field>
+          </div>
+          <div className="grid2">
+            <Field label={t("ssh.field.username")}>
+              <input className="mono" value={form.username} placeholder={t("ssh.field.fromConfig")} spellCheck={false} autoCapitalize="off" onChange={(e) => set("username", e.target.value)} />
+            </Field>
+            <div className="ssh-port-jump">
+              <Field label={t("ssh.field.port")}>
+                <input className="mono" inputMode="numeric" value={form.port} placeholder="22" onChange={(e) => set("port", e.target.value.replace(/[^0-9]/g, ""))} />
+              </Field>
+              <Field label={t("ssh.field.proxyJump")}>
+                <input className="mono" value={form.proxy_jump} placeholder="bastion" spellCheck={false} autoCapitalize="off" onChange={(e) => set("proxy_jump", e.target.value)} />
+              </Field>
+            </div>
+          </div>
+          <div className="grid2">
+            <Field label={t("ssh.field.defaultPath")} hint={t("ssh.field.defaultPathHint")}>
+              <input className="mono" value={form.default_path} placeholder="/srv/train" spellCheck={false} autoCapitalize="off" onChange={(e) => set("default_path", e.target.value)} />
+            </Field>
+            <Field label={t("ssh.field.identityFile")} hint={t("ssh.field.identityFileHint")}>
+              <input className="mono" value={form.identity_file} placeholder="~/.ssh/id_ed25519" spellCheck={false} autoCapitalize="off" onChange={(e) => set("identity_file", e.target.value)} />
+            </Field>
+          </div>
+          <Field label={t("ssh.field.strict")} hint={t(form.strict_host_key === "yes" ? "ssh.strict.yesHint" : "ssh.strict.acceptNewHint")}>
+            <SegmentedControl<StrictHostKey>
+              size="sm"
+              ariaLabel={t("ssh.field.strict")}
+              value={form.strict_host_key}
+              onChange={(v) => set("strict_host_key", v)}
+              options={[
+                { value: "yes", label: t("ssh.strict.yes") },
+                { value: "accept-new", label: t("ssh.strict.acceptNew") },
+              ]}
+            />
+          </Field>
+          <div className="ssh-keynote">
+            <KeyIcon size={14} />
+            <span>{t("ssh.keyNote")}</span>
+          </div>
+        </section>
+
+        <div className="row actions">
+          <button type="button" className="primary" disabled={saving || !canSave} onClick={() => void save()}>
+            {current ? t("common.save") : t("common.create")}
+          </button>
+          {!current && (
+            <button type="button" className="ghost" disabled={saving} onClick={() => navigate("ssh")}>
+              {t("common.cancel")}
+            </button>
+          )}
+          <span className="spacer" />
+          {current && (
+            <button type="button" className="danger-outline" onClick={() => setConfirm(true)}>
+              {t("ssh.remove")}
+            </button>
+          )}
+        </div>
+      </div>
       <AnimatePresence>
         {confirm && current && (
           <ConfirmModal
@@ -541,6 +376,6 @@ export function SshHostsView({ selected }: { selected: string | null }) {
           />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

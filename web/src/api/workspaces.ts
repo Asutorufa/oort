@@ -1,5 +1,6 @@
 /** The server-side folder browser and the recent / starred workspace folders. */
 
+import { nodeIdOf, sshIdOf, type Place } from "../lib/place";
 import { request } from "./client";
 
 export interface DirEntry {
@@ -31,10 +32,13 @@ export interface RecentWorkspace {
 }
 
 export const workspaces = {
-  /** With `sshHostId`, lists that SSH host's folders instead of the server's (#100). */
-  list: (path = "", opts: { prefix?: string; includeHidden?: boolean; sshHostId?: string | null } = {}) => {
+  /** With `place`, lists the folders of that machine instead of the server's (#100, #322). */
+  list: (path = "", opts: { prefix?: string; includeHidden?: boolean; place?: Place } = {}) => {
     const q = new URLSearchParams({ path });
-    if (opts.sshHostId) q.set("ssh_host_id", opts.sshHostId);
+    const host = sshIdOf(opts.place ?? "");
+    const node = nodeIdOf(opts.place ?? "");
+    if (host) q.set("ssh_host_id", host);
+    if (node) q.set("remote_node_id", node);
     if (opts.prefix) q.set("prefix", opts.prefix);
     if (opts.includeHidden) q.set("include_hidden", "true");
     return request<DirListing>("GET", `/fs/list?${q}`);

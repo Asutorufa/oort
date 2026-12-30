@@ -7,7 +7,8 @@ import type { PlanStep, Project, SessionDetail, SessionMode } from "../api/types
 import { pendingPlan } from "../lib/plan";
 import { PlanPill } from "../components/chat/PlanTracker";
 import { BgTasksPill } from "../components/chat/BgTasksPill";
-import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
+import { placeOfRoot, placeOfSession } from "../lib/place";
+import { RemoteHeaderBadge } from "../components/chat/SshHeaderBadge";
 import { AcpAgentBadge, acpAgentState, AcpModeControls, acpHasModeControls } from "../components/chat/AcpHeader";
 import { BottomSheet } from "../components/chat/BottomSheet";
 import { AutomationFacts, AutomationPill } from "../components/chat/automation/cards";
@@ -195,10 +196,7 @@ export function ChatHeader({
   // Private chats (#278) have no name of their own.
   const shownTitle = detail.ephemeral ? t("private.title") : (title ?? detail.title);
 
-  const sshHostIds = [
-    ...(detail.lineage.workspace_ssh_host_id ? [detail.lineage.workspace_ssh_host_id] : []),
-    ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),
-  ];
+  const remotePlaces = [placeOfSession(detail.lineage), ...(project?.roots.map(placeOfRoot) ?? [])].filter(Boolean);
 
   const ctx: { group: "status" | "ws" | "acp"; node: ReactNode }[] = [];
   const push = (group: "status" | "ws" | "acp", node: ReactNode) => {
@@ -238,7 +236,7 @@ export function ChatHeader({
         {t("plan.headerReview", { version: review.version })}
       </button>,
     );
-  if (sshHostIds.length > 0) push("ws", <SshHeaderBadge compact hostIds={sshHostIds} />);
+  if (remotePlaces.length > 0) push("ws", <RemoteHeaderBadge compact places={remotePlaces} />);
   if (project)
     push(
       "ws",
@@ -645,7 +643,7 @@ export function ChatHeader({
             )
           }
         >
-          {dev && (acpView || project || detail.lineage.worktree || sshHostIds.length > 0) && (
+          {dev && (acpView || project || detail.lineage.worktree || remotePlaces.length > 0) && (
             <div className="sheet-group">
               {acpView && (
                 <button type="button" className={`sheet-row acp-agent ${acpAgentState(acpView)}`} onClick={() => acpView.agent_id && navigate("acp", acpView.agent_id)}>
@@ -690,9 +688,9 @@ export function ChatHeader({
                   <ChevronRightIcon size={16} />
                 </button>
               )}
-              {sshHostIds.length > 0 && (
+              {remotePlaces.length > 0 && (
                 <div className="sheet-row sheet-row-ssh">
-                  <SshHeaderBadge hostIds={sshHostIds} />
+                  <RemoteHeaderBadge places={remotePlaces} />
                 </div>
               )}
             </div>

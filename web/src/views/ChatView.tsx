@@ -11,6 +11,7 @@ import type { ApprovalPolicy, CommandInfo, InputRequest, ReasoningEffort, Server
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { PROPOSE_PLAN } from "../lib/plan";
+import { placeOfRoot, placeOfSession, remoteKind } from "../lib/place";
 import { lastPlan } from "../components/chat/PlanTracker";
 import { AcpDockControls } from "../components/chat/AcpConfig";
 import { QueuedBar } from "../components/chat/QueuedBar";
@@ -496,15 +497,15 @@ function Session({
   const hasWorkspace = !!detail?.lineage.workspace_root;
   const canTerminal = hasWorkspace || !!detail?.lineage.project_id;
   const workspaceRoot = detail?.lineage.workspace_root ?? null;
-  const workspaceSsh = !!detail?.lineage.workspace_ssh_host_id;
+  const workspaceKind = remoteKind(detail ? placeOfSession(detail.lineage) : "");
   const terminalRoots = useMemo<TerminalRoot[]>(() => {
     if (project && project.roots.length > 0) {
       return [...project.roots]
         .sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.sort_order - b.sort_order)
-        .map((r) => ({ alias: r.alias, label: `${r.alias} · ${shortRoot(r.path)}`, ssh: !!r.ssh_host_id }));
+        .map((r) => ({ alias: r.alias, label: `${r.alias} · ${shortRoot(r.path)}`, remote: remoteKind(placeOfRoot(r)) }));
     }
-    return workspaceRoot ? [{ alias: "", label: shortRoot(workspaceRoot), ssh: workspaceSsh }] : [];
-  }, [project, workspaceRoot, workspaceSsh]);
+    return workspaceRoot ? [{ alias: "", label: shortRoot(workspaceRoot), remote: workspaceKind }] : [];
+  }, [project, workspaceRoot, workspaceKind]);
   const failed = !!detail?.last_error;
   const busy = detail?.status === "running" && !failed;
   const currentModel = detail?.model ?? "";

@@ -8,6 +8,7 @@ import { useResource } from "../../../hooks/useResource";
 import { useModelInfo, useReasoning } from "../../../hooks/useModelInfo";
 import { useT } from "../../../i18n";
 import { modelList } from "../../../lib/modelList";
+import { placeOfSession } from "../../../lib/place";
 import { Modal } from "../../common";
 import { useToast } from "../../common/Toast";
 import { Checkbox, SegmentedControl, Select } from "../../ui";
@@ -97,7 +98,7 @@ export function HandoffDialog({ detail, plan, onClose, onDone }: { detail: Sessi
     { cacheKey: packetCacheKey, canDistill: source === "native", ready: !!target },
   );
   const preview = packet.preview;
-  const canFork = !detail.lineage.workspace_ssh_host_id && preview?.branch !== null;
+  const canFork = !placeOfSession(detail.lineage) && preview?.branch !== null;
   const mode = canFork ? worktreeMode : "takeover";
   const codex = target?.target_protocol === "codex_app_server";
   const withGoal = codex && goal;

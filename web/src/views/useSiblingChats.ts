@@ -2,6 +2,7 @@ import { errorText, sessions } from "../api";
 import type { CreateSessionRequest, SessionDetail } from "../api/types";
 import { navigate } from "../hooks/useHashRoute";
 import { useT } from "../i18n";
+import { placeOfSession, sessionPlace } from "../lib/place";
 import { newQuote, withQuotes } from "../lib/quote";
 
 /** Starting another chat like the open one (same model, tools and folder; private stays private). */
@@ -14,7 +15,7 @@ export function useSiblingChats(detail: SessionDetail | null, onListChanged: () 
         mcp_server_ids: from.settings.mcp_servers.map((b) => b.id),
         builtin_groups: from.lineage.builtin_groups,
         workspace_root: from.lineage.workspace_root ?? undefined,
-        workspace_ssh_host_id: from.lineage.workspace_ssh_host_id ?? undefined,
+        ...sessionPlace(placeOfSession(from.lineage)),
         approval_policy: from.approval_policy,
         ephemeral: from.ephemeral || undefined,
         ...more,

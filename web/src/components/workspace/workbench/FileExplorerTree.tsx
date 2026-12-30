@@ -699,7 +699,7 @@ export function FileExplorerTree({
                   <span className="wb-root-label">{r.label}</span>
                 </span>
                 <span className="wb-root-meta mono">
-                  {r.ssh_host ? "SSH" : effectiveReadOnly ? t("wb.readOnly") : "root"}
+                  {r.ssh_host ? "SSH" : r.remote_node ? "Node" : effectiveReadOnly ? t("wb.readOnly") : "root"}
                 </span>
               </button>
               <AnimatePresence initial={false}>
