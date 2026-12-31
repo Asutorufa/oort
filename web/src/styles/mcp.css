@@ -3,9 +3,6 @@
 .mcp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mcp-head h2 { font-size: 16.5px; line-height: 22px; font-weight: 600; letter-spacing: -0.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.mcp-enabled-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0; }
-.mcp-enabled-label { font-size: 13px; font-weight: 500; color: var(--text-primary); }
-
 .mcp-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 4px; }
 .mcp-actions-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 

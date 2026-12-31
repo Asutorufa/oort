@@ -266,7 +266,7 @@ function Sessions({ sessions, privateUsage, slide }: { sessions: SessionUsage[];
                 <li key={s.session_id ?? `deleted-${i}`}>
                   {s.exists && s.session_id ? (
                     // Leaving the settings route closes the workspace over that chat.
-                    <button type="button" className="u-row u-link" onClick={() => navigate("chat", s.session_id)}>
+                    <button type="button" className="u-row" onClick={() => navigate("chat", s.session_id)}>
                       {body}
                     </button>
                   ) : (

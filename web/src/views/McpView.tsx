@@ -4,7 +4,7 @@ import { errorText, mcpServers, oauth as oauthApi } from "../api";
 import type { McpPromptInfo, McpResourceInfo, McpResourceTemplateInfo, McpServer, McpServerInput, McpTest, McpToolInfo, McpTransport, ToolCallResult } from "../api/types";
 import { ToolIcon } from "../brand/Icons";
 import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
-import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
+import { Field, FormSection, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
 import { SegmentedControl, Select, Switch } from "../components/ui";
 import { AddButton, EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
@@ -476,39 +476,65 @@ export function McpView({ selected }: { selected: string | null }) {
                 <h2>{current ? current.name : t("mcp.add")}</h2>
               </div>
               <ErrorBar error={error} onDismiss={() => setError(null)} />
-              <div className="grid2">
-                <Field label={t("mcp.name")} hint={t("mcp.nameHint")}>
-                  <input className="mono" value={form.name} placeholder="[A-Za-z0-9_-]" onChange={(e) => set("name", e.target.value)} />
-                </Field>
-                <Field label={t("mcp.transport")}>
-                  <SegmentedControl<McpTransport>
-                    ariaLabel={t("mcp.transport")}
-                    value={form.transport}
-                    onChange={(v) => set("transport", v)}
-                    options={[
-                      { value: "streamable_http", label: "HTTP", title: "Streamable HTTP" },
-                      { value: "stdio", label: "stdio", title: t("mcp.stdioHint") },
-                    ]}
-                  />
-                </Field>
-              </div>
-              {form.transport === "streamable_http" ? (
-                <>
-                  <Field label="URL">
-                    <input className="mono" value={form.url} placeholder="https://example.com/mcp" onChange={(e) => set("url", e.target.value)} />
+              <FormSection title={t("form.connection")}>
+                <div className="grid2">
+                  <Field label={t("mcp.name")} hint={t("mcp.nameHint")}>
+                    <input className="mono" value={form.name} placeholder="[A-Za-z0-9_-]" onChange={(e) => set("name", e.target.value)} />
                   </Field>
-                  <KeyValueEditor
-                    key={current?.id}
-                    title={t("mcp.headers")}
-                    hint={t("mcp.headersHint")}
-                    addLabel={t("mcp.addHeader")}
-                    emptyText={t("mcp.noHeaders")}
-                    keyPlaceholder={t("mcp.headerName")}
-                    value={form.headers}
-                    onChange={(v) => set("headers", v)}
-                  />
+                  <Field label={t("mcp.transport")}>
+                    <SegmentedControl<McpTransport>
+                      ariaLabel={t("mcp.transport")}
+                      value={form.transport}
+                      onChange={(v) => set("transport", v)}
+                      options={[
+                        { value: "streamable_http", label: "HTTP", title: "Streamable HTTP" },
+                        { value: "stdio", label: "stdio", title: t("mcp.stdioHint") },
+                      ]}
+                    />
+                  </Field>
+                </div>
+                {form.transport === "streamable_http" ? (
+                  <>
+                    <Field label="URL">
+                      <input className="mono" value={form.url} placeholder="https://example.com/mcp" onChange={(e) => set("url", e.target.value)} />
+                    </Field>
+                    <KeyValueEditor
+                      key={current?.id}
+                      title={t("mcp.headers")}
+                      hint={t("mcp.headersHint")}
+                      addLabel={t("mcp.addHeader")}
+                      emptyText={t("mcp.noHeaders")}
+                      keyPlaceholder={t("mcp.headerName")}
+                      value={form.headers}
+                      onChange={(v) => set("headers", v)}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Field label={t("mcp.command")}>
+                      <input className="mono" value={form.command} placeholder="npx" onChange={(e) => set("command", e.target.value)} />
+                    </Field>
+                    <Field label={t("mcp.argsLines")} hint={t("mcp.argsLinesHint")}>
+                      <LinesEditor key={current?.id} value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@modelcontextprotocol/server-filesystem\n."} />
+                    </Field>
+                    <KeyValueEditor
+                      key={current?.id}
+                      title={t("mcp.env")}
+                      hint={t("mcp.envHint")}
+                      addLabel={t("mcp.addVar")}
+                      emptyText={t("mcp.noVars")}
+                      keyPlaceholder="VAR"
+                      value={form.env}
+                      onChange={(v) => set("env", v)}
+                    />
+                  </>
+                )}
+                <Switch checked={form.is_enabled} onChange={(v) => set("is_enabled", v)} label={t("mcp.enabled")} />
+              </FormSection>
+              {form.transport === "streamable_http" && (
+                <FormSection title={t("mcp.auth")}>
                   <div className="grid2">
-                    <Field label={t("mcp.auth")}>
+                    <Field label={t("mcp.authMethod")}>
                       <Select<Form["auth"]>
                         ariaLabel={t("mcp.auth")}
                         value={form.auth}
@@ -540,40 +566,17 @@ export function McpView({ selected }: { selected: string | null }) {
                     <details className="advanced">
                       <summary>{t("mcp.manualClient")}</summary>
                       <div className="grid2">
-                        <Field label="client_id">
+                        <Field label={t("mcp.clientId")}>
                           <input value={form.oauthClientId} placeholder={t("mcp.clientIdPlaceholder")} onChange={(e) => set("oauthClientId", e.target.value)} />
                         </Field>
-                        <Field label="client_secret" hint={t("mcp.clientSecretHint")}>
+                        <Field label={t("mcp.clientSecret")} hint={t("mcp.clientSecretHint")}>
                           <input type="password" value={form.oauthClientSecret} onChange={(e) => set("oauthClientSecret", e.target.value)} />
                         </Field>
                       </div>
                     </details>
                   )}
-                </>
-              ) : (
-                <>
-                  <Field label={t("mcp.command")}>
-                    <input className="mono" value={form.command} placeholder="npx" onChange={(e) => set("command", e.target.value)} />
-                  </Field>
-                  <Field label={t("mcp.argsLines")} hint={t("mcp.argsLinesHint")}>
-                    <LinesEditor key={current?.id} value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@modelcontextprotocol/server-filesystem\n."} />
-                  </Field>
-                  <KeyValueEditor
-                    key={current?.id}
-                    title={t("mcp.env")}
-                    hint={t("mcp.envHint")}
-                    addLabel={t("mcp.addVar")}
-                    emptyText={t("mcp.noVars")}
-                    keyPlaceholder="VAR"
-                    value={form.env}
-                    onChange={(v) => set("env", v)}
-                  />
-                </>
+                </FormSection>
               )}
-              <div className="mcp-enabled-row">
-                <span className="mcp-enabled-label">{t("mcp.enabled")}</span>
-                <Switch checked={form.is_enabled} onChange={(v) => set("is_enabled", v)} ariaLabel={t("mcp.enabled")} />
-              </div>
               <div className="mcp-actions">
                 <div className="mcp-actions-main">
                   <button type="button" className="btn primary" onClick={save}>

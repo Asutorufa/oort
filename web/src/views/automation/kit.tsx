@@ -81,7 +81,7 @@ export function AuHead({ title, badge, sub, mono, checked, onToggle, toggleLabel
       <p className={mono ? "mono" : ""}>{sub}</p>
     </div>
   );
-  const toggle = <Switch checked={checked} onChange={onToggle} ariaLabel={toggleLabel} disabled={toggleDisabled} className="au-switch" />;
+  const toggle = <Switch checked={checked} onChange={onToggle} ariaLabel={toggleLabel} disabled={toggleDisabled} />;
   if (isPhone)
     return (
       <section className="au-section au-summary">

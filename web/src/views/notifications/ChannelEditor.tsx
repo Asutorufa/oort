@@ -70,7 +70,7 @@ export function ChannelEditor({ channel, kind, onSaved, onDelete }: { channel: C
     <div className="ch-field">
       <span className="ch-label">{t("ch.unattended")}</span>
       <div className="ch-box">
-        <span className="mono">only_when_unattended</span>
+        <span>{t(rules.only_when_unattended ? "ch.switch.auto" : "ch.switch.off")}</span>
         <Switch checked={rules.only_when_unattended} onChange={(only_when_unattended) => void save({ rules: { ...rules, only_when_unattended } })} ariaLabel={t("ch.unattended")} />
       </div>
       <span className="ch-hint">{t("ch.unattendedHint")}</span>

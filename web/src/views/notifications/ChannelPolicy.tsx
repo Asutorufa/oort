@@ -137,7 +137,7 @@ export function ChannelPolicy({ channel, kind, onSave }: { channel: Channel; kin
       </div>
       <div className="ch-grid three">
         <label className="ch-field">
-          <span className="ch-label mono">{t("ch.allowedSenders")}</span>
+          <span className="ch-label">{t("ch.allowedSenders")}</span>
           <BlurInput
             mono
             value={policy.allowed_senders.join(", ")}
@@ -155,12 +155,12 @@ export function ChannelPolicy({ channel, kind, onSave }: { channel: Channel; kin
           <span className="ch-hint">{t("ch.allowedSendersHint")}</span>
         </label>
         <div className="ch-field">
-          <span className="ch-label mono">{t("ch.groupPolicy")}</span>
+          <span className="ch-label">{t("ch.groupPolicy")}</span>
           <Select<GroupPolicy>
             ariaLabel={t("ch.groupPolicy")}
             value={policy.group_policy}
             onChange={(group_policy) => save({ group_policy })}
-            options={(["mention_only", "open", "direct_only"] as const).map((v) => ({ value: v, label: <span className="mono">{v}</span> }))}
+            options={(["mention_only", "open", "direct_only"] as const).map((v) => ({ value: v, label: t(`ch.group.${v}`) }))}
           />
         </div>
         <div className="ch-field">
@@ -169,7 +169,7 @@ export function ChannelPolicy({ channel, kind, onSave }: { channel: Channel; kin
             ariaLabel={t("ch.defaultApproval")}
             value={policy.default_approval}
             onChange={(default_approval) => save({ default_approval })}
-            options={(["ask_remote", "always_ask", "web_only"] as const).map((v) => ({ value: v, label: <span className="mono">{v}</span> }))}
+            options={(["ask_remote", "always_ask", "web_only"] as const).map((v) => ({ value: v, label: t(`ch.approval.${v}`) }))}
           />
         </div>
       </div>

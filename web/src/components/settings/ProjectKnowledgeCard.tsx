@@ -163,7 +163,7 @@ export function ProjectKnowledgeCard({ projectId }: { projectId: string }) {
   return (
     <section className="proj-card kb-card">
       <div className="proj-card-head">
-        <div className="min-w-0">
+        <div>
           <h2>{t("knowledge.title")}</h2>
           <p className="proj-card-desc">{t("knowledge.desc")}</p>
         </div>
@@ -324,7 +324,7 @@ function DocRow({ doc, onPreview, onDelete }: { doc: ProjectDocument; onPreview:
   const size = formatBytes(doc.size_bytes);
   return (
     <div className={`kb-row ${doc.status}`}>
-      <div className="min-w-0 kb-row-main">
+      <div className="kb-row-main">
         <div className="kb-row-title">
           <span className="kb-row-name" title={doc.title !== doc.filename ? doc.title : undefined}>
             {doc.filename}

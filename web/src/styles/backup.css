@@ -19,9 +19,8 @@
 }
 
 /* ----- settings: backup & restore --------------------------------------------------------- */
-.setting-rows > .backup { border-top: none; padding-top: 4px; }
 .backup { display: flex; flex-direction: column; gap: 16px; }
-.backup-desc { margin: -8px 0 0; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
+.backup-desc { margin: -16px 0 0; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
 .backup-card {
   border: 1px solid var(--border-subtle);
   border-radius: 12px;

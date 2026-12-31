@@ -224,15 +224,6 @@
   gap: 12px;
 }
 
-.approvals-form-grid label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
 .approvals-form-grid input:not([type="checkbox"]) {
   height: var(--control-h);
   padding: 0 12px;
@@ -453,16 +444,6 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-}
-
-.approvals-reviewer-grid label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  min-width: 0;
 }
 
 .approvals-reviewer-grid input {

@@ -11,7 +11,7 @@ import { Collapse, Select } from "../../components/ui";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { fade } from "../../lib/motion";
-import { Row } from "./Row";
+import { Row, SettingsGroup } from "./Row";
 
 const PROVIDERS: WebSearchProvider[] = ["auto", "duckduckgo", "tavily", "brave", "serper", "google", "searxng", "disabled"];
 const KEY_ENV: Partial<Record<WebSearchProvider, string>> = {
@@ -77,10 +77,7 @@ export function WebSearchSettingsSection() {
   };
 
   return (
-    <section className="voice-section" aria-labelledby="websearch-heading">
-      <div className="voice-section-head" id="websearch-heading">
-        {t("websearch.heading")}
-      </div>
+    <SettingsGroup title={t("websearch.heading")}>
       <Row title={t("websearch.provider")} hint={t(`websearch.hint.${provider}`)}>
         <Select<WebSearchProvider>
           ariaLabel={t("websearch.provider")}
@@ -129,6 +126,6 @@ export function WebSearchSettingsSection() {
           {t("common.save")}
         </button>
       </div>
-    </section>
+    </SettingsGroup>
   );
 }

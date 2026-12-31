@@ -61,8 +61,11 @@
   :root[data-theme="native"] .mem-item { padding: 7px 8px; gap: 1px; }
   :root[data-theme="native"] .kind-tile { min-height: 80px; }
 
-  /* ----- general: rows between lines ----- */
-  :root[data-theme="native"] .setting-row { padding: 13px 0; }
+  /* ----- general: groups between lines ----- */
+  :root[data-theme="native"] .setting-group { padding: 18px 0; }
+  :root[data-theme="native"] .setting-group:first-child { padding-top: 0; }
+  :root[data-theme="native"] .setting-group > h2 { font-size: 13px; letter-spacing: 0; }
+  :root[data-theme="native"] .setting-row { padding: 9px 0; }
   :root[data-theme="native"] .setting-title { font-size: 13px; font-weight: 500; }
   :root[data-theme="native"] .setting-hint { font-size: 12px; color: var(--text-muted); }
 

@@ -49,6 +49,10 @@
 .split-page .ssh-tile { padding: 0; border: 0; border-radius: 0; background: transparent; }
 /* The box before its name, like every other checkbox. */
 .split-page .ch-event { flex-direction: row-reverse; justify-content: flex-end; padding: 4px 0; border: 0; border-radius: 6px; background: transparent; }
+.split-page .form { gap: 20px; }
+.form-section { display: flex; flex-direction: column; gap: 16px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
+.form-section > h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-primary); }
+.form-section .grid2 { gap: 16px; align-items: start; }
 
 /* ----- the bar under a form: from edge to edge of it ----- */
 .split-page :is(.proj-actions, .mem-foot, .mcp-actions, .form > .actions, .ssh-detail > .actions) { margin: 0; padding-top: 16px; border-top: 1px solid var(--border-subtle); }

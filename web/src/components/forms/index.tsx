@@ -6,15 +6,25 @@ import { Switch } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
 import { useT, type Key } from "../../i18n";
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+export function Field({ label, hint, className = "", children }: { label: string; hint?: ReactNode; className?: string; children: ReactNode }) {
   return (
     // A div, not a <label>: fields also wrap buttons and checkbox groups, which a label would
     // activate on any click.
-    <div className="field">
+    <div className={`field ${className}`}>
       <span className="field-label">{label}</span>
       {children}
       {hint && <span className="field-hint">{hint}</span>}
     </div>
+  );
+}
+
+/** Fields of one kind in a `.form`: a title with a line above it, no box. */
+export function FormSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="form-section">
+      <h3>{title}</h3>
+      {children}
+    </section>
   );
 }
 
