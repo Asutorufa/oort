@@ -183,23 +183,23 @@ export function Turn({ mark = true, state = "idle", seq, highlighted, bot, mood,
   const working = state !== "idle";
   // A Named Bot (#256) answers with its own face in the gutter and its name over the reply.
   const face = mark && bot;
-  // The latest turn of a bot with an animated pack (#328) has its figure over the text, not in the
-  // gutter: the text keeps its width when the next turn takes the figure over.
+  // The latest turn of a bot with an animated pack (#328) overhangs into the left margin from the
+  // 24 px avatar gutter so the text column keeps its exact width when the next turn takes over.
   const stage = mood && face && hasPack(bot) ? bot : undefined;
   return (
-    <div className={`row-assistant ${working ? "live" : ""} ${highlighted ? "msg-flash" : ""} ${face ? "has-bot" : ""}`} data-msg-seq={seq}>
-      <div className={`avatar ${face && !stage ? "bot-face" : ""}`} role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
-        {stage ? null : face ? <BotAvatar bot={bot} size={24} /> : mark && <OortMark size={18} state={state} />}
+    <div className={`row-assistant ${working ? "live" : ""} ${highlighted ? "msg-flash" : ""} ${face ? "has-bot" : ""} ${stage ? "has-stage" : ""}`} data-msg-seq={seq}>
+      <div className={`avatar ${stage ? "bot-stage-slot" : face ? "bot-face" : ""}`} role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
+        {stage && mood ? <BotFigure bot={stage} clip={clipFor(mood)} size={64} /> : face ? <BotAvatar bot={bot} size={24} /> : mark && <OortMark size={18} state={state} />}
       </div>
       <div className="assistant-body">
-        {stage && mood && (
-          <div className="msg-stage">
-            <BotFigure bot={stage} clip={clipFor(mood)} size={68} />
-            <span className="msg-stage-name">{botName(stage)}</span>
+        {stage && mood ? (
+          <div className="msg-stage-head">
+            <span className="msg-bot-name">{botName(stage)}</span>
             {mood !== "idle" && mood !== "done" && <span className={`msg-stage-mood ${mood}`}>{t(`bots.stage.${mood}`)}</span>}
           </div>
+        ) : (
+          face && <span className="msg-bot-name">{botName(bot)}</span>
         )}
-        {face && !stage && <span className="msg-bot-name">{botName(bot)}</span>}
         {children}
       </div>
     </div>
