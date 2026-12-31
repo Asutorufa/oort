@@ -18,6 +18,7 @@ languages of the UI, the usage and budget pages, Mission Control, and code navig
 | `crates/server/src/mission_control/` | Mission Control board and batch approvals |
 | `web/src/components/workspace/workbench/`, `crates/workbench`, `crates/server/src/workspace_wb.rs`, `crates/lsp` | The workspace pane, its API and the language server client |
 | `web/src/components/chat/scene/` | Chat scenes: which one shows, the overlay, what it and the scene tell each other, the built-in scenes |
+| `web/src/components/everyday/BotStage.tsx`, `web/src/lib/avatarPack.ts`, `web/src/views/bots/BotAvatarPack.tsx` | Animated avatar packs of bots (#328): the figure that plays the clips (crossfade, at rest off screen, the still picture with reduced motion), and the bot editor's uploads, which are saved at once and apart from the form |
 | `web/src/i18n/` | UI strings (en, ja, ko) |
 
 ## Intelligent UI widgets

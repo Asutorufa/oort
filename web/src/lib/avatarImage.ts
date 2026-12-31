@@ -39,6 +39,14 @@ export function firstGrapheme(text: string): string {
 
 export type AvatarError = "type" | "read" | "too_large";
 
+/** The picture at an address of this server, as a data URL that needs nothing there. */
+export async function portableAvatar(ref: string): Promise<string> {
+  const res = await fetch(ref);
+  if (!res.ok) throw new Error("read" satisfies AvatarError);
+  const blob = await res.blob();
+  return fileToAvatar(new File([blob], "avatar", { type: blob.type }));
+}
+
 /**
  * A picked file as a small square data URL: the centred square, scaled to at most 256 px, as WebP
  * (PNG or JPEG where the browser cannot encode WebP), smaller and smaller until it fits.

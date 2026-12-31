@@ -1,0 +1,26 @@
+/* ----- a bot's animated figure (#328) ----- */
+.bot-stage { position: relative; flex: none; overflow: hidden; border-radius: 16px; }
+.bot-stage.framed { background: var(--stage-bg, var(--bg-subcard)); box-shadow: inset 0 0 0 1px var(--border-default); }
+.bot-stage-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .25s ease; }
+.bot-stage-layer.shown { opacity: 1; }
+/* The frame's line stays over a clip that fills it. */
+.bot-stage.framed::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border-default); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .bot-stage-layer { transition: none; } }
+
+/* ----- the pack in the bot editor ----- */
+.bot-pack { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.bot-pack-title b { font-size: 13px; font-weight: 500; }
+.bot-pack p.muted { margin: 2px 0 0; font-size: 12px; line-height: 17px; }
+.bot-pack-preview { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.bot-pack-surface { flex: none; padding: 14px; border: 1px solid var(--border-default); border-radius: 20px; background: var(--bg-canvas); }
+.bot-pack-controls { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
+.bot-pack-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bot-pack-slots { display: grid; grid-template-columns: repeat(5, minmax(0, 72px)); gap: 10px; }
+.bot-pack-slot { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.bot-pack-slot > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-secondary); }
+.bot-pack-tile { width: 100%; aspect-ratio: 1; padding: 0; display: grid; place-items: center; overflow: hidden; border: 1px dashed var(--border-default); border-radius: 14px; background: var(--bg-elevated); color: var(--text-muted); cursor: pointer; }
+.bot-pack-tile.filled { border-style: solid; }
+.bot-pack-tile.over, .bot-pack-tile:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.bot-pack-tile:disabled { cursor: default; }
+.bot-pack-tile > :is(canvas, video) { width: 100%; height: 100%; min-height: 0; object-fit: contain; pointer-events: none; }
+.bot-pack-remove { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border-radius: 999px; background: var(--bg-elevated); color: var(--text-secondary); }

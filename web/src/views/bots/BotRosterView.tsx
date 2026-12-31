@@ -160,6 +160,7 @@ export function BotRosterView({ id: picked, onOpenMenu }: { id: string | null; o
               await reload();
               navigate("bots", saved?.id ?? null);
             }}
+            onRefresh={reload}
             onClose={() => navigate("bots")}
           />
         ) : (

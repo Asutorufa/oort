@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { stickerUrl, type Sticker as StickerData } from "../../api/stickers";
+import { useVisible } from "../../hooks/useVisible";
 import { useT } from "../../i18n";
 import { findSticker, refreshForMissing, useStickerCatalog } from "./store";
 import type { StickerRef } from "./markers";
@@ -39,22 +40,6 @@ export function loadTgs(url: string): Promise<unknown> {
     tgsCache.set(url, p);
   }
   return p;
-}
-
-/** Whether the element is on screen (animations pause when it is not). */
-function useVisible(ref: React.RefObject<HTMLElement | null>) {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setVisible(true);
-      return;
-    }
-    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), { rootMargin: "64px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [ref]);
-  return visible;
 }
 
 /** A still TGS rests a third of the way in: frame 0 is often a wind-up (an undrawn check). */

@@ -199,6 +199,8 @@ export interface Preset {
   display_name?: string | null;
   avatar_kind?: AvatarKind | null;
   avatar_ref?: string | null;
+  /** The revision of the animated avatar pack it shows (#328); set by `/bots/:id/avatar`. */
+  avatar_pack_version?: string | null;
   bio?: string;
   memory_scope?: MemoryScope;
   /** MCP servers the bot's sessions may ever use; `null`: no cap. */
@@ -248,7 +250,7 @@ export type BotField = "is_bot" | "display_name" | "avatar_kind" | "avatar_ref" 
 /** Which memories a bot reads and writes: shared, only its own, or shared + its own. */
 export type MemoryScope = "global" | "bot_only" | "custom";
 
-export type PresetInput = Partial<Omit<Preset, "id" | "created_at" | "updated_at">>;
+export type PresetInput = Partial<Omit<Preset, "id" | "created_at" | "updated_at" | "avatar_pack_version">>;
 
 // ----- skills --------------------------------------------------------------------------------
 

@@ -10,10 +10,13 @@ import { ConfirmModal, ErrorBar } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { Select, Switch } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
+import { portableAvatar } from "../../lib/avatarImage";
+import { usesPack } from "../../lib/avatarPack";
 import { modelList } from "../../lib/modelList";
 import { collapse, instantCollapse, tap } from "../../lib/motion";
 import { BOT_GROUPS, DEFAULT_MASCOT_AVATAR, botFolders, botName, withPrimary, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
 import { THEMES } from "../../theme/ThemeProvider";
+import { BotAvatarPack } from "./BotAvatarPack";
 import { BotAvatarPicker, EMOJIS } from "./BotAvatarPicker";
 import { BotLook, type Look } from "./BotLook";
 import { BotFolders } from "./BotFolders";
@@ -46,13 +49,18 @@ interface Form {
 
 const themeOf = (v: string | null | undefined) => THEMES.find((x) => x.id === v)?.id ?? null;
 
+/** The avatar fields of the form for a saved bot. */
+const avatarOf = (bot: Preset): Pick<Form, "avatar_kind" | "avatar_ref"> => ({
+  avatar_kind: bot.avatar_kind === "icon" || bot.avatar_kind === "image" ? bot.avatar_kind : "emoji",
+  avatar_ref: bot.avatar_ref ?? EMOJIS[0],
+});
+
 function initialForm(bot: Preset | null, data: RosterData): Form {
   const bound = bot ? data.channels.find((c) => c.chat_policy.default_preset_id === bot.id) : undefined;
   return {
     display_name: bot ? botName(bot) : "",
     bio: bot?.bio ?? "",
-    avatar_kind: bot ? (bot.avatar_kind === "icon" || bot.avatar_kind === "image" ? bot.avatar_kind : "emoji") : "image",
-    avatar_ref: bot ? (bot.avatar_ref ?? EMOJIS[0]) : DEFAULT_MASCOT_AVATAR,
+    ...(bot ? avatarOf(bot) : { avatar_kind: "image", avatar_ref: DEFAULT_MASCOT_AVATAR }),
     system_prompt: bot?.system_prompt ?? "",
     provider_id: bot?.provider_id ?? data.providers.find((p) => p.is_enabled)?.id ?? "",
     model: bot?.model ?? "",
@@ -92,7 +100,7 @@ function withProposal(f: Form, p: BotProposal, data: RosterData): Form {
  * The Bot editor (#256): identity, personality, sticker pack, the look of its chats, the apps and tools it may use
  * (a hard cap the server enforces on every session of the bot) and its memory access.
  */
-export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null; data: RosterData; onSaved: (p: Preset | null) => Promise<void>; onClose: () => void }) {
+export function BotEditor({ bot, data, onSaved, onRefresh, onClose }: { bot: Preset | null; data: RosterData; onSaved: (p: Preset | null) => Promise<void>; onRefresh: () => Promise<void>; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
   const reduced = useReducedMotion() ?? false;
@@ -168,8 +176,11 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
     setError(null);
     try {
       const display = t("bots.copyName", { name: form.display_name.trim() || botName(bot) });
+      // The pack stays with this bot: the copy gets its still picture.
+      const avatar = usesPack(bot.id, form.avatar_kind, form.avatar_ref) ? { avatar_ref: await portableAvatar(form.avatar_ref) } : {};
       const copy = await presets.create({
         ...bodyOf(form),
+        ...avatar,
         display_name: display,
         name: uniqueName(display, data.all.map((p) => p.name)),
         approval_policy: bot.approval_policy,
@@ -193,6 +204,17 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
       if (bound === want) continue;
       await channelsApi.patch(c.id, { chat_policy: { ...c.chat_policy, default_preset_id: want ? botId : undefined } });
     }
+  };
+
+  /**
+   * The avatar pack is saved on its own: only the avatar follows it here, and other edits stay
+   * unsaved. An avatar picked meanwhile stays too, unless the change was to use the pack.
+   */
+  const packChanged = async (saved: Preset, activated: boolean) => {
+    const avatar = avatarOf(saved);
+    setForm((f) => (activated || usesPack(saved.id, f.avatar_kind, f.avatar_ref) ? { ...f, ...avatar } : f));
+    setBaseline((b) => JSON.stringify({ ...(JSON.parse(b) as Form), ...avatar }));
+    await onRefresh();
   };
 
   const discardProposal = async () => {
@@ -291,6 +313,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
               value={{ kind: form.avatar_kind, ref: form.avatar_ref }}
               onChange={(a) => setForm((f) => ({ ...f, avatar_kind: a.kind, avatar_ref: a.ref }))}
             />
+            <BotAvatarPack bot={bot} inUse={!!bot && usesPack(bot.id, form.avatar_kind, form.avatar_ref)} onChanged={packChanged} />
             <label className="ev-field">
               <span>{t("bots.name")}</span>
               <input value={form.display_name} placeholder={t("bots.namePlaceholder")} onChange={(e) => set("display_name", e.target.value)} />
