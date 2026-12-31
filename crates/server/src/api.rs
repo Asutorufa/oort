@@ -347,6 +347,9 @@ pub struct SessionBot {
     pub avatar_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_ref: Option<String>,
+    /// It has an animated avatar pack (#328). Another version: other files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_pack_version: Option<String>,
     /// How its chats look (#309), where not as the app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
@@ -366,6 +369,7 @@ impl SessionBot {
             display_name: p.bot.display_name.clone(),
             avatar_kind: p.bot.avatar_kind.clone(),
             avatar_ref: p.bot.avatar_ref.clone(),
+            avatar_pack_version: p.bot.avatar_pack_version.clone(),
             accent: p.bot.accent.clone(),
             chat_scene: p.bot.chat_scene.clone(),
             scene_page: p.bot.scene_html.is_some().then_some(p.updated_at),

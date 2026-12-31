@@ -93,6 +93,7 @@ async fn config_crud_and_reference_checks() {
             display_name: Some("Mia · Life Steward".into()),
             avatar_kind: Some("emoji".into()),
             avatar_ref: Some("🌿".into()),
+            avatar_pack_version: Some("r1".into()),
             bio: "Keeps your days calm".into(),
             memory_scope: oort_agent::MemoryScope::BotOnly,
             allowed_mcp_servers: Some(vec!["m1".into()]),

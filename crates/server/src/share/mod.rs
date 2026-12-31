@@ -36,7 +36,7 @@ use crate::manager::private::reject_private;
 mod bundles;
 mod import;
 pub(crate) mod links;
-mod pictures;
+pub(crate) mod pictures;
 
 /// Pictures drawn by the client travel with the request.
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;

@@ -99,6 +99,7 @@ pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError>
             display_name: r.get("display_name"),
             avatar_kind: r.get("avatar_kind"),
             avatar_ref: r.get("avatar_ref"),
+            avatar_pack_version: r.get("avatar_pack_version"),
             bio: r.get("bio"),
             memory_scope: MemoryScope::parse(r.get("memory_scope"))?,
             allowed_mcp_servers: from_json_opt(
@@ -292,9 +293,9 @@ where
          workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
          sticker_packs_json, session_mode, is_bot, display_name, avatar_kind, avatar_ref, bio, \
          memory_scope, allowed_mcp_servers_json, allowed_tools_json, sort_order, pending_review_json, \
-         workspace_roots_json, accent, chat_scene, scene_html) \
+         workspace_roots_json, accent, chat_scene, scene_html, avatar_pack_version) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-         ?, ?, ?)",
+         ?, ?, ?, ?)",
     )
     .bind(&p.id)
     .bind(&p.name)
@@ -329,6 +330,7 @@ where
     .bind(&p.bot.accent)
     .bind(&p.bot.chat_scene)
     .bind(&p.bot.scene_html)
+    .bind(&p.bot.avatar_pack_version)
     .execute(e)
     .await
     .map_err(classify)?;
@@ -347,7 +349,7 @@ where
          session_mode = ?, is_bot = ?, display_name = ?, avatar_kind = ?, avatar_ref = ?, \
          bio = ?, memory_scope = ?, allowed_mcp_servers_json = ?, allowed_tools_json = ?, \
          sort_order = ?, pending_review_json = ?, workspace_roots_json = ?, accent = ?, \
-         chat_scene = ?, scene_html = ? WHERE id = ?",
+         chat_scene = ?, scene_html = ?, avatar_pack_version = ? WHERE id = ?",
     )
     .bind(&p.name)
     .bind(&p.description)
@@ -380,6 +382,7 @@ where
     .bind(&p.bot.accent)
     .bind(&p.bot.chat_scene)
     .bind(&p.bot.scene_html)
+    .bind(&p.bot.avatar_pack_version)
     .bind(&p.id)
     .execute(e)
     .await

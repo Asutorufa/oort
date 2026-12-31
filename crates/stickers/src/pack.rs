@@ -84,7 +84,9 @@ pub fn validate(name: &str, bytes: &[u8]) -> Result<&'static str, String> {
     }
     match format {
         "tgs" => check_tgs(bytes).map_err(|e| format!("{name}: {e}"))?,
-        "webm" => check_webm(bytes).map_err(|e| format!("{name}: {e}"))?,
+        "webm" => {
+            check_webm(bytes).map_err(|e| format!("{name}: {e}"))?;
+        }
         _ => {}
     }
     Ok(format)
@@ -203,7 +205,8 @@ fn ebml_float(b: &[u8]) -> Option<f64> {
     }
 }
 
-fn check_webm(b: &[u8]) -> Result<(), String> {
+/// Checks a WebM file and returns its length in seconds, when it says so.
+pub fn check_webm(b: &[u8]) -> Result<Option<f64>, String> {
     const EBML: u32 = 0x1A45_DFA3;
     const DOC_TYPE: u32 = 0x4282;
     const SEGMENT: u32 = 0x1853_8067;
@@ -251,9 +254,10 @@ fn check_webm(b: &[u8]) -> Result<(), String> {
                     "video is {seconds:.1} s long (at most {MAX_WEBM_SECONDS} s)"
                 ));
             }
+            return Ok(Some(seconds));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 // ----- pack.toml -----------------------------------------------------------------------------
@@ -306,9 +310,25 @@ pub struct Entry {
 
 /// Reads the files of a `.zip`, refusing traversing paths and enforcing the size limits.
 pub fn unzip(bytes: &[u8]) -> Result<Vec<Entry>, String> {
+    unzip_within(bytes, MAX_STICKERS * 2 + 16, MAX_UNPACKED_BYTES, |path| {
+        if path.ends_with("pack.toml") {
+            MAX_TOML_BYTES
+        } else {
+            MAX_FILE_BYTES
+        }
+    })
+}
+
+/// [`unzip`] with other limits: entries, bytes of them all, and bytes of the one at a path.
+pub fn unzip_within(
+    bytes: &[u8],
+    max_entries: usize,
+    max_total: u64,
+    max_file: impl Fn(&str) -> usize,
+) -> Result<Vec<Entry>, String> {
     let mut zip =
         zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a valid zip: {e}"))?;
-    if zip.len() > MAX_STICKERS * 2 + 16 {
+    if zip.len() > max_entries {
         return Err(format!("the zip has too many entries ({})", zip.len()));
     }
     let mut total = 0u64;
@@ -333,11 +353,7 @@ pub fn unzip(bytes: &[u8]) -> Result<Vec<Entry>, String> {
         {
             continue;
         }
-        let limit = if path.ends_with("pack.toml") {
-            MAX_TOML_BYTES
-        } else {
-            MAX_FILE_BYTES
-        };
+        let limit = max_file(&path);
         let mut data = Vec::new();
         (&mut file)
             .take(limit as u64 + 1)
@@ -347,10 +363,10 @@ pub fn unzip(bytes: &[u8]) -> Result<Vec<Entry>, String> {
             return Err(format!("{path}: larger than {} KiB", limit / 1024));
         }
         total += data.len() as u64;
-        if total > MAX_UNPACKED_BYTES {
+        if total > max_total {
             return Err(format!(
                 "the zip unpacks to more than {} MiB",
-                MAX_UNPACKED_BYTES / 1024 / 1024
+                max_total / 1024 / 1024
             ));
         }
         out.push(Entry { path, bytes: data });

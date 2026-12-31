@@ -482,6 +482,7 @@ pub(super) async fn delete_preset(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     m.registry().config.delete_preset(&id).await?;
+    m.registry().bot_avatars.forget(&id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -399,6 +399,7 @@ pub(crate) async fn propose(reg: &Registry, args: &Value) -> Result<Proposal, St
             crate::bots::check_avatar(Some(final_kind), Some(&final_ref))?;
             new.bot.avatar_kind = Some(final_kind.into());
             new.bot.avatar_ref = Some(final_ref);
+            super::avatar::settle(&new.id, &mut new.bot);
         }
         more => {
             let names: Vec<_> = more.iter().map(|(a, _, _)| *a).collect();

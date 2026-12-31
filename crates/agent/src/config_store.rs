@@ -166,6 +166,9 @@ pub struct BotProfile {
     pub avatar_kind: Option<String>,
     /// The emoji, the icon's name, or the image's URL / blob reference.
     pub avatar_ref: Option<String>,
+    /// The revision of the animated avatar pack it shows (#328); `avatar_ref` is then the pack's
+    /// still picture. Unset, it shows none.
+    pub avatar_pack_version: Option<String>,
     /// One-line role description.
     pub bio: String,
     pub memory_scope: MemoryScope,

@@ -204,6 +204,8 @@ pub struct Registry {
     pub sandbox: oort_sandbox::SandboxHandle,
     /// Sticker packs (#45): catalog, context expansion, palettes and search.
     pub stickers: Arc<oort_stickers::StickerService>,
+    /// Animated avatar packs of bots (#328).
+    pub bot_avatars: Arc<crate::bots::avatar::BotAvatars>,
     pub(super) bg_tasks: std::sync::Mutex<
         std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
     >,
@@ -286,6 +288,7 @@ pub trait Stores:
     + oort_storage::backup::ConfigBackupStore
     + oort_storage::storage_maintenance::StorageSettingsStore
     + oort_storage::stickers::StickerStore
+    + oort_storage::BotFilesStore
     + oort_storage::notifications::NotificationStore
     + oort_storage::notifications::ChannelStore
     + oort_storage::mcp_skills::McpSkillApprovalStore
@@ -326,6 +329,7 @@ impl<
         + oort_storage::backup::ConfigBackupStore
         + oort_storage::storage_maintenance::StorageSettingsStore
         + oort_storage::stickers::StickerStore
+        + oort_storage::BotFilesStore
         + oort_storage::notifications::NotificationStore
         + oort_storage::notifications::ChannelStore
         + oort_storage::mcp_skills::McpSkillApprovalStore
@@ -437,6 +441,10 @@ impl Registry {
             ssh_hosts: store.clone(),
             nodes: Arc::new(crate::nodes::NodeHub::new(store.clone())),
             stickers: Arc::new(oort_stickers::StickerService::new(store.clone())),
+            bot_avatars: Arc::new(crate::bots::avatar::BotAvatars::new(
+                store.bots_dir().to_owned(),
+                store.clone(),
+            )),
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
             workspace_upload_max_bytes: oort_workbench::DEFAULT_UPLOAD_MAX_BYTES,
@@ -685,7 +693,10 @@ impl Registry {
             sandbox: self.sandbox.clone(),
             session_id,
             bot_id: None,
-            local_images: Some(crate::stickers::local_image_reader(self.stickers.clone())),
+            local_images: Some(crate::stickers::local_image_reader(
+                self.stickers.clone(),
+                self.bot_avatars.clone(),
+            )),
             command_terminal,
             instructions: None,
         }

@@ -12,6 +12,7 @@ use oort_stickers::tools::StickerFiles;
 use oort_stickers::{StickerScope, StickerService, prompt_section};
 use oort_tools::LocalImageReader;
 
+use crate::bots::avatar::{self, BotAvatars};
 use crate::config::SessionConfig;
 use crate::deliverables::{DeliveryOptions, read_workspace_file};
 
@@ -66,11 +67,15 @@ pub(crate) fn workspace_files(root: Option<PathBuf>) -> Option<Arc<dyn StickerFi
     root.map(|r| Arc::new(WorkspaceFiles(r)) as _)
 }
 
-/// Resolves `/api/stickers/<pack>/<id>/file` URLs for `view_image` (including bot avatars).
-struct StickerImages(Arc<StickerService>);
+/// Resolves `/api/stickers/<pack>/<id>/file` and `/api/bots/<id>/avatar/anchor` URLs for
+/// `view_image` (including bot avatars).
+struct LocalImages {
+    stickers: Arc<StickerService>,
+    avatars: Arc<BotAvatars>,
+}
 
 #[async_trait]
-impl LocalImageReader for StickerImages {
+impl LocalImageReader for LocalImages {
     async fn read(&self, api_path: &str) -> Result<Vec<u8>, ToolError> {
         let path = api_path.split('?').next().unwrap_or(api_path);
         if let Some(rest) = path.strip_prefix("/api/stickers/")
@@ -81,11 +86,15 @@ impl LocalImageReader for StickerImages {
             && !id.contains('/')
         {
             let (bytes, _mime) = self
-                .0
+                .stickers
                 .file(pack, id)
                 .await
                 .map_err(|e| ToolError::Failed(e.to_string()))?;
             return Ok(bytes);
+        }
+        if let Some(id) = avatar::anchor_bot(path) {
+            let anchor = self.avatars.anchor(id).await;
+            return Ok(anchor.map_err(|e| ToolError::Failed(e.to_string()))?.bytes);
         }
         Err(ToolError::Failed(format!(
             "unsupported local image path `{api_path}`"
@@ -93,8 +102,11 @@ impl LocalImageReader for StickerImages {
     }
 }
 
-pub(crate) fn local_image_reader(stickers: Arc<StickerService>) -> Arc<dyn LocalImageReader> {
-    Arc::new(StickerImages(stickers))
+pub(crate) fn local_image_reader(
+    stickers: Arc<StickerService>,
+    avatars: Arc<BotAvatars>,
+) -> Arc<dyn LocalImageReader> {
+    Arc::new(LocalImages { stickers, avatars })
 }
 
 #[cfg(test)]

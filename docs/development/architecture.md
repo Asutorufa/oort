@@ -137,7 +137,7 @@ for; this table is a map, not a substitute for those comments.
 | `subagent.rs`, `title.rs`, `side_ask.rs`, `commands.rs`, `plan_mode/` | Subagents, titles, side questions, `/` commands, Plan and Act |
 | `external_agent/`, `acp/`, `codex_app_server/`, `handoff/` | External agents (protocol-neutral layer and the two protocols) and handoff between agents |
 | `project_docs_api.rs` | REST API of the project knowledge base (#109); the rest is in `oort-project-docs` |
-| `bots.rs`, `bots/` | Named Bots (#256): tool/app caps, persona prompt, memory scope, `list_bots` / `get_bot` / `save_bot` |
+| `bots.rs`, `bots/` | Named Bots (#256): tool/app caps, persona prompt, memory scope, `list_bots` / `get_bot` / `save_bot`, animated avatar packs (`bots/avatar/`, #328) |
 | `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, a session's stickers and their REST API, Mission Control |
 | `share/` | Sharing (#305): snapshots and files (`mod.rs`), bots, presets and templates (`bundles.rs`), pictures from other sites (`pictures.rs`), the import preview (`import.rs`), `/api/shares` and the public `/s/{token}` pages (`links.rs`) |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
@@ -221,6 +221,7 @@ Markdown export does not.
 | `0076_shared_snapshots` | `shared_snapshots` (#305); triggers keep the content and token of a link fixed and a revoked one revoked |
 | `0083_session_reply_peers` | `session_reply_peers` (#320): who a session may answer outside its project |
 | `0084_remote_nodes` | `remote_nodes`, `node_enrollments`; `remote_node_id` on `sessions` and `project_roots` (#322) |
+| `0085_bot_avatar_packs` | `presets.avatar_pack_version` (#328); the files are in `<data dir>/bots/<bot id>/avatar/` |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

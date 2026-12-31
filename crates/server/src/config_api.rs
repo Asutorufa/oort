@@ -665,6 +665,7 @@ impl BotInput {
             display_name: text(self.display_name, &cur.display_name),
             avatar_kind,
             avatar_ref,
+            avatar_pack_version: cur.avatar_pack_version.clone(),
             bio: self
                 .bio
                 .map(|b| b.trim().to_string())
@@ -730,7 +731,8 @@ impl PresetInput {
         if let Some(g) = &self.builtin_groups {
             crate::registry::parse_groups(g)?;
         }
-        let bot = self.bot.clone().apply(&cur.bot)?;
+        let mut bot = self.bot.clone().apply(&cur.bot)?;
+        crate::bots::avatar::settle(&cur.id, &mut bot);
         let (workspace_roots, workspace_root) = crate::preset_roots::apply(
             self.workspace_roots.clone(),
             self.workspace_root.as_ref(),

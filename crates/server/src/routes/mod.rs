@@ -150,6 +150,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::automation::routes())
         .merge(crate::proactive::routes())
         .merge(crate::backup_api::routes())
+        .merge(crate::bots::avatar::api::routes())
         .merge(crate::canvas_file::routes())
         .merge(crate::canvas_preview::routes())
         .merge(crate::catalog::routes())

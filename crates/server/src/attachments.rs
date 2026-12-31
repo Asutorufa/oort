@@ -263,7 +263,7 @@ fn content_disposition(kind: &str, filename: Option<&str>) -> String {
 
 /// The single `bytes=a-b` range asked for, as inclusive bounds. `Err` if it starts past the
 /// end; anything else that is not understood is served whole.
-fn byte_range(headers: &HeaderMap, len: u64) -> Option<Result<(u64, u64), ()>> {
+pub(crate) fn byte_range(headers: &HeaderMap, len: u64) -> Option<Result<(u64, u64), ()>> {
     let spec = headers.get(header::RANGE)?.to_str().ok()?;
     let (first, last) = spec.strip_prefix("bytes=")?.split_once('-')?;
     let end = len.checked_sub(1)?;
