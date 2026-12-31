@@ -164,6 +164,10 @@ for; this table is a map, not a substitute for those comments.
    cache keeps hitting.
 4. Events go through the session's `Hub`, which numbers them and keeps a replay buffer: a browser
    that reconnects asks for what it missed, and one that opens mid-turn gets the live turn.
+   While a compaction summary is written, `LlmCompactor` sends its reasoning and text as
+   `compaction_delta {kind: thinking|text, delta}` (batched like tool output). The hub keeps the
+   last 64 KB of each, with ages and a character count, in `LiveTurn.compaction`; none of it is
+   stored. External agents send only `compaction_started` and `compacted`.
 5. When the loop ends (idle, error or shutdown) the session leaves the active map.
 
 ## Storage

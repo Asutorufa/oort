@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use oort_agent::{AgentEvent, WaitingInfo};
+use oort_agent::{AgentEvent, CompactionDeltaKind, WaitingInfo};
 use oort_llm::ToolCall;
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -50,6 +50,76 @@ pub struct LiveElicitation {
     pub request: oort_agent::ElicitationRequest,
 }
 
+/// Bytes kept of the reasoning, and of the text, of a summary being written.
+const MAX_LIVE_COMPACTION: usize = 64 * 1024;
+
+/// Live output of the compaction in progress (`AgentEvent::CompactionDelta`). In memory only.
+/// Times are ages, so that the clocks of server and client need not agree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LiveCompaction {
+    #[serde(skip)]
+    started_at: Instant,
+    #[serde(skip)]
+    last_delta_at: Option<Instant>,
+    /// Time since the start, filled in when a client subscribes.
+    pub elapsed_ms: u64,
+    /// Time since the last output, filled in when a client subscribes; `None` before the first.
+    pub last_delta_age_ms: Option<u64>,
+    /// The end of the reasoning (at most [`MAX_LIVE_COMPACTION`] bytes).
+    pub thinking: String,
+    /// The end of the summary draft (at most [`MAX_LIVE_COMPACTION`] bytes).
+    pub text: String,
+    /// Characters received, reasoning included, also those no longer kept.
+    pub total_chars: u64,
+    /// The reasoning part of `total_chars`.
+    pub thinking_chars: u64,
+    /// The start of `thinking` or `text` was dropped.
+    pub truncated: bool,
+}
+
+impl LiveCompaction {
+    fn new() -> Self {
+        Self {
+            started_at: Instant::now(),
+            last_delta_at: None,
+            elapsed_ms: 0,
+            last_delta_age_ms: None,
+            thinking: String::new(),
+            text: String::new(),
+            total_chars: 0,
+            thinking_chars: 0,
+            truncated: false,
+        }
+    }
+
+    fn push(&mut self, kind: CompactionDeltaKind, delta: &str) {
+        self.last_delta_at = Some(Instant::now());
+        let chars = delta.chars().count() as u64;
+        self.total_chars += chars;
+        let kept = match kind {
+            CompactionDeltaKind::Thinking => {
+                self.thinking_chars += chars;
+                &mut self.thinking
+            }
+            CompactionDeltaKind::Text => &mut self.text,
+        };
+        kept.push_str(delta);
+        if kept.len() > MAX_LIVE_COMPACTION {
+            let mut cut = kept.len() - MAX_LIVE_COMPACTION;
+            while !kept.is_char_boundary(cut) {
+                cut += 1;
+            }
+            kept.drain(..cut);
+            self.truncated = true;
+        }
+    }
+
+    fn stamp(&mut self) {
+        self.elapsed_ms = self.started_at.elapsed().as_millis() as u64;
+        self.last_delta_age_ms = self.last_delta_at.map(|at| at.elapsed().as_millis() as u64);
+    }
+}
+
 /// Uncommitted output of the turn in progress.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LiveTurn {
@@ -75,6 +145,9 @@ pub struct LiveTurn {
     pub drafting: Vec<DraftingCall>,
     /// A compaction summary is being written.
     pub compacting: bool,
+    /// What the summary being written looks like so far (set while `compacting`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<LiveCompaction>,
     /// Transient startup, connection, or review step currently in progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<WaitingInfo>,
@@ -102,6 +175,9 @@ impl LiveTurn {
         live.thinking_elapsed_ms = live
             .thinking_since
             .map(|since| since.elapsed().as_millis() as u64);
+        if let Some(c) = &mut live.compaction {
+            c.stamp();
+        }
         live
     }
 
@@ -183,8 +259,20 @@ impl LiveTurn {
                 }
                 AgentEvent::Waiting { info } => self.waiting = info.clone(),
                 AgentEvent::ApprovalRequired { .. } => self.waiting = None,
-                AgentEvent::CompactionStarted => self.compacting = true,
-                AgentEvent::Compacted { .. } => self.compacting = false,
+                AgentEvent::CompactionStarted => {
+                    self.compacting = true;
+                    self.compaction = Some(LiveCompaction::new());
+                }
+                // A batch flushed after an interrupt finds no compaction and is dropped.
+                AgentEvent::CompactionDelta { kind, delta } => {
+                    if let Some(c) = &mut self.compaction {
+                        c.push(*kind, delta);
+                    }
+                }
+                AgentEvent::Compacted { .. } => {
+                    self.compacting = false;
+                    self.compaction = None;
+                }
                 AgentEvent::ToolStarted { call } => {
                     self.waiting = None;
                     self.running_tools.push(call.clone());
@@ -500,6 +588,56 @@ mod tests {
         }));
         let live = hub.subscribe(None).live;
         assert!(live.tool_outputs.is_empty());
+    }
+
+    #[test]
+    fn compaction_output_is_live_and_bounded() {
+        let hub = Hub::new();
+        let agent = |event| move |seq| Envelope::Agent { seq, event };
+        let delta = |kind, delta: &str| AgentEvent::CompactionDelta {
+            kind,
+            delta: delta.into(),
+        };
+        use CompactionDeltaKind::{Text, Thinking};
+
+        hub.publish(agent(AgentEvent::CompactionStarted));
+        let c = hub.subscribe(None).live.compaction.unwrap();
+        assert_eq!((c.total_chars, c.last_delta_age_ms), (0, None));
+
+        hub.publish(agent(delta(Thinking, "hmm")));
+        hub.publish(agent(delta(Text, "要約")));
+        let live = hub.subscribe(None).live;
+        assert!(live.compacting);
+        // Never part of the answer being written.
+        assert_eq!((live.text.as_str(), live.thinking.as_str()), ("", ""));
+        let c = live.compaction.unwrap();
+        assert_eq!((c.thinking.as_str(), c.text.as_str()), ("hmm", "要約"));
+        assert_eq!((c.total_chars, c.thinking_chars), (5, 3));
+        assert!(!c.truncated);
+        assert!(c.last_delta_age_ms.is_some());
+
+        // A runaway stream keeps only its end, cut between characters.
+        hub.publish(agent(delta(Text, &"あ".repeat(MAX_LIVE_COMPACTION))));
+        hub.publish(agent(delta(Text, "end")));
+        let c = hub.subscribe(None).live.compaction.unwrap();
+        assert!(c.truncated && c.text.len() <= MAX_LIVE_COMPACTION);
+        assert!(c.text.starts_with('あ') && c.text.ends_with("あend"));
+        assert_eq!(c.total_chars, 5 + MAX_LIVE_COMPACTION as u64 + 3);
+        assert_eq!(c.thinking, "hmm");
+
+        hub.publish(agent(AgentEvent::Interrupted {
+            during: oort_agent::InterruptPoint::Compaction,
+        }));
+        hub.publish(agent(delta(Text, "late")));
+        let live = hub.subscribe(None).live;
+        assert!(!live.compacting && live.compaction.is_none());
+
+        hub.publish(agent(AgentEvent::CompactionStarted));
+        hub.publish(agent(AgentEvent::Compacted {
+            up_to_index: 1,
+            epoch: 1,
+        }));
+        assert!(hub.subscribe(None).live.compaction.is_none());
     }
 
     #[test]

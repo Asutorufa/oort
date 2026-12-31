@@ -765,6 +765,7 @@ function Session({
             await sessions.cancel(id).catch((e) => setError(errorText(e)));
             refresh();
           }}
+          onStop={() => sessions.cancel(id).then(() => {}, (e) => setError(errorText(e)))}
           providers={providerList.data ?? NO_PROVIDERS}
           models={models === "failed" ? [] : models}
           branchPoints={branchPoints}

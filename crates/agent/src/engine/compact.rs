@@ -36,6 +36,7 @@ impl Agent {
                 system_prompt: state.system_prompt(),
                 previous: state.latest_checkpoint(),
                 span: &state.messages()[from..up_to_index],
+                events: &self.events,
             };
             let fut = compactor.summarize(input, turn_cancel.clone());
             tokio::pin!(fut);
