@@ -18,9 +18,6 @@ interface Layer {
 const last = new Map<string, { layer: Layer; at: number }>();
 const RESUME_MS = 1000;
 
-/** How long one clip fades into the next (`.bot-stage-layer`). */
-const FADE_MS = 250;
-
 export interface BotStageProps {
   id: string;
   version: string | null | undefined;
@@ -36,10 +33,10 @@ export interface BotStageProps {
 }
 
 /**
- * A bot's figure (#328): the clip of its pack for what it is doing. The next clip fades in over the
- * last one once it can be drawn, and only then does that one fade out, so nothing flashes in
- * between. It rests off screen and in a hidden tab, and with reduced motion only the still picture
- * is shown.
+ * A bot's figure (#328): the clip of its pack for what it is doing. The previous clip stays visible
+ * until the next one is decoded, then swaps cleanly with a subtle bottom-anchored pop so transparent
+ * figures never double-expose or flash blank. It rests off screen and in a hidden tab, and with
+ * reduced motion only the still picture is shown.
  */
 export function BotStage({ id, version, manifest, clip, size, round, onFail }: BotStageProps) {
   const reduced = useReducedMotion() ?? false;
@@ -63,7 +60,7 @@ export function BotStage({ id, version, manifest, clip, size, round, onFail }: B
     if (before && !reduced && Date.now() - before.at < RESUME_MS) return before.layer;
     return { url: packFileUrl(id, "anchor", version), file: null, video: false, loop: true };
   });
-  const [leaving, setLeaving] = useState<Layer | null>(null);
+  const [pop, setPop] = useState(0);
   /** The layers there now that can be drawn. */
   const [ready, setReady] = useState<ReadonlySet<string>>(new Set());
   const mark = useCallback((of: string, there: boolean) => {
@@ -79,29 +76,22 @@ export function BotStage({ id, version, manifest, clip, size, round, onFail }: B
   const arrived = placed.url === url || ready.has(url);
   useEffect(() => {
     if (!arrived || placed.url === url) return;
-    const timer = setTimeout(() => {
-      setLeaving(placed);
-      setPlaced({ url, file, video, loop });
-    }, FADE_MS);
-    return () => clearTimeout(timer);
+    // Animate only real state-to-state switches, not the initial anchor -> first clip reveal.
+    if (placed.file !== null && file !== null) setPop((n) => n + 1);
+    setPlaced({ url, file, video, loop });
   }, [arrived, placed, url, file, video, loop]);
-  useEffect(() => {
-    if (!leaving) return;
-    const timer = setTimeout(() => setLeaving(null), FADE_MS);
-    return () => clearTimeout(timer);
-  }, [leaving]);
 
   const current = useRef(placed);
   current.current = arrived ? next : placed;
   useEffect(() => () => void last.set(key, { layer: current.current, at: Date.now() }), [key]);
 
   const layers = [{ layer: next, on: arrived, z: 2 }];
-  if (placed.url !== url) layers.push({ layer: placed, on: true, z: 1 });
-  if (leaving && layers.every((l) => l.layer.url !== leaving.url)) layers.push({ layer: leaving, on: false, z: 0 });
+  if (placed.url !== url) layers.push({ layer: placed, on: !arrived, z: 1 });
   // Stacked by `z` and never moved in the page: a video that is moved stops.
   layers.sort((a, b) => (a.layer.url < b.layer.url ? -1 : 1));
 
   const background = manifest?.background ?? "transparent";
+  const popClass = pop === 0 ? "" : pop % 2 === 1 ? "pop-a" : "pop-b";
   return (
     <div
       ref={box}
@@ -109,21 +99,23 @@ export function BotStage({ id, version, manifest, clip, size, round, onFail }: B
       style={{ width: size, height: size, "--stage-bg": background.startsWith("#") ? background : undefined } as CSSProperties}
       aria-hidden="true"
     >
-      {layers.map(({ layer, on, z }) => (
-        <Media
-          key={layer.url}
-          layer={layer}
-          on={on}
-          z={z}
-          playing={playing}
-          mark={mark}
-          onError={() => {
-            const { file: bad } = layer;
-            if (bad) setBroken((b) => new Set(b).add(bad));
-            else onFail?.();
-          }}
-        />
-      ))}
+      <div className={`bot-stage-motion ${popClass}`}>
+        {layers.map(({ layer, on, z }) => (
+          <Media
+            key={layer.url}
+            layer={layer}
+            on={on}
+            z={z}
+            playing={playing}
+            mark={mark}
+            onError={() => {
+              const { file: bad } = layer;
+              if (bad) setBroken((b) => new Set(b).add(bad));
+              else onFail?.();
+            }}
+          />
+        ))}
+      </div>
     </div>
   );
 }

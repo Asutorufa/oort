@@ -137,21 +137,6 @@ impl BotAvatars {
             .ok_or_else(|| ApiError::NotFound(format!("bot {id} has no avatar pack")))
     }
 
-    /// Before a change of files: puts the built-in pack on disk if the bot has no other there.
-    async fn unpack(&self, id: &str) -> Result<(), ApiError> {
-        let Some(pack) = builtin::pack(id) else {
-            return Ok(());
-        };
-        if self.stored(id).await?.is_some() {
-            return Ok(());
-        }
-        let manifest = Manifest {
-            builtin: false,
-            ..pack.manifest.clone()
-        };
-        self.replace(id, &manifest, &pack.files).await
-    }
-
     pub async fn manifest(&self, id: &str) -> Result<Manifest, ApiError> {
         self.bot(id).await?;
         let _reading = self.files.read().await;
@@ -174,15 +159,18 @@ impl BotAvatars {
             manifest.files().find(|f| *f == name).ok_or_else(missing)?
         };
         let mime = media::mime_of(name).ok_or_else(missing)?;
-        if manifest.builtin {
-            let files = builtin::pack(id).into_iter().flat_map(|p| &p.files);
-            let bytes = files.into_iter().find(|(n, _)| n == name);
-            return Ok(File {
-                bytes: bytes.ok_or_else(missing)?.1.clone(),
-                mime,
-            });
+        // Unmodified slots of the built-in pack stay in the binary instead of being copied to disk,
+        // so updating the binary updates every slot the user did not replace.
+        if !manifest.builtin
+            && let Some(bytes) = read_plain(&self.pack_dir(id).join(name)).await?
+        {
+            return Ok(File { bytes, mime });
         }
-        let bytes = read_plain(&self.pack_dir(id).join(name)).await?;
+        let bytes = builtin::pack(id)
+            .into_iter()
+            .flat_map(|p| &p.files)
+            .find(|(n, _)| n == name)
+            .map(|(_, b)| b.clone());
         Ok(File {
             bytes: bytes.ok_or_else(missing)?,
             mime,
@@ -200,10 +188,15 @@ impl BotAvatars {
         }
         let media = media::check(bytes, slot == Slot::Anchor).map_err(ApiError::BadRequest)?;
         let _writing = self.files.write().await;
-        self.unpack(id).await?;
-        let old = self.stored(id).await?;
+        let old = self
+            .stored(id)
+            .await?
+            .or_else(|| builtin::pack(id).map(|p| p.manifest.clone()));
         let mut new = match (&old, slot) {
-            (Some(m), _) => m.clone(),
+            (Some(m), _) => Manifest {
+                builtin: false,
+                ..m.clone()
+            },
             (None, Slot::Anchor) => Manifest::new(slot.file(&media)),
             (None, _) => {
                 return Err(ApiError::BadRequest(
@@ -215,9 +208,12 @@ impl BotAvatars {
         let mut total = bytes.len() as u64;
         for other in Slot::ALL.into_iter().filter(|s| *s != slot) {
             if let Some(f) = old.as_ref().and_then(|m| m.file(other)) {
-                total += tokio::fs::metadata(dir.join(f))
-                    .await
-                    .map_or(0, |m| m.len());
+                total += match tokio::fs::metadata(dir.join(f)).await {
+                    Ok(m) => m.len(),
+                    Err(_) => builtin::pack(id)
+                        .and_then(|p| p.files.iter().find(|(n, _)| n == f))
+                        .map_or(0, |(_, b)| b.len() as u64),
+                };
             }
         }
         if total > MAX_PACK_BYTES {
@@ -242,14 +238,17 @@ impl BotAvatars {
             ));
         }
         let _writing = self.files.write().await;
-        self.unpack(id).await?;
         let old = self.existing(id).await?;
-        let mut new = old.clone();
+        let mut new = Manifest {
+            builtin: false,
+            ..old.clone()
+        };
         if new.states.remove(slot.as_str()).is_none() {
             return Err(ApiError::NotFound(format!("no `{}` clip", slot.as_str())));
         }
-        self.write_manifest(&self.pack_dir(id), Some(&old), &new)
-            .await?;
+        let dir = self.pack_dir(id);
+        tokio::fs::create_dir_all(&dir).await.map_err(io)?;
+        self.write_manifest(&dir, Some(&old), &new).await?;
         self.point(id, false).await
     }
 
@@ -274,10 +273,22 @@ impl BotAvatars {
         if new == old {
             return self.point(id, patch.active == Some(true)).await;
         }
-        self.unpack(id).await?;
+        let dir = self.pack_dir(id);
+        // Reverting metadata to the built-in defaults with no custom files on disk restores the pure
+        // built-in state instead of leaving an orphaned `manifest.json` behind.
+        if let Some(pack) = builtin::pack(id) {
+            let mut plain = pack.manifest.clone();
+            plain.builtin = false;
+            let mut cand = new.clone();
+            cand.builtin = false;
+            if cand == plain && !has_disk_media(&dir).await? {
+                remove_dir(&dir).await?;
+                return self.point(id, patch.active == Some(true)).await;
+            }
+        }
         new.builtin = false;
-        self.write_manifest(&self.pack_dir(id), Some(&old), &new)
-            .await?;
+        tokio::fs::create_dir_all(&dir).await.map_err(io)?;
+        self.write_manifest(&dir, Some(&old), &new).await?;
         self.point(id, patch.active == Some(true)).await
     }
 
@@ -378,6 +389,7 @@ impl BotAvatars {
         for file in old.iter().flat_map(|m| m.files()) {
             if !new.files().any(|f| f == file)
                 && let Err(e) = tokio::fs::remove_file(dir.join(file)).await
+                && e.kind() != ErrorKind::NotFound
             {
                 tracing::warn!(file, error = %e, "avatar file not removed");
             }
@@ -439,6 +451,20 @@ async fn write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), ApiError> {
         let _ = tokio::fs::remove_file(&tmp).await;
     }
     written.map_err(io)
+}
+
+async fn has_disk_media(dir: &Path) -> Result<bool, ApiError> {
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(e) => e,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(io(e)),
+    };
+    while let Some(entry) = entries.next_entry().await.map_err(io)? {
+        if entry.file_name().to_str() != Some(MANIFEST) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 async fn remove_dir(dir: &Path) -> Result<(), ApiError> {

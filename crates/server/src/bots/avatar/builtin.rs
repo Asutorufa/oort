@@ -70,7 +70,7 @@ mod tests {
         // Changed files: a new `VERSION`, a migration, and their hash here.
         assert_eq!(
             (super::VERSION, hex.as_str()),
-            ("builtin1", "4262dbfca9f66f68")
+            ("builtin1", "e3ceaa146a2175c6")
         );
     }
 }

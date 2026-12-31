@@ -1,13 +1,26 @@
 /* ----- a bot's animated figure (#328) ----- */
 .bot-stage { position: relative; isolation: isolate; flex: none; overflow: hidden; border-radius: 16px; }
 .bot-stage.framed { background: var(--stage-bg, var(--bg-subcard)); box-shadow: inset 0 0 0 1px var(--border-default); }
-.bot-stage-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .25s ease; }
+.bot-stage-motion { position: relative; width: 100%; height: 100%; transform-origin: center bottom; }
+.bot-stage-motion.pop-a { animation: bot-stage-pop-a 190ms cubic-bezier(.22, 1.28, .36, 1); }
+.bot-stage-motion.pop-b { animation: bot-stage-pop-b 190ms cubic-bezier(.22, 1.28, .36, 1); }
+@keyframes bot-stage-pop-a {
+  0% { transform: scale(.94, 1.05) translateY(2px); }
+  55% { transform: scale(1.03, .98) translateY(-1px); }
+  100% { transform: scale(1, 1) translateY(0); }
+}
+@keyframes bot-stage-pop-b {
+  0% { transform: scale(.94, 1.05) translateY(2px); }
+  55% { transform: scale(1.03, .98) translateY(-1px); }
+  100% { transform: scale(1, 1) translateY(0); }
+}
+.bot-stage-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
 .bot-stage-layer.shown { opacity: 1; }
 .bot-stage.round { border-radius: 999px; background: var(--accent-soft); }
 .bot-stage.round .bot-stage-layer { object-fit: cover; }
 /* The frame's line stays over a clip that fills it. */
 .bot-stage.framed::after { content: ""; position: absolute; inset: 0; z-index: 3; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border-default); pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .bot-stage-layer { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bot-stage-motion { animation: none !important; } }
 
 /* ----- in a chat: latest reply, sticky in the left margin so prose never reflows ----- */
 /* `.group` sets `contain: content`, which clips the overhang and traps `position: sticky`. */

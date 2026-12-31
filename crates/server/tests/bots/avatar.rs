@@ -233,12 +233,41 @@ async fn the_builtin_bot_has_a_pack() {
         .await;
     assert_eq!(version().await, "builtin1");
 
-    // A change is one of a copy on disk.
+    // Metadata edits write only manifest.json (never copying binary clips onto disk), and
+    // reverting to the built-in defaults restores the pure built-in state.
+    s.ok("PATCH", look, Some(json!({ "background": "solid" })))
+        .await;
+    assert_ne!(version().await, "builtin1");
+    assert!(!bots.join("oort/avatar/idle.webp").exists());
+    assert_eq!(
+        s.send("GET", &format!("{base}/idle.webp"), None)
+            .await
+            .status(),
+        200
+    );
+    s.ok("PATCH", look, Some(json!({ "background": "transparent" })))
+        .await;
+    assert_eq!(version().await, "builtin1");
+    assert_eq!(s.get(look).await["builtin"], true);
+
+    // Removing a slot stores only the updated manifest; unmodified clips stay in the binary.
     s.ok("DELETE", &format!("{base}/done"), None).await;
     assert_ne!(version().await, "builtin1");
     let m = s.get(look).await;
     assert!(m["builtin"].is_null() && m["states"]["done"].is_null());
-    assert!(bots.join("oort/avatar/idle.webp").exists());
+    assert!(!bots.join("oort/avatar/idle.webp").exists());
+    assert_eq!(
+        s.send("GET", &format!("{base}/idle.webp"), None)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        s.send("GET", &format!("{base}/done.webp"), None)
+            .await
+            .status(),
+        404
+    );
     s.ok("DELETE", base, None).await;
     assert_eq!(version().await, "builtin1");
     assert_eq!(s.get(look).await["builtin"], true);
