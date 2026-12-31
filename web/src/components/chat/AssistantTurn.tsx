@@ -1,4 +1,5 @@
 import { Fragment, useMemo, type ReactNode } from "react";
+import type { Mood } from "../../lib/botStage";
 import { StickerView } from "../stickers/Sticker";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
 import type { BranchPoint, PendingApproval, Provider, RawMessage, SessionBot, SessionNotice, TerminalInfo, ToolResult, TurnUsage, Vendor } from "../../api/types";
@@ -106,7 +107,7 @@ export interface LiveTail {
 const NO_RUNNING: Set<string> = new Set();
 const NO_OUTPUTS: Live["toolOutputs"] = {};
 
-export function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, notices, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; highlighted?: boolean; subagents: Record<string, SubagentLive>; compactions?: readonly number[]; notices?: readonly SessionNotice[]; tail?: LiveTail }) {
+export function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, notices, tail, mood }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; highlighted?: boolean; subagents: Record<string, SubagentLive>; compactions?: readonly number[]; notices?: readonly SessionNotice[]; tail?: LiveTail; mood?: Mood }) {
   const { t, fmt } = useI18n();
   const { results, actions } = env;
   const running = tail?.running ?? NO_RUNNING;
@@ -236,7 +237,7 @@ export function AssistantTurn({ msgs, env, busy, highlighted, subagents, compact
   const turnBranchPoint = firstSeq != null ? env.branchPoints.get(firstSeq) : undefined;
 
   return (
-    <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted} bot={env.bot}>
+    <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted} bot={env.bot} mood={mood}>
       {list.map((seg, i) => {
         if (seg.kind === "subagents")
           return (

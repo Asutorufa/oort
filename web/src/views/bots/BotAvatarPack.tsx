@@ -155,7 +155,7 @@ function Pack({ id, version, inUse, onChanged }: { id: string; version: string |
           {busy === "pack" ? <Spinner size={12} /> : <UploadIcon size={13} />}
           {t("bots.pack.import")}
         </button>
-        {m && (
+        {m && !m.builtin && (
           <button type="button" className="btn small ghost" disabled={!!busy} onClick={() => setClearing(true)}>
             {t("bots.pack.clear")}
           </button>

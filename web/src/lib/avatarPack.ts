@@ -21,6 +21,8 @@ export interface PackManifest {
   background: string;
   theme_hint: "light" | "dark" | null;
   states: Partial<Record<Clip, PackState>>;
+  /** The one Oort came with, which cannot be cleared. */
+  builtin?: true;
 }
 
 /** What the server takes (`bots/avatar/manifest.rs`). */

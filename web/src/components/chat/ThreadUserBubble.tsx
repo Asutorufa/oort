@@ -8,6 +8,8 @@ import type { Live } from "../../hooks/useSessionStream";
 import { PaperclipIcon, Spinner, XIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import { BotAvatar } from "../everyday/BotAvatar";
+import { BotFigure, hasPack } from "../everyday/BotFigure";
+import { clipFor, type Mood } from "../../lib/botStage";
 import { botName } from "../../lib/bots";
 import { useT } from "../../i18n";
 import { splitHostBlocks } from "../../lib/hostBlocks";
@@ -176,18 +178,28 @@ function SkillReport({ skill, error, body }: { skill: string; error: boolean; bo
  * (thinking, tools, subagents, approvals, the answer) stacks in a single column next to it.
  * The mark turns while the agent works.
  */
-export function Turn({ mark = true, state = "idle", seq, highlighted, bot, children }: { mark?: boolean; state?: MarkState; seq?: number; highlighted?: boolean; bot?: SessionBot; children: ReactNode }) {
+export function Turn({ mark = true, state = "idle", seq, highlighted, bot, mood, children }: { mark?: boolean; state?: MarkState; seq?: number; highlighted?: boolean; bot?: SessionBot; mood?: Mood; children: ReactNode }) {
   const t = useT();
   const working = state !== "idle";
   // A Named Bot (#256) answers with its own face in the gutter and its name over the reply.
   const face = mark && bot;
+  // The latest turn of a bot with an animated pack (#328) has its figure over the text, not in the
+  // gutter: the text keeps its width when the next turn takes the figure over.
+  const stage = mood && face && hasPack(bot) ? bot : undefined;
   return (
     <div className={`row-assistant ${working ? "live" : ""} ${highlighted ? "msg-flash" : ""} ${face ? "has-bot" : ""}`} data-msg-seq={seq}>
-      <div className={`avatar ${face ? "bot-face" : ""}`} role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
-        {face ? <BotAvatar bot={bot} size={24} /> : mark && <OortMark size={18} state={state} />}
+      <div className={`avatar ${face && !stage ? "bot-face" : ""}`} role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
+        {stage ? null : face ? <BotAvatar bot={bot} size={24} /> : mark && <OortMark size={18} state={state} />}
       </div>
       <div className="assistant-body">
-        {face && <span className="msg-bot-name">{botName(bot)}</span>}
+        {stage && mood && (
+          <div className="msg-stage">
+            <BotFigure bot={stage} clip={clipFor(mood)} size={68} />
+            <span className="msg-stage-name">{botName(stage)}</span>
+            {mood !== "idle" && mood !== "done" && <span className={`msg-stage-mood ${mood}`}>{t(`bots.stage.${mood}`)}</span>}
+          </div>
+        )}
+        {face && !stage && <span className="msg-bot-name">{botName(bot)}</span>}
         {children}
       </div>
     </div>

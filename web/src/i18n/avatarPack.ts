@@ -28,6 +28,9 @@ export const avatarPackEn = {
   "bots.pack.clear": "Remove all",
   "bots.pack.clearTitle": "Remove the animated avatar?",
   "bots.pack.clearBody": "Its files are deleted. This cannot be undone.",
+  "bots.stage.thinking": "Thinking",
+  "bots.stage.working": "Working",
+  "bots.stage.waiting": "Waiting for you",
 } satisfies Record<string, Message>;
 
 export type AvatarPackKey = keyof typeof avatarPackEn;
@@ -59,6 +62,9 @@ export const avatarPackJa: Record<AvatarPackKey, Message> = {
   "bots.pack.clear": "すべて削除",
   "bots.pack.clearTitle": "動くアバターを削除しますか？",
   "bots.pack.clearBody": "ファイルは削除され、元に戻せません。",
+  "bots.stage.thinking": "思考中",
+  "bots.stage.working": "作業中",
+  "bots.stage.waiting": "あなたの返答待ち",
 };
 
 export const avatarPackKo: Record<AvatarPackKey, Message> = {
@@ -88,4 +94,7 @@ export const avatarPackKo: Record<AvatarPackKey, Message> = {
   "bots.pack.clear": "모두 삭제",
   "bots.pack.clearTitle": "움직이는 아바타를 삭제할까요?",
   "bots.pack.clearBody": "파일이 삭제되며 되돌릴 수 없습니다.",
+  "bots.stage.thinking": "생각 중",
+  "bots.stage.working": "작업 중",
+  "bots.stage.waiting": "답변 대기 중",
 };

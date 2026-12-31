@@ -1,7 +1,9 @@
 import { motion } from "motion/react";
+import { useState } from "react";
 import type { Preset } from "../../api/types";
 import { ArrowDownIcon, ArrowUpIcon, StarIcon } from "../../brand/Icons";
 import { BotAvatar } from "../../components/everyday/BotAvatar";
+import { BotFigure, hasPack } from "../../components/everyday/BotFigure";
 import { ShareBundleButton } from "../../components/share/ShareButtons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
@@ -32,6 +34,8 @@ export function BotCard({
 }) {
   const t = useT();
   const name = botName(bot);
+  // `null` until the first time: a roster at rest asks for no pack.
+  const [hovered, setHovered] = useState<boolean | null>(null);
   const primary = index === 0;
   const apps = (bot.allowed_mcp_servers ?? bot.mcp_server_ids).map((sid) => data.servers.find((s) => s.id === sid)?.name).filter(Boolean);
   const channel = data.channels.find((c) => c.chat_policy.default_preset_id === bot.id);
@@ -46,9 +50,9 @@ export function BotCard({
     bot.sticker_packs?.length === 0 ? t("bots.chip.noStickers") : null,
   ].filter(Boolean) as string[];
   return (
-    <motion.article className={`bot-card ${primary ? "default" : ""}`} layout="position" variants={enter} exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.12 } }} transition={{ layout: spring }}>
+    <motion.article className={`bot-card ${primary ? "default" : ""}`} layout="position" variants={enter} exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.12 } }} transition={{ layout: spring }} onPointerEnter={(e) => e.pointerType === "mouse" && setHovered(true)} onPointerLeave={() => setHovered((h) => h && false)}>
       <div className="bot-card-top">
-        <BotAvatar bot={bot} size={44} />
+        {hovered != null && hasPack(bot) ? <BotFigure bot={bot} clip={hovered ? "idle" : null} size={44} round /> : <BotAvatar bot={bot} size={44} />}
         <div className="bot-card-text">
           <b>{name}</b>
           {bot.bio && <p>{bot.bio}</p>}

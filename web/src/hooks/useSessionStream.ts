@@ -1,3 +1,4 @@
+import { NO_RUN, trackRun, type Run } from "../lib/botStage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions, terminals } from "../api";
 import { adoptCompaction, endCompaction, pushCompactionDelta, startCompaction, type CompactionOutcome, type LiveCompaction } from "../lib/compaction";
@@ -72,9 +73,11 @@ export interface Live {
   waiting: WaitingInfo | null;
   /** Open questions of running tools (MCP elicitation). */
   elicitations: LiveElicitation[];
+  /** How the run in progress is going, for the figure of a bot (#328). */
+  run: Run;
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], finishedTools: {}, toolOutputs: {}, compacting: false, compaction: null, compactions: [], waiting: null, elicitations: [] };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], finishedTools: {}, toolOutputs: {}, compacting: false, compaction: null, compactions: [], waiting: null, elicitations: [], run: NO_RUN };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -151,6 +154,7 @@ function fromWire(l: LiveTurnWire, held: Live): Live {
     compactions: [],
     waiting: l.waiting ?? null,
     elicitations: l.elicitations ?? [],
+    run: { ...held.run, open: l.turn != null },
   };
 }
 
@@ -335,6 +339,12 @@ export function useSessionStream(
         const next = { ...all, [callId]: update(all[callId]) };
         if (!isPrivateSession(id)) sessionStorage.setItem(timesKey(id), JSON.stringify(next));
         return next;
+      });
+
+    const follow = (ev: Parameters<typeof trackRun>[1]) =>
+      setLive((l) => {
+        const run = trackRun(l.run, ev);
+        return run === l.run ? l : { ...l, run };
       });
 
     const apply = (ev: AgentEvent) => {
@@ -621,6 +631,7 @@ export function useSessionStream(
             }
             return;
           case "agent":
+            follow(env.event);
             apply(env.event);
             const inner = env.event.event === "subagent" ? env.event.inner : env.event;
             if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta" && inner.event !== "tool_args_delta" && inner.event !== "tool_call_draft" && inner.event !== "compaction_delta") {
@@ -628,6 +639,7 @@ export function useSessionStream(
             }
             return;
           case "loop_exited":
+            follow({ event: "loop_exited" });
             push(env.seq, "loop_exited", env.error ?? "", env, !!env.error);
             setLive((l) => ({ ...committedOnly(l), ...compactionOver(l, "stopped"), runningTools: [], toolOutputs: {}, waiting: null, elicitations: [] }));
             if (!env.error) {

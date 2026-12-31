@@ -1,11 +1,22 @@
 /* ----- a bot's animated figure (#328) ----- */
-.bot-stage { position: relative; flex: none; overflow: hidden; border-radius: 16px; }
+.bot-stage { position: relative; isolation: isolate; flex: none; overflow: hidden; border-radius: 16px; }
 .bot-stage.framed { background: var(--stage-bg, var(--bg-subcard)); box-shadow: inset 0 0 0 1px var(--border-default); }
 .bot-stage-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .25s ease; }
 .bot-stage-layer.shown { opacity: 1; }
+.bot-stage.round { border-radius: 999px; background: var(--accent-soft); }
+.bot-stage.round .bot-stage-layer { object-fit: cover; }
 /* The frame's line stays over a clip that fills it. */
-.bot-stage.framed::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border-default); pointer-events: none; }
+.bot-stage.framed::after { content: ""; position: absolute; inset: 0; z-index: 3; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border-default); pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .bot-stage-layer { transition: none; } }
+
+/* ----- in a chat: over the latest reply ----- */
+.msg-stage { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.msg-stage-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+.msg-stage-mood { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 11.5px; line-height: 18px; }
+.msg-stage-mood::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+.msg-stage-mood:not(.waiting)::before { animation: msg-stage-pulse 1.4s ease-in-out infinite; }
+@keyframes msg-stage-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .msg-stage-mood::before { animation: none !important; } }
 
 /* ----- the pack in the bot editor ----- */
 .bot-pack { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
