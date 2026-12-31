@@ -17,7 +17,7 @@
 /* What was a card in a card is a plain part of the group. */
 :root[data-theme="native"] :is(
   .dsk-tile, .sbx-tile, .ssh-tile, .backup-toggle, .backup-file, .pf-tool-row, .pf-switches, .u-acp-tile,
-  .acp-recessed-box, .acp-recessed-panel, .acp-toggle-tile, .acp3-method, .ch-event, .ssh-fp-row, .ssh-keynote, .acp-inline-pill
+  .acp3-method, .ch-event, .ssh-fp-row, .ssh-keynote
 ) { border: 0; border-radius: 6px; background: transparent; box-shadow: none; }
 /* One of several: the choice lies on the group like the chosen piece of a segment. */
 :root[data-theme="native"] :is(.dsk-mode, .sbx-driver, .kind-tile, .bot-scope) { border: 1px solid transparent; border-radius: 8px; background: transparent; box-shadow: none; }

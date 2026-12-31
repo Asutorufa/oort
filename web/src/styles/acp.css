@@ -1,78 +1,38 @@
 /* External ACP agents (#118): Settings → ACP agents, chat badge, mode switcher, picker, approvals. */
 
-/* ----- Settings → External Agents (Unified Detail Card inside MasterDetail) ----- */
-.acp-detail-card {
-  background: var(--bg-surface); border: 1px solid var(--border-subtle);
-  border-radius: 14px; overflow: hidden;
-}
-.acp-section { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
-.acp-section + .acp-section { border-top: 1px solid var(--border-subtle); }
-.acp-section.is-warn { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+/* ----- Settings → External agents: a title, then sections told apart by a line (split-view.css) ----- */
+.acp-agent { display: flex; flex-direction: column; }
+.acp-section { padding: 20px 0; display: flex; flex-direction: column; gap: 16px; border-top: 1px solid var(--border-subtle); }
+.acp-section.is-warn { padding-inline: 16px; background: color-mix(in srgb, var(--warn) 6%, transparent); }
 .acp-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .acp-section-title { min-width: 0; flex: 1; }
-.acp-section-head h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-primary); }
-.acp-section-head p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
+.acp-section h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-primary); }
+.acp-section-head p { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
 .acp-section-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .acp-section .btn { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.acp-section .grid2 { gap: 16px; align-items: start; }
+.acp-section .segmented { flex-wrap: wrap; max-width: 100%; }
 
-.acp-identity { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px; }
+/* A named part of a section. */
+.acp-advanced { display: flex; flex-direction: column; gap: 24px; }
+.acp-group { display: flex; flex-direction: column; gap: 12px; }
+.acp-group h3 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-primary); }
+.acp-group p { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+
+.acp-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding-bottom: 20px; }
 .acp-identity-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .acp-id-chip { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.acp-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 
-.acp-name-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
-.acp-inline-pill {
-  min-height: 36px; padding: 4px 12px; border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-shell) 65%, transparent);
-  display: inline-flex; align-items: center;
-}
-.acp-seg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.acp-recessed-box {
-  border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
-  background: color-mix(in srgb, var(--bg-shell) 65%, transparent); min-width: 0;
-}
-.acp-seg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.acp-seg-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
-.acp-recessed-hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
+/* What the last test found. */
+.acp-found { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.acp-found-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
+.acp-found dt { font-size: 12.5px; line-height: 22px; font-weight: 600; color: var(--text-secondary); }
+.acp-found dd { margin: 0; }
 
-.acp-recessed-panel {
-  border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px;
-  background: color-mix(in srgb, var(--bg-shell) 65%, transparent);
-}
-.acp-checkbox-pill {
-  align-self: flex-start; min-height: 36px; padding: 6px 10px; border-radius: 8px;
-  background: var(--bg-elevated); border: 1px solid var(--border-subtle);
-  display: inline-flex; align-items: center; max-width: 100%;
-}
-
-.acp-delegation-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.acp-toggle-tile {
-  border-radius: 12px; padding: 10px 12px; min-width: 0;
-  background: color-mix(in srgb, var(--bg-shell) 65%, transparent);
-}
-.acp-advertised-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
-.acp-advertised-label { font-size: 12px; font-weight: 500; color: var(--text-muted); margin-right: 2px; }
-
-.acp-fields-top { align-items: start; }
-.acp-pill-start { align-self: flex-start; }
-.acp-mcp-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.acp-mcp-lead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.acp-mcp-lead-label { font-size: 13px; font-weight: 600; color: var(--text-primary); }
-.acp-mcp-internal { padding-top: 10px; border-top: 1px solid var(--border-subtle); }
-
-.acp-card-footer {
-  background: color-mix(in srgb, var(--bg-shell) 35%, transparent);
-  flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-}
-.acp-footer-left { display: flex; align-items: center; gap: 8px; }
-.settings .acp-delete-btn {
-  background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--danger); font-weight: 500;
-}
-.settings .acp-delete-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 8%, var(--bg-elevated));
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--border-subtle));
-  color: var(--danger-hover);
-}
+.acp-agent .pf-footer { margin-top: 0; }
+.acp-agent .pf-btn { display: inline-flex; align-items: center; gap: 6px; }
+.settings .acp-agent .acp-remove { padding: 0 10px; margin-left: -10px; color: var(--danger); }
+.settings .acp-agent .acp-remove:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger-hover); }
 
 .acp-badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .acp-cap {
@@ -91,18 +51,11 @@
 .acp-tag.masked { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
 .acp-tag.reference { background: var(--accent-soft); color: var(--accent-text); }
 .acp-mcp-list { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.acp-grid-control { display: flex; align-items: center; min-height: 36px; align-self: end; }
 .acp-import { width: 100%; min-height: 220px; margin-bottom: 12px; }
 
-@media (max-width: 900px) {
-  .acp-seg-grid,
-  .acp-delegation-grid { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 640px) {
-  .acp-section { padding: 14px; }
   .acp-section-head { flex-wrap: wrap; }
-  .acp-name-row,
-  .acp-grid3 { grid-template-columns: minmax(0, 1fr); }
+  .acp-found-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .acp-kv-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .acp-kv-row .acp-tag { display: none; }
 }

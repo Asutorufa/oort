@@ -18,7 +18,7 @@
 .split-detail { min-width: 0; min-height: 0; overflow: auto; }
 .split-page { display: flex; flex-direction: column; box-sizing: border-box; max-width: 824px; min-height: 100%; margin: 0 auto; padding: 20px 32px 40px; }
 /* The bar of a form sticks to the bottom: a padding below would show what scrolls by. */
-.split-page:has(> .pf) { padding-bottom: 0; }
+.split-page:has(> .pf, > .acp-agent) { padding-bottom: 0; }
 .split-page :is(.form, .discovery, .playground, .oauth-panel) { max-width: none; }
 
 /* ----- rows of the list ----- */
@@ -37,20 +37,16 @@
 .split-page :is(.proj-head, .pf-head, .mcp-head, .mem-head, .au-head, .ch-editor-title, .ssh-title, .acp-identity, .sticker-detail-head, .form > .row) h2 { font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: -0.01em; }
 .split-page :is(
   .pf-section, .proj-card, .mem-card, .mem-danger-card, .pf-danger, .sticker-card, .ch-card, .au-section, .kb-list,
-  .ssh-card:where(:not(.is-danger, .is-warn)), .playground, .oauth-panel, .skill-preview, .acp-detail-card
+  .ssh-card:where(:not(.is-danger, .is-warn)), .playground, .oauth-panel, .skill-preview
 ) { margin: 0; padding: 20px 0 4px; border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
 .split-page > section:first-child { padding-top: 0; border-top: 0; }
-.split-page .acp-detail-card { padding: 0; border-top: 0; overflow: visible; }
-.split-page .acp-section:not(.is-warn) { padding-inline: 0; background: transparent; }
 .split-page .pf-section :is(.pf-section-head, .pf-section-body) { padding: 0; }
 .split-page .pf-section .pf-section-body { padding-top: 14px; }
 .split-page .pf-disclosure { padding: 0; }
 .split-page :is(.proj-card-head, .pf-section-head, .pf-disclosure, .mem-card-head, .mem-danger-card, .ch-card-head, .au-section-head, .ssh-card-head, .acp-section-head, .sticker-card-head, .mcp-playground-head) :is(h2, h3) { font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; }
 /* Panels inside a section are part of it. */
-.split-page :is(.acp-recessed-box, .acp-recessed-panel, .acp-toggle-tile, .acp-inline-pill, .au-card) { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.split-page .au-card { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .split-page .ssh-tile { padding: 0; border: 0; border-radius: 0; background: transparent; }
-.split-page .acp-seg-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
-.split-page .acp-seg-head { flex-direction: column; align-items: flex-start; }
 /* The box before its name, like every other checkbox. */
 .split-page .ch-event { flex-direction: row-reverse; justify-content: flex-end; padding: 4px 0; border: 0; border-radius: 6px; background: transparent; }
 
