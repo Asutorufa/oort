@@ -553,7 +553,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                   onChange={setNewReadOnly}
                   label={t("projects.rootReadOnly")}
                 />
-                <div className="row gap-xs">
+                <div className="row">
                   <button
                     type="button"
                     className="btn ghost small"

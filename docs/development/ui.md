@@ -79,6 +79,7 @@ Projects, Models, Presets, Tools & MCP, Skills and every other settings page wit
 - The list is a column of 232px from the header to the bottom of the window, on its own tone behind a 1px line. The details scroll beside it, in one centered column of at most 760px, so fields and the bar with Save and Delete end at the same edges on every page.
 - What adds an item goes into `HeaderActions` as children: it stands on top of the list, in the accent color of the theme (in Native it is a plain row, like "New chat"). `more` is what concerns the page (import, reload) and stays in the header. Without a list (no items, or 900px and below) both are in the header.
 - A section of the details has a title and a line above it, no fill. Boxes are left for warnings and for places to drop files.
+- In a `.form` a section is a `FormSection` (`components/forms`), and every control with a name is a `Field` or a `Switch` with a label. Names are words in the language of the UI, not config keys. General groups its rows the same way with `SettingsGroup` (`views/settings/Row.tsx`).
 - A project root (`ProjectRootRow`) has its name and what may be changed on one line, and the whole path on the next.
 
 ## Floating panels, menus and bars

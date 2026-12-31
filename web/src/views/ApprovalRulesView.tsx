@@ -16,6 +16,7 @@ import type { Provider } from "../api/types";
 import { CheckIcon } from "../brand/Icons";
 import { Modal } from "../components/common";
 import { AddButton, HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
+import { Field } from "../components/forms";
 import { Collapse, SegmentedControl, Select, SlideSwap, Switch } from "../components/ui";
 import { useT } from "../i18n";
 import { fade } from "../lib/motion";
@@ -392,9 +393,9 @@ export function ApprovalRulesView() {
           }}
         >
           <div className="approvals-form-grid">
-            <label>
-              <span>{t("approvals.scope")}</span>
+            <Field label={t("approvals.scope")}>
               <Select<"global" | "workspace">
+                ariaLabel={t("approvals.scope")}
                 value={scope}
                 onChange={setScope}
                 options={[
@@ -402,20 +403,20 @@ export function ApprovalRulesView() {
                   { value: "workspace", label: t("approvals.scope.workspace") },
                 ]}
               />
-            </label>
+            </Field>
             {scope === "workspace" && (
-              <label>
-                <span>{t("approvals.workspaceRoot")}</span>
+              <Field label={t("approvals.workspaceRoot")}>
                 <input
+                  aria-label={t("approvals.workspaceRoot")}
                   placeholder={t("approvals.workspacePlaceholder")}
                   value={workspaceRoot}
                   onChange={(e) => setWorkspaceRoot(e.target.value)}
                 />
-              </label>
+              </Field>
             )}
-            <label>
-              <span>{t("approvals.action")}</span>
+            <Field label={t("approvals.action")}>
               <Select<ApprovalRuleAction>
+                ariaLabel={t("approvals.action")}
                 value={action}
                 onChange={setAction}
                 options={[
@@ -423,18 +424,18 @@ export function ApprovalRulesView() {
                   { value: "deny", label: t("approvals.action.deny") },
                 ]}
               />
-            </label>
-            <label>
-              <span>{t("approvals.toolName")}</span>
+            </Field>
+            <Field label={t("approvals.toolName")}>
               <input
+                aria-label={t("approvals.toolName")}
                 placeholder={t("approvals.toolPlaceholder")}
                 value={toolName}
                 onChange={(e) => setToolName(e.target.value)}
               />
-            </label>
-            <label>
-              <span>{t("approvals.matchType")}</span>
+            </Field>
+            <Field label={t("approvals.matchType")}>
               <Select<ApprovalMatchType>
+                ariaLabel={t("approvals.matchType")}
                 value={matchType}
                 onChange={setMatchType}
                 options={[
@@ -444,23 +445,23 @@ export function ApprovalRulesView() {
                   { value: "exact", label: t("approvals.match.exact") },
                 ]}
               />
-            </label>
-            <label className="approvals-span-2">
-              <span>{t("approvals.pattern")}</span>
+            </Field>
+            <Field className="approvals-span-2" label={t("approvals.pattern")}>
               <input
+                aria-label={t("approvals.pattern")}
                 placeholder={t("approvals.patternPlaceholder")}
                 value={pattern}
                 onChange={(e) => setPattern(e.target.value)}
               />
-            </label>
-            <label className="approvals-span-2">
-              <span>{t("approvals.note")}</span>
+            </Field>
+            <Field className="approvals-span-2" label={t("approvals.note")}>
               <input
+                aria-label={t("approvals.note")}
                 placeholder={t("approvals.notePlaceholder")}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
-            </label>
+            </Field>
           </div>
           <div className="approvals-form-actions">
             {editingId && (
@@ -508,9 +509,9 @@ export function ApprovalRulesView() {
         </div>
 
         <div className="approvals-reviewer-grid">
-          <label>
-            <span>{t("approvals.reviewerKind")}</span>
+          <Field label={t("approvals.reviewerKind")}>
             <Select<ApprovalReviewerKind>
+              ariaLabel={t("approvals.reviewerKind")}
               value={reviewer.kind}
               onChange={(kind) =>
                 setReviewer((prev) => ({
@@ -521,26 +522,26 @@ export function ApprovalRulesView() {
               }
               options={KINDS.map((k) => ({ value: k, label: t(`approvals.reviewerKind.${k}`) }))}
             />
-          </label>
+          </Field>
 
-          <label>
-            <span>{t("approvals.reviewerMaxBytes")}</span>
+          <Field label={t("approvals.reviewerMaxBytes")}>
             <input
+              aria-label={t("approvals.reviewerMaxBytes")}
               type="number"
               min={256}
               max={65536}
               value={reviewer.max_arg_bytes}
               onChange={(e) => setReviewer((prev) => ({ ...prev, max_arg_bytes: Number(e.target.value) || 4096 }))}
             />
-          </label>
+          </Field>
 
           <SlideSwap vertical id={reviewer.kind} at={KINDS.indexOf(reviewer.kind)} className="approvals-kind">
             <div className="approvals-kind-fields">
               {reviewer.kind === "chat_model" && (
                 <>
-                  <label>
-                    <span>{t("approvals.reviewerProvider")}</span>
+                  <Field label={t("approvals.reviewerProvider")}>
                     <Select
+                      ariaLabel={t("approvals.reviewerProvider")}
                       value={reviewer.provider_id ?? ""}
                       onChange={(v) => setReviewer((prev) => ({ ...prev, provider_id: v || null }))}
                       options={[
@@ -551,44 +552,42 @@ export function ApprovalRulesView() {
                         })),
                       ]}
                     />
-                  </label>
-                  <label>
-                    <span>{t("approvals.reviewerModel")}</span>
+                  </Field>
+                  <Field label={t("approvals.reviewerModel")}>
                     <input
+                      aria-label={t("approvals.reviewerModel")}
                       placeholder={reviewer.provider_id ? t("approvals.reviewerModelPlaceholder") : t("approvals.reviewerModelSameAsChat")}
                       value={reviewer.model ?? ""}
                       onChange={(e) => setReviewer((prev) => ({ ...prev, model: e.target.value || null }))}
                     />
-                  </label>
+                  </Field>
                 </>
               )}
 
               {(reviewer.kind === "systemone" || reviewer.kind === "webhook") && (
-                <label className="approvals-span-2">
-                  <span>{t("approvals.reviewerEndpoint")}</span>
+                <Field className="approvals-span-2" label={t("approvals.reviewerEndpoint")}>
                   <input
+                    aria-label={t("approvals.reviewerEndpoint")}
                     placeholder={t("approvals.reviewerEndpointPlaceholder")}
                     value={reviewer.endpoint_url ?? ""}
                     onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
                   />
-                </label>
+                </Field>
               )}
 
               {reviewer.kind === "local_onnx" && (
                 <>
-                  <label className="approvals-span-2">
-                    <span>{t("approvals.localModelDir")}</span>
+                  <Field className="approvals-span-2" label={t("approvals.localModelDir")}>
                     <input
+                      aria-label={t("approvals.localModelDir")}
                       placeholder={localStatus?.model_dir || t("approvals.localModelDirPlaceholder")}
                       value={reviewer.endpoint_url ?? ""}
                       onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
                     />
-                  </label>
-                  <label>
-                    <span>
-                      {t("approvals.localAllowThreshold")} ({(reviewer.allow_threshold ?? 0.96).toFixed(2)})
-                    </span>
+                  </Field>
+                  <Field label={`${t("approvals.localAllowThreshold")} (${(reviewer.allow_threshold ?? 0.96).toFixed(2)})`}>
                     <input
+                      aria-label={t("approvals.localAllowThreshold")}
                       type="range"
                       min={0.8}
                       max={0.99}
@@ -598,12 +597,10 @@ export function ApprovalRulesView() {
                         setReviewer((prev) => ({ ...prev, allow_threshold: Number(e.target.value) }))
                       }
                     />
-                  </label>
-                  <label>
-                    <span>
-                      {t("approvals.localDenyThreshold")} ({(reviewer.deny_threshold ?? 0.9).toFixed(2)})
-                    </span>
+                  </Field>
+                  <Field label={`${t("approvals.localDenyThreshold")} (${(reviewer.deny_threshold ?? 0.9).toFixed(2)})`}>
                     <input
+                      aria-label={t("approvals.localDenyThreshold")}
                       type="range"
                       min={0.7}
                       max={0.99}
@@ -613,7 +610,7 @@ export function ApprovalRulesView() {
                         setReviewer((prev) => ({ ...prev, deny_threshold: Number(e.target.value) }))
                       }
                     />
-                  </label>
+                  </Field>
                 </>
               )}
             </div>

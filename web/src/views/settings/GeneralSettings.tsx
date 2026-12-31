@@ -22,7 +22,7 @@ import { SURFACES, useTheme, type ModePreference, type SurfaceName } from "../..
 import { BackupSettings } from "./BackupSettings";
 import { ChatSceneRow } from "./ChatSceneRow";
 import { SharedLinks } from "./SharedLinks";
-import { Row } from "./Row";
+import { Row, SettingsGroup } from "./Row";
 import { WebSearchSettingsSection } from "./WebSearchSettings";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
@@ -70,7 +70,7 @@ function NotificationRows() {
   };
   const problem = permission === "denied" ? "settings.notify.denied" : permission === "unsupported" ? "settings.notify.unsupported" : null;
   return (
-    <>
+    <SettingsGroup title={t("settings.notify.heading")}>
       <Row title={t("settings.notify")} hint={t(problem ?? "settings.notify.desc")}>
         <Switch checked={on} onChange={toggle} disabled={permission === "unsupported"} ariaLabel={t("settings.notify")} />
       </Row>
@@ -87,7 +87,7 @@ function NotificationRows() {
           />
         </Row>
       )}
-    </>
+    </SettingsGroup>
   );
 }
 
@@ -147,8 +147,7 @@ function VoiceSettingsRows() {
   }));
 
   return (
-    <>
-      <div className="voice-section-head">{t("settings.voice.heading")}</div>
+    <SettingsGroup title={t("settings.voice.heading")}>
       <Row title={t("settings.voice.engine")} hint={t("settings.voice.engine.desc")}>
         <SegmentedControl<VoiceEngine>
           ariaLabel={t("settings.voice.engine")}
@@ -235,7 +234,7 @@ function VoiceSettingsRows() {
           </Row>
         </>
       )}
-    </>
+    </SettingsGroup>
   );
 }
 
@@ -322,8 +321,7 @@ function TtsSettingsRows() {
   ];
 
   return (
-    <>
-      <div className="voice-section-head">{t("settings.tts.heading")}</div>
+    <SettingsGroup title={t("settings.tts.heading")}>
       <Row title={t("settings.tts.engine")} hint={t("settings.tts.engine.desc")}>
         <SegmentedControl<TtsEngine>
           ariaLabel={t("settings.tts.engine")}
@@ -447,7 +445,7 @@ function TtsSettingsRows() {
           </Row>
         </>
       )}
-    </>
+    </SettingsGroup>
   );
 }
 
@@ -472,10 +470,7 @@ function StorageSearchSection() {
   };
 
   return (
-    <section className="voice-section" aria-labelledby="storage-heading">
-      <div className="voice-section-head" id="storage-heading">
-        {t("storage.heading")}
-      </div>
+    <SettingsGroup title={t("storage.heading")}>
       <Row title={t("storage.ftsTools")} hint={t("storage.ftsTools.desc")}>
         <div className="row-actions" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           {busy && <Spinner size={14} />}
@@ -487,7 +482,7 @@ function StorageSearchSection() {
           />
         </div>
       </Row>
-    </section>
+    </SettingsGroup>
   );
 }
 
@@ -516,48 +511,50 @@ export function GeneralSettings() {
   const { theme, modePreference, surface, setTheme, setModePreference, setSurface } = useTheme();
   return (
     <div className="setting-rows">
-      <Row title={t("settings.language")} hint={t("settings.language.desc")}>
-        <SegmentedControl<Locale>
-          ariaLabel={t("settings.language")}
-          value={locale}
-          onChange={setLocale}
-          options={["ja", "en", "ko"].map((id) => {
-            const l = LOCALES.find((x) => x.id === id)!;
-            return { value: l.id, label: <span lang={l.id}>{l.native}</span> };
-          })}
-        />
-      </Row>
-      <InterfaceModeRow />
-      <Row title={t("settings.mode")} hint={t("settings.mode.desc")}>
-        <SegmentedControl<ModePreference>
-          ariaLabel={t("settings.mode")}
-          value={modePreference}
-          onChange={setModePreference}
-          options={MODES.map((m) => ({
-            value: m.value,
-            label: (
-              <>
-                {m.icon}
-                {t(m.label)}
-              </>
-            ),
-          }))}
-        />
-      </Row>
-      <Row title={t("settings.accent")} hint={t("settings.accent.desc")}>
-        <AccentSelect value={theme} onChange={setTheme} />
-      </Row>
-      <Row title={t("settings.surface")} hint={t("settings.surface.desc")}>
-        <Select<SurfaceName>
-          className="look-select"
-          align="end"
-          ariaLabel={t("settings.surface")}
-          value={surface}
-          onChange={setSurface}
-          options={SURFACES.map((s) => ({ value: s.id, label: t(s.label), icon: <span className={`surface-swatch ${s.id}`} /> }))}
-        />
-      </Row>
-      <ChatSceneRow />
+      <SettingsGroup title={t("settings.look.heading")}>
+        <Row title={t("settings.language")} hint={t("settings.language.desc")}>
+          <SegmentedControl<Locale>
+            ariaLabel={t("settings.language")}
+            value={locale}
+            onChange={setLocale}
+            options={["ja", "en", "ko"].map((id) => {
+              const l = LOCALES.find((x) => x.id === id)!;
+              return { value: l.id, label: <span lang={l.id}>{l.native}</span> };
+            })}
+          />
+        </Row>
+        <InterfaceModeRow />
+        <Row title={t("settings.mode")} hint={t("settings.mode.desc")}>
+          <SegmentedControl<ModePreference>
+            ariaLabel={t("settings.mode")}
+            value={modePreference}
+            onChange={setModePreference}
+            options={MODES.map((m) => ({
+              value: m.value,
+              label: (
+                <>
+                  {m.icon}
+                  {t(m.label)}
+                </>
+              ),
+            }))}
+          />
+        </Row>
+        <Row title={t("settings.accent")} hint={t("settings.accent.desc")}>
+          <AccentSelect value={theme} onChange={setTheme} />
+        </Row>
+        <Row title={t("settings.surface")} hint={t("settings.surface.desc")}>
+          <Select<SurfaceName>
+            className="look-select"
+            align="end"
+            ariaLabel={t("settings.surface")}
+            value={surface}
+            onChange={setSurface}
+            options={SURFACES.map((s) => ({ value: s.id, label: t(s.label), icon: <span className={`surface-swatch ${s.id}`} /> }))}
+          />
+        </Row>
+        <ChatSceneRow />
+      </SettingsGroup>
       <NotificationRows />
       <VoiceSettingsRows />
       <TtsSettingsRows />

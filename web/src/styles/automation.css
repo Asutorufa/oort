@@ -141,7 +141,7 @@
 .au-endpoint { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 16px; background: color-mix(in srgb, var(--bg-shell) 70%, transparent); }
 .au-endpoint > div { min-width: 0; }
 .au-endpoint div .mono { font-size: 12px; line-height: 18px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.au-match { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; background: color-mix(in srgb, var(--bg-shell) 65%, transparent); }
+.au-match { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; border: 1px solid var(--border-subtle); }
 .au-match-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .au-auth .select-trigger.ghost { flex: none; border: 0; background: transparent; box-shadow: none; width: auto; height: 28px; padding: 0 4px; margin-left: -4px; }
 .au-auth .select-trigger.ghost .select-value { flex: none; }

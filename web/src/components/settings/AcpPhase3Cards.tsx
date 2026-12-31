@@ -1,10 +1,9 @@
-/** Settings → ACP agents, Phase 3 (#126): sign-in methods and client capability delegation. */
+/** Settings → ACP agents, Phase 3 (#126): sign-in methods and the agent's own sessions. */
 import { useState } from "react";
 import { errorText } from "../../api";
-import { acp, type AcpAgent, type AcpOptions, type AcpProbe } from "../../api/acp";
+import { acp, type AcpAgent, type AcpProbe } from "../../api/acp";
 import { FolderIcon, KeyIcon, Spinner } from "../../brand/Icons";
 import { useToast } from "../common/Toast";
-import { Field, Toggle } from "../forms";
 import { useT } from "../../i18n";
 
 /** The agent's `authMethods`, with Authenticate / Logout (`authenticate`, `logout`). */
@@ -117,85 +116,6 @@ export function AcpAuthCard({
         </div>
       )}
       {error && <p className="ssh-diag-msg mono">{error}</p>}
-    </section>
-  );
-}
-
-/** What Oort offers in `initialize` (terminal/*, fs/*) and the SSH reverse tunnel. */
-export function AcpClientCapsCard({
-  options,
-  setOpt,
-  ssh,
-  probe,
-  className = "ssh-card",
-}: {
-  options: AcpOptions;
-  setOpt: <K extends keyof AcpOptions>(k: K, v: AcpOptions[K]) => void;
-  ssh: boolean;
-  probe: AcpProbe | null;
-  className?: string;
-}) {
-  const t = useT();
-  const c = probe?.ok ? probe.capabilities : null;
-  const advertised: [string, boolean | undefined][] = c
-    ? [
-        ["sessionCapabilities.list", c.list],
-        ["sessionCapabilities.fork", c.fork],
-        ["sessionCapabilities.resume", c.resume],
-        ["promptCapabilities.audio", c.audio],
-        ["embeddedContext", c.embedded_context],
-      ]
-    : [];
-  return (
-    <section className={className}>
-      <div className="acp-section-head">
-        <div className="acp-section-title">
-          <h2>{t("acp3.caps.title")}</h2>
-          <p>{t("acp3.caps.sub")}</p>
-        </div>
-      </div>
-      <div className="acp-delegation-grid">
-        <div className="acp-toggle-tile">
-          <Toggle checked={options.delegate_terminal} onChange={(v) => setOpt("delegate_terminal", v)} label={t("acp3.caps.terminal")} description={t("acp3.caps.terminalHint")} />
-        </div>
-        <div className="acp-toggle-tile">
-          <Toggle checked={options.delegate_fs} onChange={(v) => setOpt("delegate_fs", v)} label={t("acp3.caps.fs")} description={t("acp3.caps.fsHint")} />
-        </div>
-      </div>
-      {ssh && (
-        <div className="acp-recessed-panel">
-          <Toggle
-            checked={options.ssh_reverse_mcp}
-            disabled={!options.expose_oort_internal_mcp}
-            onChange={(v) => setOpt("ssh_reverse_mcp", v)}
-            label={t("acp3.caps.ssh")}
-            description={t("acp3.caps.sshHint")}
-          />
-          {options.ssh_reverse_mcp && (
-            <Field label={t("acp3.caps.sshPort")} hint={t("acp3.caps.sshPortHint")}>
-              <input
-                className="mono"
-                inputMode="numeric"
-                value={options.ssh_reverse_port ? String(options.ssh_reverse_port) : ""}
-                onChange={(e) => {
-                  const n = Number(e.target.value.replace(/\D/g, ""));
-                  setOpt("ssh_reverse_port", n > 0 && n < 65536 ? n : null);
-                }}
-              />
-            </Field>
-          )}
-        </div>
-      )}
-      {advertised.length > 0 && (
-        <div className="acp-advertised-row">
-          <span className="acp-advertised-label">{t("acp3.caps.advertised")}</span>
-          {advertised.map(([name, on]) => (
-            <span key={name} className={`acp-cap ${on ? "on" : ""}`}>
-              {name}
-            </span>
-          ))}
-        </div>
-      )}
     </section>
   );
 }

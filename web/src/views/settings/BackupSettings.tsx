@@ -7,6 +7,7 @@ import { useToast } from "../../components/common/Toast";
 import { download } from "../../components/chat/ExportDialog";
 import { SegmentedControl, Switch } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
+import { SettingsGroup } from "./Row";
 
 interface Picked {
   name: string;
@@ -89,10 +90,7 @@ export function BackupSettings() {
   const changes = preview ? preview.counts.created + preview.counts.updated : 0;
 
   return (
-    <section className="backup" aria-labelledby="backup-heading">
-      <div className="voice-section-head" id="backup-heading">
-        {t("backup.heading")}
-      </div>
+    <SettingsGroup className="backup" title={t("backup.heading")}>
       <p className="backup-desc">{t("backup.desc")}</p>
 
       <div className="backup-card">
@@ -210,6 +208,6 @@ export function BackupSettings() {
           </button>
         </div>
       </div>
-    </section>
+    </SettingsGroup>
   );
 }

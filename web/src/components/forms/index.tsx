@@ -2,19 +2,29 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BUILTIN_GROUPS, type SecretSource } from "../../api/types";
 import { EyeIcon, EyeOffIcon, PlusIcon, TrashIcon } from "../../brand/Icons";
-import { Switch } from "../ui";
+import { Checkbox, Switch } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
 import { useT, type Key } from "../../i18n";
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+export function Field({ label, hint, className = "", children }: { label: string; hint?: ReactNode; className?: string; children: ReactNode }) {
   return (
     // A div, not a <label>: fields also wrap buttons and checkbox groups, which a label would
     // activate on any click.
-    <div className="field">
+    <div className={`field ${className}`}>
       <span className="field-label">{label}</span>
       {children}
       {hint && <span className="field-hint">{hint}</span>}
     </div>
+  );
+}
+
+/** Fields of one kind in a `.form`: a title with a line above it, no box. */
+export function FormSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="form-section">
+      <h3>{title}</h3>
+      {children}
+    </section>
   );
 }
 
@@ -268,31 +278,38 @@ export function GroupToggles({
 }) {
   const t = useT();
   const on = (id: string) => value.includes(id);
+  const toggle = (id: string, checked: boolean) => onChange(checked ? [...value, id] : value.filter((x) => x !== id));
+  const regularGroups = BUILTIN_GROUPS.filter((g) => g.id !== "workspace");
   return (
     <div className={`group-toggles ${compact ? "compact" : ""}`}>
-      <div className="toggle-row">
-        {BUILTIN_GROUPS.map((g) => (
-          <button
+      <div className="checks">
+        {regularGroups.map((g) => (
+          <Checkbox
             key={g.id}
-            type="button"
-            className={`toggle-chip ${on(g.id) ? "on" : ""}`}
+            checked={on(g.id)}
             title={t(`groups.${g.id}.hint` as Key)}
-            aria-pressed={on(g.id)}
-            onClick={() => onChange(on(g.id) ? value.filter((x) => x !== g.id) : [...value, g.id])}
-          >
-            {t(`groups.${g.id}` as Key)}
-          </button>
+            label={t(`groups.${g.id}` as Key)}
+            onChange={(checked) => toggle(g.id, checked)}
+          />
         ))}
       </div>
-      {on("workspace") && (
-        <WorkspacePathPicker
-          className="workspace-input"
-          value={workspaceRoot}
-          placeholder={t("groups.workspacePlaceholder")}
-          ariaLabel={t("groups.workspace")}
-          onChange={onWorkspaceRoot}
+      <div className="group-workspace-row">
+        <Checkbox
+          checked={on("workspace")}
+          title={t("groups.workspace.hint")}
+          label={t("groups.workspace")}
+          onChange={(checked) => toggle("workspace", checked)}
         />
-      )}
+        {on("workspace") && (
+          <WorkspacePathPicker
+            className="workspace-input"
+            value={workspaceRoot}
+            placeholder={t("groups.workspacePlaceholder")}
+            ariaLabel={t("groups.workspace")}
+            onChange={onWorkspaceRoot}
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -138,6 +138,7 @@ export function Checkbox({
   onChange,
   label,
   ariaLabel,
+  title,
   disabled,
   className = "",
 }: {
@@ -145,6 +146,7 @@ export function Checkbox({
   onChange: (v: boolean) => void;
   label?: ReactNode;
   ariaLabel?: string;
+  title?: string;
   disabled?: boolean;
   className?: string;
 }) {
@@ -154,6 +156,7 @@ export function Checkbox({
       role="checkbox"
       aria-checked={checked}
       aria-label={ariaLabel}
+      title={title}
       disabled={disabled}
       className={`checkbox ${checked ? "on" : ""} ${className}`}
       onClick={() => onChange(!checked)}

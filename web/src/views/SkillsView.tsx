@@ -4,7 +4,7 @@ import { errorText, skills } from "../api";
 import type { Skill, SkillInput, SkillsReload } from "../api/types";
 import { Markdown } from "../components/chat/LazyMarkdown";
 import { ConfirmModal, ErrorBar } from "../components/common";
-import { Field, Toggle } from "../components/forms";
+import { Field, FormSection, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
 import { AddMenu } from "../components/settings/AddMenu";
 import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect, useCollapsedList } from "../components/settings/MasterDetail";
@@ -260,62 +260,66 @@ export function SkillsView({ selected }: { selected: string | null }) {
               </div>
             ) : (
               <>
-                <div className="grid2">
-                  <Field label={t("skills.name")} hint={t("skills.nameHint")}>
-                    <input className="mono" value={form.name} disabled={!editable} onChange={(e) => set("name", e.target.value)} />
-                  </Field>
-                  <Field label={t("skills.tags")} hint={t("skills.tagsHint")}>
-                    <input value={form.tags} disabled={!editable} onChange={(e) => set("tags", e.target.value)} />
-                  </Field>
-                </div>
-                <Field label={t("skills.description")} hint={t("skills.descriptionHint")}>
-                  <input value={form.description} disabled={!editable} onChange={(e) => set("description", e.target.value)} />
-                </Field>
-                <div className="grid2">
-                  <Field label={t("skills.invocation")} hint={t("skills.invocationHint")}>
-                    <Toggle checked={form.user_invocable} onChange={(v) => editable && set("user_invocable", v)} label={t("skills.showAsCommand")} />
-                  </Field>
-                  <Field label={t("skills.argHint")} hint={t("skills.argHintHint")}>
-                    <input className="mono" value={form.argument_hint} disabled={!editable} placeholder="<target>" onChange={(e) => set("argument_hint", e.target.value)} />
-                  </Field>
-                </div>
-                <div className="grid2">
-                  <Field label={t("skills.execMode")} hint={t("skills.execModeHint")}>
-                    <SegmentedControl
-                      ariaLabel={t("skills.execMode")}
-                      disabled={!editable}
-                      value={form.execution_mode}
-                      onChange={(v) => set("execution_mode", v)}
-                      options={[
-                        { value: "inline", label: t("skills.inline"), title: t("skills.inlineHint") },
-                        { value: "subagent", label: t("skills.subagent"), title: t("skills.subagentHint") },
-                      ]}
-                    />
-                  </Field>
-                  {form.execution_mode === "subagent" && (
-                    <Field label={t("skills.profile")} hint={t("skills.profileHint")}>
-                      <input
-                        className="mono"
-                        list="subagent-profiles"
-                        value={form.subagent_profile}
-                        disabled={!editable}
-                        placeholder="explorer"
-                        onChange={(e) => set("subagent_profile", e.target.value)}
-                      />
-                      <datalist id="subagent-profiles">
-                        <option value="explorer">{t("subagent.explorer")}</option>
-                        <option value="researcher">{t("subagent.researcher")}</option>
-                        <option value="reviewer">{t("subagent.reviewer")}</option>
-                      </datalist>
+                <FormSection title={t("form.basics")}>
+                  <div className="grid2">
+                    <Field label={t("skills.name")} hint={t("skills.nameHint")}>
+                      <input className="mono" value={form.name} disabled={!editable} onChange={(e) => set("name", e.target.value)} />
                     </Field>
-                  )}
-                </div>
-                <Field label={t("skills.tools")} hint={t("skills.toolsHint")}>
-                  <input className="mono" value={form.allowed_tools} disabled={!editable} onChange={(e) => set("allowed_tools", e.target.value)} />
-                </Field>
-                <Field label={t("skills.body")}>
-                  <textarea className="mono" rows={16} value={form.body} disabled={!editable} onChange={(e) => set("body", e.target.value)} />
-                </Field>
+                    <Field label={t("skills.tags")} hint={t("skills.tagsHint")}>
+                      <input value={form.tags} disabled={!editable} onChange={(e) => set("tags", e.target.value)} />
+                    </Field>
+                  </div>
+                  <Field label={t("skills.description")} hint={t("skills.descriptionHint")}>
+                    <input value={form.description} disabled={!editable} onChange={(e) => set("description", e.target.value)} />
+                  </Field>
+                </FormSection>
+                <FormSection title={t("form.behavior")}>
+                  <div className="grid2">
+                    <Field label={t("skills.invocation")} hint={t("skills.invocationHint")}>
+                      <Toggle checked={form.user_invocable} onChange={(v) => editable && set("user_invocable", v)} label={t("skills.showAsCommand")} />
+                    </Field>
+                    <Field label={t("skills.argHint")} hint={t("skills.argHintHint")}>
+                      <input className="mono" value={form.argument_hint} disabled={!editable} placeholder="<target>" onChange={(e) => set("argument_hint", e.target.value)} />
+                    </Field>
+                  </div>
+                  <div className="grid2">
+                    <Field label={t("skills.execMode")} hint={t("skills.execModeHint")}>
+                      <SegmentedControl
+                        ariaLabel={t("skills.execMode")}
+                        disabled={!editable}
+                        value={form.execution_mode}
+                        onChange={(v) => set("execution_mode", v)}
+                        options={[
+                          { value: "inline", label: t("skills.inline"), title: t("skills.inlineHint") },
+                          { value: "subagent", label: t("skills.subagent"), title: t("skills.subagentHint") },
+                        ]}
+                      />
+                    </Field>
+                    {form.execution_mode === "subagent" && (
+                      <Field label={t("skills.profile")} hint={t("skills.profileHint")}>
+                        <input
+                          className="mono"
+                          list="subagent-profiles"
+                          value={form.subagent_profile}
+                          disabled={!editable}
+                          placeholder="explorer"
+                          onChange={(e) => set("subagent_profile", e.target.value)}
+                        />
+                        <datalist id="subagent-profiles">
+                          <option value="explorer">{t("subagent.explorer")}</option>
+                          <option value="researcher">{t("subagent.researcher")}</option>
+                          <option value="reviewer">{t("subagent.reviewer")}</option>
+                        </datalist>
+                      </Field>
+                    )}
+                  </div>
+                  <Field label={t("skills.tools")} hint={t("skills.toolsHint")}>
+                    <input className="mono" value={form.allowed_tools} disabled={!editable} onChange={(e) => set("allowed_tools", e.target.value)} />
+                  </Field>
+                </FormSection>
+                <FormSection title={t("skills.body")}>
+                  <textarea className="mono" rows={16} aria-label={t("skills.body")} value={form.body} disabled={!editable} onChange={(e) => set("body", e.target.value)} />
+                </FormSection>
                 {editable && (
                   <div className="row actions">
                     <button className="btn primary" onClick={save}>

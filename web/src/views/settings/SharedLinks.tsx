@@ -8,6 +8,7 @@ import { useToast } from "../../components/common/Toast";
 import { ExpirySelect, expiryTime } from "../../components/share/LinkMaker";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type Key } from "../../i18n";
+import { SettingsGroup } from "./Row";
 
 const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
@@ -30,10 +31,7 @@ export function SharedLinks() {
   const now = Date.now();
 
   return (
-    <section className="backup" aria-labelledby="shared-links-heading">
-      <div className="voice-section-head" id="shared-links-heading">
-        {t("share.links.title")}
-      </div>
+    <SettingsGroup className="backup" title={t("share.links.title")}>
       <p className="backup-desc">{t("share.links.desc")}</p>
       <ErrorBar error={error ?? links.error} />
       {links.data?.length === 0 && <p className="backup-empty">{t("share.links.empty")}</p>}
@@ -94,6 +92,6 @@ export function SharedLinks() {
           })}
         </ul>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

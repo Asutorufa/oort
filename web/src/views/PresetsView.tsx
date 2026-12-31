@@ -6,7 +6,7 @@ import { LayersIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { Badge, ConfirmModal, ErrorBar } from "../components/common";
-import { Field, GroupToggles } from "../components/forms";
+import { Field, FormSection, GroupToggles } from "../components/forms";
 import { AddMenu } from "../components/settings/AddMenu";
 import { EmptyState, HeaderActions, MasterList, SplitView, useAutoSelect } from "../components/settings/MasterDetail";
 import { onImported, openShare } from "../components/share/events";
@@ -182,157 +182,164 @@ export function PresetsView({ selected }: { selected: string | null }) {
                 </button>
               )}
             </div>
-            <div className="grid2">
-              <Field label={t("presets.name")}>
-                <input value={form.name} onChange={(e) => set("name", e.target.value)} />
-              </Field>
-              <Field label={t("presets.description")}>
-                <input value={form.description} onChange={(e) => set("description", e.target.value)} />
-              </Field>
-            </div>
-            <div className="grid2">
-              <Field label={t("presets.provider")}>
-                <Select
-                  ariaLabel={t("presets.provider")}
-                  placeholder={t("presets.pickProvider")}
-                  value={form.provider_id || null}
-                  onChange={(v) => set("provider_id", v)}
-                  options={(providerList.data ?? []).map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                    tag: p.is_enabled ? p.default_model || t("presets.noDefaultModel") : t("common.disabled"),
-                    icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
-                  }))}
-                />
-              </Field>
-              <Field label={t("presets.model")} hint={t("presets.modelHint")}>
-                <input value={form.model} placeholder={provider?.default_model || t("presets.modelName")} onChange={(e) => set("model", e.target.value)} />
-              </Field>
-            </div>
-            <Field label={t("presets.systemPrompt")}>
-              <textarea rows={6} value={form.system_prompt} onChange={(e) => set("system_prompt", e.target.value)} />
-            </Field>
-            <Field label={t("presets.mcp")}>
-              <div className="checks">
-                {(serverList.data ?? []).map((s) => (
-                  <Checkbox
-                    key={s.id}
-                    checked={form.mcp_server_ids.includes(s.id)}
-                    onChange={(on) =>
-                      set("mcp_server_ids", on ? [...form.mcp_server_ids, s.id] : form.mcp_server_ids.filter((x) => x !== s.id))
-                    }
-                    label={
-                      <>
-                        <span className="mono">{s.name}</span> {!s.is_enabled && <Badge>{t("common.disabled")}</Badge>}
-                      </>
-                    }
-                  />
-                ))}
-                {serverList.data?.length === 0 && <span className="muted">{t("presets.noMcp")}</span>}
+            <FormSection title={t("form.basics")}>
+              <div className="grid2">
+                <Field label={t("presets.name")}>
+                  <input value={form.name} onChange={(e) => set("name", e.target.value)} />
+                </Field>
+                <Field label={t("presets.description")}>
+                  <input value={form.description} onChange={(e) => set("description", e.target.value)} />
+                </Field>
               </div>
-            </Field>
-            <Field label={t("presets.groups")} hint={t("presets.groupsHint")}>
-              <GroupToggles
-                value={form.builtin_groups}
-                onChange={(v) => set("builtin_groups", v)}
-                workspaceRoot={form.workspace_root ?? ""}
-                onWorkspaceRoot={(v) => set("workspace_root", v)}
-              />
-            </Field>
-            <Field label={t("presets.skills")} hint={t("presets.skillsHint")}>
-              <div className="checks">
-                {(skillList.data ?? []).map((k) => (
-                  <Checkbox
-                    key={k.id}
-                    checked={form.skill_ids.includes(k.id)}
-                    onChange={(on) => set("skill_ids", on ? [...form.skill_ids, k.id] : form.skill_ids.filter((x) => x !== k.id))}
-                    label={
-                      <span title={k.description}>
-                        <span className="mono">/{k.name}</span>
-                      </span>
-                    }
+              <div className="grid2">
+                <Field label={t("presets.provider")}>
+                  <Select
+                    ariaLabel={t("presets.provider")}
+                    placeholder={t("presets.pickProvider")}
+                    value={form.provider_id || null}
+                    onChange={(v) => set("provider_id", v)}
+                    options={(providerList.data ?? []).map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      tag: p.is_enabled ? p.default_model || t("presets.noDefaultModel") : t("common.disabled"),
+                      icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
+                    }))}
                   />
-                ))}
-                {skillList.data?.length === 0 && <span className="muted">{t("skills.none")}</span>}
+                </Field>
+                <Field label={t("presets.model")} hint={t("presets.modelHint")}>
+                  <input value={form.model} placeholder={provider?.default_model || t("presets.modelName")} onChange={(e) => set("model", e.target.value)} />
+                </Field>
               </div>
-            </Field>
-            <div className="grid2">
-              <Field label={t("policy.label")}>
-                <Select<ApprovalPolicy>
-                  ariaLabel={t("policy.label")}
-                  value={form.approval_policy}
-                  onChange={(v) => set("approval_policy", v)}
-                  options={APPROVAL_POLICIES.map((p) => ({ value: p.value, label: t(p.label), description: t(p.hint) }))}
-                />
+              <Field label={t("presets.systemPrompt")}>
+                <textarea rows={6} value={form.system_prompt} onChange={(e) => set("system_prompt", e.target.value)} />
               </Field>
-              <Field label={t("plan.presetMode")} hint={t("plan.presetModeHint")}>
-                <SegmentedControl<SessionMode>
-                  full
-                  size="sm"
-                  ariaLabel={t("plan.presetMode")}
-                  value={form.session_mode}
-                  onChange={(v) => set("session_mode", v)}
-                  options={[
-                    { value: "act", label: t("plan.act") },
-                    { value: "plan", label: t("plan.plan") },
-                  ]}
-                />
-              </Field>
-              <Field label={t("reasoning.label")} hint={reasoning.note ?? reasoning.description}>
-                <SegmentedControl<ReasoningEffort>
-                  full
-                  size="sm"
-                  ariaLabel={t("reasoning.label")}
-                  value={reasoning.value}
-                  onChange={(v) => set("reasoning_effort", v)}
-                  options={reasoning.options}
-                />
-              </Field>
-            </div>
-            <Field label={t("visuals.label")} hint={t(`visuals.${form.visuals ?? "auto"}.hint`)}>
-              <SegmentedControl<Visuals>
-                size="sm"
-                ariaLabel={t("visuals.label")}
-                value={form.visuals ?? "auto"}
-                onChange={(v) => set("visuals", v)}
-                options={VISUALS.map((v) => ({ value: v, label: t(`visuals.${v}`), title: t(`visuals.${v}.hint`) }))}
-              />
-            </Field>
-            <Field label={t("stickers.preset.label")} hint={t("stickers.preset.hint")}>
-              <SegmentedControl<"follow" | "off" | "choose">
-                size="sm"
-                ariaLabel={t("stickers.preset.label")}
-                value={form.sticker_packs == null ? "follow" : form.sticker_packs.length ? "choose" : "off"}
-                onChange={(v) => set("sticker_packs", v === "follow" ? null : v === "off" ? [] : stickerPacks.some((p) => p.ai_enabled) ? stickerPacks.filter((p) => p.ai_enabled).map((p) => p.id) : stickerPacks.slice(0, 1).map((p) => p.id))}
-                options={[
-                  { value: "follow", label: t("stickers.preset.follow") },
-                  { value: "off", label: t("stickers.preset.off") },
-                  { value: "choose", label: t("stickers.preset.choose") },
-                ]}
-              />
-              {form.sticker_packs != null && form.sticker_packs.length > 0 && (
-                <div className="sticker-preset-packs">
-                  {stickerPacks.map((p) => (
+            </FormSection>
+            <FormSection title={t("form.tools")}>
+              <Field label={t("presets.mcp")}>
+                <div className="checks">
+                  {(serverList.data ?? []).map((s) => (
                     <Checkbox
-                      key={p.id}
-                      checked={form.sticker_packs?.includes(p.id) ?? false}
-                      onChange={(on) => {
-                        const cur = form.sticker_packs ?? [];
-                        const next = on ? [...cur, p.id] : cur.filter((x) => x !== p.id);
-                        set("sticker_packs", next.length ? next : []);
-                      }}
-                      label={p.name}
+                      key={s.id}
+                      checked={form.mcp_server_ids.includes(s.id)}
+                      onChange={(on) =>
+                        set("mcp_server_ids", on ? [...form.mcp_server_ids, s.id] : form.mcp_server_ids.filter((x) => x !== s.id))
+                      }
+                      label={
+                        <>
+                          <span className="mono">{s.name}</span> {!s.is_enabled && <Badge>{t("common.disabled")}</Badge>}
+                        </>
+                      }
                     />
                   ))}
+                  {serverList.data?.length === 0 && <span className="muted">{t("presets.noMcp")}</span>}
                 </div>
-              )}
-            </Field>
-            <Switch
-              checked={form.builtin_tools}
-              onChange={(v) => set("builtin_tools", v)}
-              label={t("presets.legacy")}
-              description={t("presets.legacyHint")}
-            />
+              </Field>
+              <Field label={t("presets.groups")} hint={t("presets.groupsHint")}>
+                <GroupToggles
+                  value={form.builtin_groups}
+                  onChange={(v) => set("builtin_groups", v)}
+                  workspaceRoot={form.workspace_root ?? ""}
+                  onWorkspaceRoot={(v) => set("workspace_root", v)}
+                />
+              </Field>
+              <Field label={t("presets.skills")} hint={t("presets.skillsHint")}>
+                <div className="checks">
+                  {(skillList.data ?? []).map((k) => (
+                    <Checkbox
+                      key={k.id}
+                      checked={form.skill_ids.includes(k.id)}
+                      onChange={(on) => set("skill_ids", on ? [...form.skill_ids, k.id] : form.skill_ids.filter((x) => x !== k.id))}
+                      label={
+                        <span title={k.description}>
+                          <span className="mono">/{k.name}</span>
+                        </span>
+                      }
+                    />
+                  ))}
+                  {skillList.data?.length === 0 && <span className="muted">{t("skills.none")}</span>}
+                </div>
+              </Field>
+              <Switch
+                checked={form.builtin_tools}
+                onChange={(v) => set("builtin_tools", v)}
+                disabled={form.builtin_groups.length > 0}
+                label={t("presets.legacy")}
+                description={t("presets.legacyHint")}
+              />
+            </FormSection>
+            <FormSection title={t("form.behavior")}>
+              <div className="grid2">
+                <Field label={t("policy.label")}>
+                  <Select<ApprovalPolicy>
+                    ariaLabel={t("policy.label")}
+                    value={form.approval_policy}
+                    onChange={(v) => set("approval_policy", v)}
+                    options={APPROVAL_POLICIES.map((p) => ({ value: p.value, label: t(p.label), description: t(p.hint) }))}
+                  />
+                </Field>
+                <Field label={t("plan.presetMode")} hint={t("plan.presetModeHint")}>
+                  <SegmentedControl<SessionMode>
+                    full
+                    size="sm"
+                    ariaLabel={t("plan.presetMode")}
+                    value={form.session_mode}
+                    onChange={(v) => set("session_mode", v)}
+                    options={[
+                      { value: "act", label: t("plan.act") },
+                      { value: "plan", label: t("plan.plan") },
+                    ]}
+                  />
+                </Field>
+                <Field label={t("reasoning.label")} hint={reasoning.note ?? reasoning.description}>
+                  <SegmentedControl<ReasoningEffort>
+                    full
+                    size="sm"
+                    ariaLabel={t("reasoning.label")}
+                    value={reasoning.value}
+                    onChange={(v) => set("reasoning_effort", v)}
+                    options={reasoning.options}
+                  />
+                </Field>
+              </div>
+              <Field label={t("visuals.label")} hint={t(`visuals.${form.visuals ?? "auto"}.hint`)}>
+                <SegmentedControl<Visuals>
+                  size="sm"
+                  ariaLabel={t("visuals.label")}
+                  value={form.visuals ?? "auto"}
+                  onChange={(v) => set("visuals", v)}
+                  options={VISUALS.map((v) => ({ value: v, label: t(`visuals.${v}`), title: t(`visuals.${v}.hint`) }))}
+                />
+              </Field>
+              <Field label={t("stickers.preset.label")} hint={t("stickers.preset.hint")}>
+                <SegmentedControl<"follow" | "off" | "choose">
+                  size="sm"
+                  ariaLabel={t("stickers.preset.label")}
+                  value={form.sticker_packs == null ? "follow" : form.sticker_packs.length ? "choose" : "off"}
+                  onChange={(v) => set("sticker_packs", v === "follow" ? null : v === "off" ? [] : stickerPacks.some((p) => p.ai_enabled) ? stickerPacks.filter((p) => p.ai_enabled).map((p) => p.id) : stickerPacks.slice(0, 1).map((p) => p.id))}
+                  options={[
+                    { value: "follow", label: t("stickers.preset.follow") },
+                    { value: "off", label: t("stickers.preset.off") },
+                    { value: "choose", label: t("stickers.preset.choose") },
+                  ]}
+                />
+                {form.sticker_packs != null && form.sticker_packs.length > 0 && (
+                  <div className="sticker-preset-packs">
+                    {stickerPacks.map((p) => (
+                      <Checkbox
+                        key={p.id}
+                        checked={form.sticker_packs?.includes(p.id) ?? false}
+                        onChange={(on) => {
+                          const cur = form.sticker_packs ?? [];
+                          const next = on ? [...cur, p.id] : cur.filter((x) => x !== p.id);
+                          set("sticker_packs", next.length ? next : []);
+                        }}
+                        label={p.name}
+                      />
+                    ))}
+                  </div>
+                )}
+              </Field>
+            </FormSection>
             <div className="row actions">
               <button className="primary" onClick={save}>
                 {current ? t("common.save") : t("common.create")}
