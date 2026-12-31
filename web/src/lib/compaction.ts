@@ -18,6 +18,8 @@ export interface LiveCompaction {
   text: string;
   /** Characters received, also those no longer kept. */
   totalChars: number;
+  /** The reasoning part of `totalChars`. */
+  thinkingChars: number;
   truncated: boolean;
   endedAt: number | null;
   /** `null` while running. It stays after the end, for a dialog that is still open. */
@@ -31,6 +33,7 @@ export const startCompaction = (now: number): LiveCompaction => ({
   thinking: "",
   text: "",
   totalChars: 0,
+  thinkingChars: 0,
   truncated: false,
   endedAt: null,
   outcome: null,
@@ -56,12 +59,14 @@ export function pushCompactionDelta(c: LiveCompaction | null, kind: "thinking" |
   if (!c || c.outcome) return c;
   const all = (kind === "thinking" ? c.thinking : c.text) + delta;
   const kept = tail(all);
+  const chars = countChars(delta);
   return {
     ...c,
     lastDeltaAt: now,
     phase: kind === "thinking" ? "thinking" : "writing",
     [kind]: kept,
-    totalChars: c.totalChars + countChars(delta),
+    totalChars: c.totalChars + chars,
+    thinkingChars: c.thinkingChars + (kind === "thinking" ? chars : 0),
     truncated: c.truncated || kept.length < all.length,
   };
 }
@@ -80,6 +85,7 @@ export function adoptCompaction(held: LiveCompaction | null, wire: LiveCompactio
     thinking: wire.thinking,
     text: wire.text,
     totalChars: wire.total_chars,
+    thinkingChars: wire.thinking_chars,
     truncated: wire.truncated,
   };
 }

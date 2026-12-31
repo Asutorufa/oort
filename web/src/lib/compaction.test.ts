@@ -8,6 +8,7 @@ test("deltas move the phase on and are kept per kind", () => {
   c = pushCompactionDelta(c, "thinking", "hmm", 1500)!;
   assert.equal(c.phase, "thinking");
   c = pushCompactionDelta(c, "text", "goal 🎯", 1700)!;
+  assert.equal(c.thinkingChars, 3);
   assert.deepEqual([c.phase, c.thinking, c.text, c.totalChars, c.lastDeltaAt, c.truncated], ["writing", "hmm", "goal 🎯", 9, 1700, false]);
 });
 
@@ -28,9 +29,9 @@ test("the end is recorded once, and late output is dropped", () => {
 });
 
 test("a fresh connection adopts the server's view", () => {
-  const wire = { elapsed_ms: 4000, last_delta_age_ms: 300, thinking: "hmm", text: "", total_chars: 90_000, truncated: true };
+  const wire = { elapsed_ms: 4000, last_delta_age_ms: 300, thinking: "hmm", text: "", total_chars: 90_000, thinking_chars: 90_000, truncated: true };
   const c = adoptCompaction(null, wire, 10_000)!;
-  assert.deepEqual([c.startedAt, c.lastDeltaAt, c.phase, c.totalChars, c.truncated, c.outcome], [6000, 9700, "thinking", 90_000, true, null]);
+  assert.deepEqual([c.startedAt, c.lastDeltaAt, c.phase, c.totalChars, c.thinkingChars, c.truncated, c.outcome], [6000, 9700, "thinking", 90_000, 90_000, true, null]);
   assert.equal(adoptCompaction(c, undefined, 11_000)?.outcome, "ended");
   assert.equal(adoptCompaction(null, undefined, 1), null);
 });

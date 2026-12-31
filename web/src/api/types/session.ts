@@ -324,6 +324,8 @@ export interface LiveCompactionWire {
   thinking: string;
   text: string;
   total_chars: number;
+  /** The reasoning part of `total_chars`. */
+  thinking_chars: number;
   truncated: boolean;
 }
 

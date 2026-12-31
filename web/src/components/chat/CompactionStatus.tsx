@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRightIcon, CompressIcon } from "../../brand/Icons";
+import { ChevronRightIcon, CompressIcon, StopIcon } from "../../brand/Icons";
 import { useNow } from "../../hooks/useNow";
 import { useT, useI18n } from "../../i18n";
 import type { LiveCompaction } from "../../lib/compaction";
@@ -44,7 +44,7 @@ function Banner({ compaction: c, external, onOpen }: { compaction: LiveCompactio
       <button type="button" className="epoch-pill compaction-pill" aria-haspopup="dialog" title={t("compaction.view")} onClick={onOpen}>
         <CompressIcon size={13} />
         <span role="status">{t("ctx.compacting")}</span>
-        <span className="compaction-facts">
+        <span className="compaction-facts compaction-dots">
           {!external && <span>{t(`compaction.${c.phase}`)}</span>}
           <span>{elapsed(c, now)}</span>
           {c.totalChars > 0 && <span>{t("compaction.chars", { n: fmt.compact(c.totalChars) })}</span>}
@@ -68,20 +68,24 @@ function CompactionModal({ compaction: c, external, onStop, onClose }: { compact
     await onStop();
     setStopping(false);
   };
+  const state = c.outcome ?? (external ? "running" : c.phase === "writing" ? "writingShort" : c.phase);
+  const live = running && (external || c.phase !== "waiting");
+  const title = (
+    <span className="compaction-title">
+      {t("compaction.title")}
+      <span className={`compaction-badge ${live ? "live" : c.outcome === "done" ? "ok" : ""}`} role="status">
+        {t(`compaction.${state}`)}
+      </span>
+    </span>
+  );
   return (
-    <Modal title={t(c.outcome ? `compaction.${c.outcome}` : "ctx.compacting")} size="lg" onClose={onClose}>
-      <div className="compaction-bar">
-        {running && !external && <span className={`pill ${c.phase === "waiting" ? "" : "ok"}`}>{t(`compaction.${c.phase}`)}</span>}
+    <Modal title={title} size="lg" onClose={onClose}>
+      <div className="compaction-bar compaction-dots">
         <span>{t("compaction.elapsed", { time: elapsed(c, now) })}</span>
         {running && c.lastDeltaAt != null && (
           <span>{t("compaction.lastChunk", { s: fmt.number(Math.max(0, now - c.lastDeltaAt) / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</span>
         )}
         {!external && <span>{t("compaction.chars", { n: fmt.number(c.totalChars) })}</span>}
-        {running && (
-          <button type="button" className="btn danger sm compaction-stop" disabled={stopping} onClick={() => void stop()}>
-            {t("insp.stop")}
-          </button>
-        )}
       </div>
       {external ? (
         <p className="compaction-note">{t("compaction.external")}</p>
@@ -89,23 +93,31 @@ function CompactionModal({ compaction: c, external, onStop, onClose }: { compact
         <>
           {c.truncated && <p className="compaction-note">{t("compaction.truncated")}</p>}
           {c.thinking && (
-            <section className="compaction-part">
+            <section className="compaction-thinking">
               <button type="button" className="compaction-toggle" aria-expanded={showThinking} onClick={() => setThinkingOpen(!showThinking)}>
                 <ChevronRightIcon size={12} />
-                {t("compaction.thinking")}
+                <span className="compaction-dots">
+                  <span>{t("compaction.thinking")}</span>
+                  <span>{t("compaction.chars", { n: fmt.number(c.thinkingChars) })}</span>
+                </span>
               </button>
               {showThinking && <Output text={c.thinking} label={t("compaction.thinking")} />}
             </section>
           )}
           {c.text ? (
-            <section className="compaction-part">
-              <h4>{t("compaction.summary")}</h4>
-              <Output text={c.text} label={t("compaction.summary")} />
-            </section>
+            <Output text={c.text} label={t("compaction.title")} />
           ) : (
             !c.thinking && <p className="compaction-note">{t(running ? "compaction.noOutputYet" : "compaction.noOutput")}</p>
           )}
         </>
+      )}
+      {running && (
+        <div className="modal-foot compaction-foot">
+          <button type="button" className="btn small danger-outline" disabled={stopping} onClick={() => void stop()}>
+            <StopIcon size={14} />
+            {t("insp.stop")}
+          </button>
+        </div>
       )}
     </Modal>
   );

@@ -71,6 +71,8 @@ pub struct LiveCompaction {
     pub text: String,
     /// Characters received, reasoning included, also those no longer kept.
     pub total_chars: u64,
+    /// The reasoning part of `total_chars`.
+    pub thinking_chars: u64,
     /// The start of `thinking` or `text` was dropped.
     pub truncated: bool,
 }
@@ -85,15 +87,20 @@ impl LiveCompaction {
             thinking: String::new(),
             text: String::new(),
             total_chars: 0,
+            thinking_chars: 0,
             truncated: false,
         }
     }
 
     fn push(&mut self, kind: CompactionDeltaKind, delta: &str) {
         self.last_delta_at = Some(Instant::now());
-        self.total_chars += delta.chars().count() as u64;
+        let chars = delta.chars().count() as u64;
+        self.total_chars += chars;
         let kept = match kind {
-            CompactionDeltaKind::Thinking => &mut self.thinking,
+            CompactionDeltaKind::Thinking => {
+                self.thinking_chars += chars;
+                &mut self.thinking
+            }
             CompactionDeltaKind::Text => &mut self.text,
         };
         kept.push_str(delta);
@@ -605,7 +612,8 @@ mod tests {
         assert_eq!((live.text.as_str(), live.thinking.as_str()), ("", ""));
         let c = live.compaction.unwrap();
         assert_eq!((c.thinking.as_str(), c.text.as_str()), ("hmm", "要約"));
-        assert_eq!((c.total_chars, c.truncated), (5, false));
+        assert_eq!((c.total_chars, c.thinking_chars), (5, 3));
+        assert!(!c.truncated);
         assert!(c.last_delta_age_ms.is_some());
 
         // A runaway stream keeps only its end, cut between characters.
