@@ -222,6 +222,7 @@ Markdown export does not.
 | `0083_session_reply_peers` | `session_reply_peers` (#320): who a session may answer outside its project |
 | `0084_remote_nodes` | `remote_nodes`, `node_enrollments`; `remote_node_id` on `sessions` and `project_roots` (#322) |
 | `0085_bot_avatar_packs` | `presets.avatar_pack_version` (#328); the files are in `<data dir>/bots/<bot id>/avatar/` |
+| `0086_oort_avatar_pack` | The built-in bot shows its animated pack (#328), which is in the binary (`crates/server/assets/oort-avatar`) |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

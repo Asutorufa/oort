@@ -87,6 +87,13 @@ pub struct Manifest {
     /// By [`Slot`] name. Others are of a later version and not used.
     #[serde(default)]
     pub states: BTreeMap<String, State>,
+    /// It is the one in the binary, which cannot be cleared. Never read from a file.
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub builtin: bool,
 }
 
 fn transparent() -> String {
@@ -110,6 +117,7 @@ impl Manifest {
             background: transparent(),
             theme_hint: None,
             states: BTreeMap::new(),
+            builtin: false,
         }
     }
 

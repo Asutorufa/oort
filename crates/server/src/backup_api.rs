@@ -63,6 +63,11 @@ async fn export_config(
         if !avatar::uses_pack(&p.id, &p.bot) {
             continue;
         }
+        // The built-in one is everywhere.
+        if p.bot.avatar_pack_version.as_deref() == Some(avatar::builtin::VERSION) {
+            p.bot.avatar_pack_version = None;
+            continue;
+        }
         p.bot.avatar_ref = crate::share::pictures::avatar(&m, p).await;
         p.bot.avatar_pack_version = None;
         if p.bot.avatar_ref.is_none() {
@@ -114,6 +119,7 @@ async fn import_config(
             other => other.into(),
         })?;
     if !p.dry_run {
+        reg.bot_avatars.resume_builtin().await?;
         // Overwritten servers reconnect with their new settings.
         for id in mcp_ids {
             reg.pool.evict(&id).await;

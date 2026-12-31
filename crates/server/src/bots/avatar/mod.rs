@@ -4,7 +4,7 @@
 //! A bot with a pack has an ordinary `image` avatar, the anchor, so whatever shows avatars needs
 //! to know nothing of packs. `avatar_pack_version` says that the pack is in use, and changes with
 //! its files. A bot given another avatar no longer uses its pack, but the files stay until the
-//! pack is cleared or the bot deleted.
+//! pack is cleared or the bot deleted. The built-in bot has a pack in the binary ([`builtin`]).
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ use tokio::sync::RwLock;
 use crate::api::ApiError;
 
 pub mod api;
+pub(crate) mod builtin;
 mod manifest;
 mod media;
 #[cfg(test)]
@@ -128,10 +129,27 @@ impl BotAvatars {
         }
     }
 
+    /// The manifest of the pack on disk, or else of the built-in one.
     async fn existing(&self, id: &str) -> Result<Manifest, ApiError> {
         self.stored(id)
             .await?
+            .or_else(|| builtin::pack(id).map(|p| p.manifest.clone()))
             .ok_or_else(|| ApiError::NotFound(format!("bot {id} has no avatar pack")))
+    }
+
+    /// Before a change of files: puts the built-in pack on disk if the bot has no other there.
+    async fn unpack(&self, id: &str) -> Result<(), ApiError> {
+        let Some(pack) = builtin::pack(id) else {
+            return Ok(());
+        };
+        if self.stored(id).await?.is_some() {
+            return Ok(());
+        }
+        let manifest = Manifest {
+            builtin: false,
+            ..pack.manifest.clone()
+        };
+        self.replace(id, &manifest, &pack.files).await
     }
 
     pub async fn manifest(&self, id: &str) -> Result<Manifest, ApiError> {
@@ -156,6 +174,14 @@ impl BotAvatars {
             manifest.files().find(|f| *f == name).ok_or_else(missing)?
         };
         let mime = media::mime_of(name).ok_or_else(missing)?;
+        if manifest.builtin {
+            let files = builtin::pack(id).into_iter().flat_map(|p| &p.files);
+            let bytes = files.into_iter().find(|(n, _)| n == name);
+            return Ok(File {
+                bytes: bytes.ok_or_else(missing)?.1.clone(),
+                mime,
+            });
+        }
         let bytes = read_plain(&self.pack_dir(id).join(name)).await?;
         Ok(File {
             bytes: bytes.ok_or_else(missing)?,
@@ -174,6 +200,7 @@ impl BotAvatars {
         }
         let media = media::check(bytes, slot == Slot::Anchor).map_err(ApiError::BadRequest)?;
         let _writing = self.files.write().await;
+        self.unpack(id).await?;
         let old = self.stored(id).await?;
         let mut new = match (&old, slot) {
             (Some(m), _) => m.clone(),
@@ -215,6 +242,7 @@ impl BotAvatars {
             ));
         }
         let _writing = self.files.write().await;
+        self.unpack(id).await?;
         let old = self.existing(id).await?;
         let mut new = old.clone();
         if new.states.remove(slot.as_str()).is_none() {
@@ -243,9 +271,27 @@ impl BotAvatars {
             new.theme_hint = t;
         }
         new.check().map_err(ApiError::BadRequest)?;
+        if new == old {
+            return self.point(id, patch.active == Some(true)).await;
+        }
+        self.unpack(id).await?;
+        new.builtin = false;
         self.write_manifest(&self.pack_dir(id), Some(&old), &new)
             .await?;
         self.point(id, patch.active == Some(true)).await
+    }
+
+    /// After an import: the built-in bot of a bundle shows its pack, which has no version there.
+    pub async fn resume_builtin(&self) -> Result<(), ApiError> {
+        let id = builtin::OORT_BOT;
+        let Ok(preset) = self.config.get_preset(id).await else {
+            return Ok(()); // deleted
+        };
+        if uses_pack(id, &preset.bot) && preset.bot.avatar_pack_version.is_none() {
+            let _writing = self.files.write().await;
+            self.point(id, true).await?;
+        }
+        Ok(())
     }
 
     /// Replaces the whole pack with that of a `.zip`, and uses it.
@@ -257,11 +303,22 @@ impl BotAvatars {
                 .map_err(|e| ApiError::Internal(e.to_string()))?
                 .map_err(ApiError::BadRequest)?;
         let _writing = self.files.write().await;
+        self.replace(id, &manifest, &files).await?;
+        self.point(id, true).await
+    }
+
+    /// Puts a whole pack in the place of the one on disk.
+    async fn replace(
+        &self,
+        id: &str,
+        manifest: &Manifest,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<(), ApiError> {
         let dir = self.pack_dir(id);
         let fresh = dir.with_file_name(format!(".avatar-{}", revision()));
         let written = async {
             tokio::fs::create_dir_all(&fresh).await.map_err(io)?;
-            for (name, bytes) in &files {
+            for (name, bytes) in files {
                 write(&fresh, name, bytes).await?;
             }
             write(&fresh, MANIFEST, &manifest.to_json()).await?;
@@ -269,17 +326,26 @@ impl BotAvatars {
             tokio::fs::rename(&fresh, &dir).await.map_err(io)
         }
         .await;
-        if let Err(e) = written {
+        if written.is_err() {
             let _ = remove_dir(&fresh).await;
-            return Err(e);
         }
-        self.point(id, true).await
+        written
     }
 
-    /// Deletes the pack. A bot that used it has no avatar of its own then.
+    /// Deletes the pack. A bot that used it has no avatar of its own then, and the built-in one
+    /// has its built-in pack again.
     pub async fn clear(&self, id: &str) -> Result<PresetRecord, ApiError> {
         let mut preset = self.bot(id).await?;
         let _writing = self.files.write().await;
+        if builtin::pack(id).is_some() {
+            if self.stored(id).await?.is_none() {
+                return Err(ApiError::BadRequest(
+                    "the built-in pack cannot be cleared: give the bot another avatar".into(),
+                ));
+            }
+            remove_dir(&self.pack_dir(id)).await?;
+            return self.point(id, false).await;
+        }
         if uses_pack(id, &preset.bot) {
             preset.bot.avatar_kind = None;
             preset.bot.avatar_ref = None;
@@ -329,7 +395,11 @@ impl BotAvatars {
         } else if preset.bot.avatar_pack_version.is_none() {
             return Ok(preset);
         }
-        preset.bot.avatar_pack_version = Some(revision());
+        preset.bot.avatar_pack_version = Some(if self.existing(id).await?.builtin {
+            builtin::VERSION.into()
+        } else {
+            revision()
+        });
         settle(id, &mut preset.bot);
         self.save(&mut preset).await?;
         Ok(preset)

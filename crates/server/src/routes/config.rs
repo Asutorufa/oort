@@ -4,6 +4,7 @@ use oort_mcp::{CallToolResult, McpError};
 
 use super::*;
 use crate::api::ApiError;
+use crate::bots::avatar::builtin::OORT_BOT;
 use crate::config_api::{
     McpServerInput, McpServerView, McpTestResponse, PresetInput, PromptArgInfo, PromptInfo,
     ProviderInput, ProviderView, ResourceInfo, ResourceTemplateInfo, ServerInfoView, SkillInput,
@@ -53,9 +54,6 @@ pub(super) async fn update_provider(
     cfg.update_provider(&rec).await?;
     Ok(Json((&rec).into()))
 }
-
-/// Id of the built-in bot (migration 0081).
-const OORT_BOT: &str = "oort";
 
 fn is_real(p: &ProviderRecord) -> bool {
     p.is_enabled && p.kind != oort_agent::ProviderKind::Mock
