@@ -207,7 +207,6 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .skill-chip { display: inline-block; font-family: var(--mono); font-size: 11.5px; color: var(--text-secondary); background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0 7px; }
 .epoch { text-align: center; color: var(--text-muted); font-size: 12px; display: flex; align-items: center; gap: 12px; }
 .epoch::before, .epoch::after { content: ""; flex: 1; border-top: 1px solid var(--border-subtle); }
-.epoch.compacting { animation: pulse 1.6s ease-in-out infinite; }
 
 .work, .think { min-width: 0; }
 

@@ -1,0 +1,22 @@
+/* The `Summarizing…` divider and the dialog that shows the summary being written. */
+.compaction-pill { cursor: pointer; max-width: 100%; }
+.compaction-pill:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.compaction-pill > svg { flex: none; }
+.epoch.compacting .compaction-pill > svg:first-child { animation: pulse 1.6s ease-in-out infinite; }
+.compaction-facts { display: inline-flex; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.compaction-facts > span::before { content: "·"; margin-right: 6px; }
+.compaction-facts > span + span { margin-left: 6px; }
+
+.compaction-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; font-size: 12.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; flex: none; }
+.compaction-stop { margin-left: auto; }
+.compaction-note { margin: 0; font-size: 13px; line-height: 20px; color: var(--text-muted); }
+.compaction-part { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: none; }
+.compaction-part h4, .compaction-toggle { margin: 0; font-size: 12.5px; font-weight: 600; line-height: 20px; color: var(--text-secondary); }
+.compaction-toggle { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 0; border: 0; background: transparent; }
+.compaction-toggle:hover:not(:disabled) { background: transparent; color: var(--text-primary); }
+.compaction-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.compaction-output { margin: 0; max-height: 36vh; overflow: auto; overscroll-behavior: contain; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); font-family: inherit; font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) {
+  .epoch.compacting .compaction-pill > svg:first-child { animation: none; }
+}

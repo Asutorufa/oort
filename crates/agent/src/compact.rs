@@ -8,13 +8,18 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use oort_llm::{ChatRequest, ContentPart, ImageSource, Message, Role, Usage, collect_stream};
+use futures_util::StreamExt;
+use oort_llm::{
+    ChatRequest, ContentPart, ImageSource, Message, Role, StreamCollector, StreamEvent, Usage,
+};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::AgentError;
+use crate::io::{AgentEvent, CompactionDeltaKind, EventSink};
 use crate::model::ModelClient;
 use crate::state::{AgentState, CompactionCheckpoint, tool_call_ids, tool_result_ids};
+use crate::tool::CoalescedOutput;
 
 /// How provider usage maps to "tokens currently in context".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +133,8 @@ pub struct CompactionInput<'a> {
     pub previous: Option<&'a CompactionCheckpoint>,
     /// Raw messages being folded into the new summary.
     pub span: &'a [Message],
+    /// Where a compactor may report live output ([`AgentEvent::CompactionDelta`]).
+    pub events: &'a EventSink,
 }
 
 /// Pluggable summarization strategy.
@@ -212,6 +219,25 @@ impl LlmCompactor {
     }
 }
 
+const THINKING: &str = "thinking";
+const TEXT: &str = "text";
+
+/// Batches summary output into [`AgentEvent::CompactionDelta`]s. A preview may lose a chunk when
+/// the event channel is full; it never holds up the summary.
+fn live_output(events: &EventSink) -> Arc<CoalescedOutput> {
+    let events = events.clone();
+    CoalescedOutput::new(move |stream, delta| {
+        events.try_emit(AgentEvent::CompactionDelta {
+            kind: if stream == THINKING {
+                CompactionDeltaKind::Thinking
+            } else {
+                CompactionDeltaKind::Text
+            },
+            delta: delta.to_string(),
+        });
+    })
+}
+
 #[async_trait]
 impl Compactor for LlmCompactor {
     async fn summarize(
@@ -233,13 +259,26 @@ impl Compactor for LlmCompactor {
             ChatRequest::new(vec![Message::user(transcript)]).with_system(&self.instructions);
         req.model = self.model_name.clone();
 
+        let output = live_output(input.events);
         let summary = tokio::select! {
             _ = cancel.cancelled() => return Err(AgentError::Cancelled),
             r = async {
-                let stream = self.model.stream(req).await?;
-                collect_stream(stream).await
+                let mut stream = self.model.stream(req).await?;
+                let mut collector = StreamCollector::new();
+                while let Some(event) = stream.next().await {
+                    let event = event?;
+                    match &event {
+                        StreamEvent::ThinkingDelta(delta) => output.push(THINKING, delta),
+                        StreamEvent::TextDelta(delta) => output.push(TEXT, delta),
+                        _ => {}
+                    }
+                    collector.push(&event);
+                }
+                collector.finish()
             } => r?,
         };
+        // Before the caller announces `Compacted`.
+        output.flush();
         Ok(Message::user(format!(
             "<conversation_summary>\n{}\n</conversation_summary>",
             summary.content

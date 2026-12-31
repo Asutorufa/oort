@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use oort_llm::Message;
+use oort_llm::{Message, StreamEvent};
 use tokio::sync::mpsc;
 
 use super::*;
@@ -128,6 +128,64 @@ async fn manual_compaction_via_loop_input() {
         ["first reply", "continue"]
     );
     assert_eq!(state.messages().len(), 4, "raw history keeps everything");
+}
+
+#[tokio::test]
+async fn compaction_streams_a_preview_apart_from_the_answer() {
+    let mut summary = MockTurn::text("", 10);
+    summary.events = vec![
+        StreamEvent::ThinkingDelta("let me ".into()),
+        StreamEvent::ThinkingDelta("see".into()),
+        StreamEvent::TextDelta("goal: ".into()),
+        StreamEvent::TextDelta("hello".into()),
+        StreamEvent::Done { stop_reason: None },
+    ];
+    let model = MockModel::new(vec![MockTurn::text("first reply", 10)]);
+    let (ev_tx, mut ev_rx) = mpsc::channel(1024);
+    let agent = Arc::new(
+        build(model, &[])
+            .compactor(Arc::new(LlmCompactor::new(MockModel::new(vec![summary]))))
+            .events(ev_tx)
+            .build()
+            .unwrap(),
+    );
+    let state = agent.new_state(SYSTEM, vec![Message::user("hello")]);
+    let (tx, inbox) = Inbox::channel(8);
+    let handle = spawn_loop(agent, state, inbox);
+    wait_for(&mut ev_rx, |e| matches!(e, AgentEvent::Completed)).await;
+    tx.send(LoopInput::Compact).await.unwrap();
+    wait_for(&mut ev_rx, |e| matches!(e, AgentEvent::CompactionStarted)).await;
+
+    let (mut thinking, mut text, mut batches) = (String::new(), String::new(), 0);
+    loop {
+        match ev_rx.recv().await.unwrap() {
+            AgentEvent::CompactionDelta { kind, delta } => {
+                batches += 1;
+                match kind {
+                    CompactionDeltaKind::Thinking => thinking.push_str(&delta),
+                    CompactionDeltaKind::Text => text.push_str(&delta),
+                }
+            }
+            AgentEvent::Compacted { .. } => break,
+            AgentEvent::TextDelta { .. } | AgentEvent::ThinkingDelta { .. } => {
+                panic!("the summary leaked into the answer")
+            }
+            _ => {}
+        }
+    }
+    // Everything arrived before `Compacted`, joined per kind.
+    assert_eq!(
+        (thinking.as_str(), text.as_str()),
+        ("let me see", "goal: hello")
+    );
+    assert!(batches < 4, "{batches} batches");
+
+    drop(tx);
+    let (state, r) = join(handle).await;
+    r.unwrap();
+    let cp = &state.checkpoints()[0];
+    assert!(cp.summary_message.text().contains("goal: hello"));
+    assert!(!cp.summary_message.text().contains("let me see"));
 }
 
 // ----- 7. error classification & hooks ---------------------------------------------------

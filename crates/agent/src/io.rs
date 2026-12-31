@@ -46,6 +46,16 @@ pub enum LoopInput {
     Shutdown,
 }
 
+/// Which part of a compaction summary a [`AgentEvent::CompactionDelta`] carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionDeltaKind {
+    /// Reasoning before (or between) the summary text.
+    Thinking,
+    /// The summary itself.
+    Text,
+}
+
 /// Where a hard interrupt landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,6 +272,12 @@ pub enum AgentEvent {
     },
     /// The summary is being written (it can take a while).
     CompactionStarted,
+    /// Live output of the model writing the summary, batched like tool output. A preview only:
+    /// it never enters the history, and an external agent's own compaction sends none.
+    CompactionDelta {
+        kind: CompactionDeltaKind,
+        delta: String,
+    },
     /// A requested compaction did nothing: no older turn to summarize, or no compactor.
     CompactionSkipped,
     Compacted {

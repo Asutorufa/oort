@@ -280,6 +280,8 @@ export type AgentEvent =
   | { event: "steer_injected"; text: string }
   | { event: "interrupted"; during: string }
   | { event: "compaction_started" }
+  /** Live output of the summary being written; external agents send none. */
+  | { event: "compaction_delta"; kind: "thinking" | "text"; delta: string }
   | { event: "compaction_skipped" }
   | { event: "compacted"; up_to_index: number; epoch: number }
   | { event: "usage"; usage: Usage }
@@ -315,6 +317,16 @@ export interface WaitingInfo {
   target?: string;
 }
 
+/** The summary being written: the end of its output, and ages rather than times. */
+export interface LiveCompactionWire {
+  elapsed_ms: number;
+  last_delta_age_ms: number | null;
+  thinking: string;
+  text: string;
+  total_chars: number;
+  truncated: boolean;
+}
+
 /** In-progress (uncommitted) part of the current turn, as the server tracks it. */
 export interface LiveTurnWire {
   turn: number | null;
@@ -330,6 +342,7 @@ export interface LiveTurnWire {
   draft_block?: string;
   tool_outputs?: Record<string, string>;
   compacting?: boolean;
+  compaction?: LiveCompactionWire;
   waiting?: WaitingInfo | null;
   elicitations?: LiveElicitation[];
 }

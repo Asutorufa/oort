@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions, terminals } from "../api";
+import { adoptCompaction, endCompaction, pushCompactionDelta, startCompaction, type CompactionOutcome, type LiveCompaction } from "../lib/compaction";
 import { mergeNotices, mergeSnapshot, PAGE_SIZE, prependPage, pruneFinishedTools } from "../lib/history";
 import type { AcpSessionView } from "../api/acp";
 import type { AgentEvent, Citation, ContentPart, Envelope, LiveElicitation, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, ToolResult, WaitingInfo } from "../api/types";
@@ -63,6 +64,8 @@ export interface Live {
   toolOutputs: Record<string, string>;
   /** A compaction summary is being written. */
   compacting: boolean;
+  /** Its live output; kept once it is over, for a dialog that is still open. */
+  compaction: LiveCompaction | null;
   /** `up_to_index` boundaries of compactions observed on this stream, anchored in place in the thread. */
   compactions: number[];
   /** Transient startup, connection, or review activity shown in the thread. */
@@ -71,7 +74,7 @@ export interface Live {
   elicitations: LiveElicitation[];
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], finishedTools: {}, toolOutputs: {}, compacting: false, compactions: [], waiting: null, elicitations: [] };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], finishedTools: {}, toolOutputs: {}, compacting: false, compaction: null, compactions: [], waiting: null, elicitations: [] };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -98,6 +101,9 @@ function updateStep(live: Live, blockId: string, update: (s: LiveStep) => LiveSt
 /** Drops output that will never be committed; committed steps stay until the snapshot has them. */
 const committedOnly = (live: Live): Live => ({ ...live, steps: live.steps.filter((s) => s.parts) });
 
+/** Marks a running compaction as over; one that already ended keeps its outcome. */
+const compactionOver = (live: Live, outcome: CompactionOutcome) => ({ compacting: false, compaction: endCompaction(live.compaction, outcome, Date.now()) });
+
 export type ConnState = "connecting" | "open" | "reconnecting" | "closed";
 
 export interface LogEntry {
@@ -119,7 +125,7 @@ let logId = 0;
 /** Client-measured tool durations (`tool_started` → `tool_finished`), kept per browser tab. */
 export type ToolTimes = Record<string, { startedAt: number; ms?: number }>;
 
-function fromWire(l: LiveTurnWire): Live {
+function fromWire(l: LiveTurnWire, held: Live): Live {
   const block = l.thinking_block ?? l.text_block ?? l.draft_block;
   const step: LiveStep | null = block
     ? {
@@ -141,6 +147,7 @@ function fromWire(l: LiveTurnWire): Live {
     finishedTools: {},
     toolOutputs: l.tool_outputs ?? {},
     compacting: !!l.compacting,
+    compaction: adoptCompaction(held.compaction, l.compaction, Date.now()),
     compactions: [],
     waiting: l.waiting ?? null,
     elicitations: l.elicitations ?? [],
@@ -482,7 +489,10 @@ export function useSessionStream(
           scheduleRefresh();
           return;
         case "compaction_started":
-          setLive((l) => ({ ...l, compacting: true }));
+          setLive((l) => ({ ...l, compacting: true, compaction: startCompaction(Date.now()) }));
+          return;
+        case "compaction_delta":
+          setLive((l) => ({ ...l, compaction: pushCompactionDelta(l.compaction, ev.kind, ev.delta, Date.now()) }));
           return;
         case "compaction_skipped":
           onCompactionRef.current?.("skipped");
@@ -497,7 +507,7 @@ export function useSessionStream(
         case "compacted":
           setLive((l) => ({
             ...l,
-            compacting: false,
+            ...compactionOver(l, "done"),
             compactions: l.compactions.includes(ev.up_to_index)
               ? l.compactions
               : [...l.compactions, ev.up_to_index].sort((a, b) => a - b),
@@ -507,18 +517,18 @@ export function useSessionStream(
           return;
         case "interrupted":
           setPlanStreaming(false);
-          setLive((l) => ({ ...committedOnly(l), compacting: false, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), ...compactionOver(l, "stopped"), waiting: null }));
           scheduleRefresh();
           return;
         case "completed":
           setPlanStreaming(false);
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null, elicitations: [] }));
+          setLive((l) => ({ ...committedOnly(l), ...compactionOver(l, "stopped"), runningTools: [], toolOutputs: {}, waiting: null, elicitations: [] }));
           setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
           scheduleRefresh();
           return;
         case "halted":
           setPlanStreaming(false);
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null, elicitations: [] }));
+          setLive((l) => ({ ...committedOnly(l), ...compactionOver(l, "stopped"), runningTools: [], toolOutputs: {}, waiting: null, elicitations: [] }));
           setDetail((d) => (d && d.status !== "halted" ? { ...d, status: "halted" } : d));
           scheduleRefresh();
           return;
@@ -603,7 +613,7 @@ export function useSessionStream(
             setConn("open");
             push(env.seq, env.resumed ? "reconnected" : "connected", env.resumed ? "missed events replayed" : "");
             if (!env.resumed) {
-              setLive(fromWire(env.live));
+              setLive((l) => fromWire(env.live, l));
               seedQueued.current = true;
               refresh();
             } else {
@@ -613,13 +623,13 @@ export function useSessionStream(
           case "agent":
             apply(env.event);
             const inner = env.event.event === "subagent" ? env.event.inner : env.event;
-            if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta" && inner.event !== "tool_args_delta" && inner.event !== "tool_call_draft") {
+            if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta" && inner.event !== "tool_args_delta" && inner.event !== "tool_call_draft" && inner.event !== "compaction_delta") {
               push(env.seq, env.event.event, describe(env.event), env.event, isError(env.event));
             }
             return;
           case "loop_exited":
             push(env.seq, "loop_exited", env.error ?? "", env, !!env.error);
-            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null, elicitations: [] }));
+            setLive((l) => ({ ...committedOnly(l), ...compactionOver(l, "stopped"), runningTools: [], toolOutputs: {}, waiting: null, elicitations: [] }));
             if (!env.error) {
               setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
             }

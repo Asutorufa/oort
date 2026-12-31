@@ -26,6 +26,7 @@ import type { Folds } from "./WorkSegment";
 import type { CanvasDocument, CanvasVersion } from "../canvas/model";
 import { groupHistory, groupKey, lastEventAnswer, seqsOf, textOf, UserBubble, useStable, withLive, type Group } from "./ThreadUserBubble";
 import { AssistantTurn, type LiveTail, type TurnEnv } from "./AssistantTurn";
+import { CompactionStatus } from "./CompactionStatus";
 import { NoticeRow } from "./NoticeRow";
 import { OutreachTurn } from "./OutreachTurn";
 import { placeNotices, type PlacedRow } from "./notices";
@@ -142,6 +143,8 @@ interface ThreadProps {
   onStartWithMcp: (serverId: string) => Promise<void>;
   onRetry: () => Promise<void>;
   onCancelAutoRetry: () => Promise<void>;
+  /** Stops what the session is doing now. */
+  onStop: () => Promise<void>;
   providers?: Provider[];
   models?: string[];
   branchPoints?: Map<number, BranchPoint>;
@@ -174,7 +177,7 @@ const NO_PROVIDERS: Provider[] = [];
 const NO_MODELS: string[] = [];
 const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
 
-export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, activeLibraryId, onOpenLibraryItem, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, tracing = null, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle, lead, writeBack }: ThreadProps) {
+export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, activeLibraryId, onOpenLibraryItem, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, tracing = null, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onStop, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle, lead, writeBack }: ThreadProps) {
   // Stickers already in a chat when it opens stay still; only new ones bounce in.
   useLayoutEffect(() => quietStickers(), [detail.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = useT();
@@ -673,11 +676,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
             <>
               {noticeRows(-1)}
               {rows}
-              {live.compacting && (
-                <div className="epoch compacting" role="status">
-                  {t("ctx.compacting")}
-                </div>
-              )}
+              <CompactionStatus key={detail.id} compaction={live.compaction} external={!!detail.acp} onStop={onStop} />
               {hasTrailingCompaction && !live.compacting && (
                 <div className="epoch" role="status">
                   {t("ctx.compactDone")}

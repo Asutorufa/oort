@@ -32,6 +32,7 @@ import "./styles/sandbox.css";
 import "./styles/canvas.css";
 import "./styles/citations.css";
 import "./styles/history-branches.css";
+import "./styles/compaction.css";
 import "./styles/projects.css";
 import "./styles/project-knowledge.css";
 import "./styles/ssh.css";
