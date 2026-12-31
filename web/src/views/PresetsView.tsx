@@ -262,6 +262,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
               <Switch
                 checked={form.builtin_tools}
                 onChange={(v) => set("builtin_tools", v)}
+                disabled={form.builtin_groups.length > 0}
                 label={t("presets.legacy")}
                 description={t("presets.legacyHint")}
               />
