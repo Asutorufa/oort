@@ -144,6 +144,41 @@ fn find_chrome(path: &std::ffi::OsStr) -> Option<PathBuf> {
     known.into_iter().find(|p| p.is_file())
 }
 
+/// Any browser built on Chromium: Chrome or Chromium itself, else Edge or Brave.
+pub(crate) fn find_chromium_based(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    const NAMES: [&str; 5] = [
+        "microsoft-edge",
+        "microsoft-edge-stable",
+        "msedge",
+        "brave-browser",
+        "brave",
+    ];
+    if let Some(p) = find_chrome(path).or_else(|| NAMES.iter().find_map(|n| find_on_path(n, path)))
+    {
+        return Some(p);
+    }
+    let mut known: Vec<PathBuf> = vec![];
+    if cfg!(target_os = "macos") {
+        for app in ["Microsoft Edge", "Brave Browser"] {
+            known.push(format!("/Applications/{app}.app/Contents/MacOS/{app}").into());
+        }
+    }
+    if cfg!(windows) {
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(dir) = std::env::var_os(var).map(PathBuf::from) {
+                known.push(dir.join(r"Microsoft\Edge\Application\msedge.exe"));
+                known.push(dir.join(r"BraveSoftware\Brave-Browser\Application\brave.exe"));
+            }
+        }
+    }
+    if cfg!(target_os = "linux") {
+        known.push("/opt/microsoft/msedge/msedge".into());
+        known.push("/opt/brave.com/brave/brave".into());
+        known.push("/snap/bin/brave".into());
+    }
+    known.into_iter().find(|p| p.is_file())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -173,6 +208,11 @@ mod tests {
         let browser = check("npx", true, path).unwrap();
         assert!(browser.ok);
         assert!(browser.chrome.unwrap().path.unwrap().ends_with("chromium"));
+
+        // Others will do where any Chromium does, but Chrome comes first.
+        make("brave", 0o755);
+        let found = || find_chromium_based(path).unwrap();
+        assert!(found().ends_with("chromium"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

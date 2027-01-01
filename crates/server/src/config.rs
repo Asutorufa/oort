@@ -62,6 +62,21 @@ pub struct ServerConfig {
     pub catalog_dir: PathBuf,
     /// `--catalog-url`; empty: never fetched.
     pub catalog_url: String,
+    /// `--share-browser` / `OORT_BROWSER_PATH` and `--no-share-browser`.
+    pub share_browser: ShareBrowser,
+}
+
+/// The Chromium-based browser that draws the Mermaid diagrams of a shared page when the caller
+/// sent no pictures of them (#324).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ShareBrowser {
+    /// The first one that is installed.
+    #[default]
+    Auto,
+    /// This one, and no other when it is missing. A bare name is looked up on `PATH`.
+    Path(PathBuf),
+    /// Never start one.
+    Off,
 }
 
 /// `oort-server [serve] [OPTIONS]`.
@@ -185,6 +200,15 @@ pub struct ServerArgs {
     /// Where newer catalogs are fetched from, once a day. Empty: use the saved or built-in one.
     #[arg(long, value_name = "URL", default_value = crate::catalog::DEFAULT_URL)]
     pub catalog_url: String,
+    /// Chromium-based browser that draws Mermaid diagrams for `POST /api/share/html` and
+    /// `/api/shares` when the caller sent none. Empty: same as --no-share-browser [default: an
+    /// installed Chrome, Chromium, Edge or Brave].
+    // Not a `PathBuf`: clap refuses an empty one.
+    #[arg(long, value_name = "PATH", env = "OORT_BROWSER_PATH")]
+    pub share_browser: Option<std::ffi::OsString>,
+    /// Never start a browser for shared pages; wins over --share-browser and OORT_BROWSER_PATH.
+    #[arg(long)]
+    pub no_share_browser: bool,
     /// Hard cap on one tool result, in bytes.
     #[arg(long, value_name = "BYTES", default_value_t = OutputLimits::default().per_call_bytes)]
     pub tool_output_max_bytes: usize,
@@ -251,6 +275,12 @@ impl ServerArgs {
         } else {
             self.tray
         };
+        let share_browser = match self.share_browser {
+            _ if self.no_share_browser => ShareBrowser::Off,
+            Some(path) if path.is_empty() => ShareBrowser::Off,
+            Some(path) => ShareBrowser::Path(path.into()),
+            None => ShareBrowser::Auto,
+        };
         ServerConfig {
             addr: self.addr,
             db_url,
@@ -278,6 +308,7 @@ impl ServerArgs {
             reviewer_model_dir: self.reviewer_model_dir,
             catalog_dir: self.catalog_dir.unwrap_or_else(crate::catalog::default_dir),
             catalog_url: self.catalog_url,
+            share_browser,
         }
     }
 }
@@ -606,6 +637,22 @@ mod tests {
         );
         assert!(parse(&["--tray", "--no-tray"]).is_err());
         assert!(parse(&["--tray=sometimes"]).is_err());
+    }
+
+    #[test]
+    fn share_browser_forms() {
+        let browser = |args: &[&str]| parse(args).unwrap().share_browser;
+        if std::env::var_os("OORT_BROWSER_PATH").is_none() {
+            assert_eq!(browser(&[]), ShareBrowser::Auto);
+        }
+        let path = ShareBrowser::Path("/opt/chrome".into());
+        assert_eq!(browser(&["--share-browser", "/opt/chrome"]), path);
+        assert_eq!(browser(&["serve", "--share-browser=/opt/chrome"]), path);
+        assert_eq!(browser(&["--share-browser", ""]), ShareBrowser::Off);
+        assert_eq!(
+            browser(&["--share-browser=/opt/chrome", "--no-share-browser"]),
+            ShareBrowser::Off
+        );
     }
 
     #[test]

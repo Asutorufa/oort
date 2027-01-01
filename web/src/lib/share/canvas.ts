@@ -17,13 +17,16 @@ export async function canvasSvg(c: CanvasSnapshot, mode: Mode, theme?: ThemeName
   return svg;
 }
 
-/** Draws every unique Mermaid block inside Markdown as a base64 SVG data URL map. */
+/**
+ * Draws every unique Mermaid block inside Markdown as a base64 SVG data URL map. One with a mistake
+ * is empty, so that the server does not try it again.
+ */
 async function drawMarkdownDiagrams(markdown: string, mode: Mode, theme?: ThemeName): Promise<Record<string, string>> {
   const unique = [...new Set(mermaidSources(markdown))];
   const diagrams: Record<string, string> = {};
   for (const code of unique) {
     const svg = await drawDiagram(code, mode, theme);
-    if (svg) diagrams[code] = svgBase64Url(svg);
+    diagrams[code] = svg ? svgBase64Url(svg) : "";
   }
   return diagrams;
 }
@@ -55,7 +58,7 @@ export async function withDiagram(source: CanvasSource, kind: CanvasShareKind, m
   const themed = { ...source, look: currentLook(mode, theme) };
   if (kind === "mermaid") {
     const svg = await drawDiagram((await share.canvas(themed)).content, mode, theme);
-    return svg ? { ...themed, image: svgBase64Url(svg) } : themed;
+    return { ...themed, image: svg ? svgBase64Url(svg) : "" };
   }
   if (kind === "markdown") {
     const snap = await share.canvas(themed);

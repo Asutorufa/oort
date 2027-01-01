@@ -10,6 +10,7 @@
 pub mod canvas;
 pub mod card;
 pub mod conversation;
+mod diagrams;
 pub mod highlight;
 pub mod html;
 pub mod markdown;

@@ -13,21 +13,33 @@ pub type Diagrams = BTreeMap<String, String>;
 /// Embedded Markdown images: original `dest_url` → data URL of a picture.
 pub type Images = BTreeMap<String, String>;
 
+/// What a diagram is known by in [`Diagrams`]: its source with `\n` line ends, trimmed.
+pub fn diagram_key(source: &str) -> String {
+    source
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string()
+}
+
+fn is_mermaid(lang: &str) -> bool {
+    lang.eq_ignore_ascii_case("mermaid")
+}
+
+/// The language a code block names, as [`code_block`] takes it.
+fn code_lang<'a>(kind: &'a CodeBlockKind<'_>) -> &'a str {
+    match kind {
+        CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or(""),
+        CodeBlockKind::Indented => "",
+    }
+}
+
 /// Keeps only valid image data URLs and normalizes diagram source keys (CRLF → LF, trimmed).
 pub(crate) fn normalize_diagrams(diagrams: Diagrams) -> Diagrams {
     diagrams
         .into_iter()
         .filter(|(_, url)| is_image_data_url(url))
-        .map(|(source, url)| {
-            (
-                source
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n")
-                    .trim()
-                    .to_string(),
-                url,
-            )
-        })
+        .map(|(source, url)| (diagram_key(&source), url))
         .filter(|(source, _)| !source.is_empty())
         .collect()
 }
@@ -63,6 +75,34 @@ pub fn image_urls(markdown: &str) -> Vec<String> {
         }
     }
     urls
+}
+
+/// The unique sources of the fenced `mermaid` blocks in document order, as [`Diagrams`] has them.
+pub fn mermaid_sources(markdown: &str) -> Vec<String> {
+    let mut sources = Vec::new();
+    let mut open: Option<String> = None;
+    for event in Parser::new_ext(markdown, parser_options()) {
+        match event {
+            Event::Start(Tag::CodeBlock(kind)) if is_mermaid(code_lang(&kind)) => {
+                open = Some(String::new());
+            }
+            Event::Text(t) => {
+                if let Some(text) = &mut open {
+                    text.push_str(&t);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some(key) = open.take().map(|text| diagram_key(&text))
+                    && !key.is_empty()
+                    && !sources.contains(&key)
+                {
+                    sources.push(key);
+                }
+            }
+            _ => {}
+        }
+    }
+    sources
 }
 
 fn link_allowed(url: &str) -> bool {
@@ -112,14 +152,8 @@ pub fn to_html_with_images(markdown: &str, diagrams: &Diagrams, images: &Images)
         }
         match event {
             Event::Start(Tag::CodeBlock(kind)) => {
-                let lang = match kind {
-                    CodeBlockKind::Fenced(info) => {
-                        info.split_whitespace().next().unwrap_or("").to_string()
-                    }
-                    CodeBlockKind::Indented => String::new(),
-                };
                 open = Some(Open::Code {
-                    lang,
+                    lang: code_lang(&kind).to_string(),
                     text: String::new(),
                 });
                 None
@@ -197,8 +231,10 @@ fn only_mathml(out: &str) -> bool {
 
 /// A code block as the chat has it (`CodeBlock` in `Markdown.tsx`).
 fn code_block(lang: &str, text: &str, diagrams: &Diagrams) -> String {
-    if lang.eq_ignore_ascii_case("mermaid")
-        && let Some(url) = diagrams.get(text.trim()).filter(|u| is_image_data_url(u))
+    if is_mermaid(lang)
+        && let Some(url) = diagrams
+            .get(&diagram_key(text))
+            .filter(|u| is_image_data_url(u))
     {
         return format!(
             "<div class=\"mermaid-card\"><div class=\"mermaid-stage\"><img src=\"{url}\" alt=\"Diagram\"></div></div>\n"
@@ -323,6 +359,28 @@ mod tests {
             rendered.contains("data:image/svg+xml;base64,eQ=="),
             "{rendered}"
         );
+    }
+
+    #[test]
+    fn mermaid_sources_are_the_keys_the_page_looks_up() {
+        let src = "```mermaid\ngraph TD\n  A-->B\n```\n\n\
+            - Item\r\n  ```Mermaid title\r\n  pie\r\n    \"a\": 1\r\n  ```\r\n\r\n\
+            > ~~~ mermaid\n> sequenceDiagram\n> ~~~\n\n\
+            ```mermaid\ngraph TD\n  A-->B\n\n```\n\n\
+            ```mermaid\n```\n\n```mermaid-js\nno\n```\n\n\
+            ````markdown\n```mermaid\nnested\n```\n````\n\n    ```mermaid\n    indented\n";
+        let sources = mermaid_sources(src);
+        assert_eq!(
+            sources,
+            ["graph TD\n  A-->B", "pie\n  \"a\": 1", "sequenceDiagram"]
+        );
+        let drawn = sources
+            .into_iter()
+            .map(|s| (s, "data:image/svg+xml;base64,eA==".to_string()))
+            .collect();
+        // One of them is there twice.
+        assert_eq!(to_html(src, &drawn).matches("mermaid-card").count(), 4);
+        assert!(mermaid_sources("no diagrams").is_empty());
     }
 
     #[test]

@@ -11,8 +11,10 @@
 //!
 //! A source is named, never sent: conversations and canvases are read here and cleaned again on
 //! every request, so nothing a client holds can end up in a shared page by mistake.
+//!
+//! Mermaid diagrams a caller sent no picture of are drawn by a local browser (see [`render`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Router;
@@ -25,6 +27,7 @@ use oort_agent::secret::{is_sensitive_name, resolve};
 use oort_llm::Message;
 use oort_share::canvas::{self, CANVAS_KINDS, CanvasSource, LiveFile};
 use oort_share::conversation::{self, About, Assets, Options};
+use oort_share::richtext::diagram_key;
 use oort_share::{Look, Sanitizer, ShareBundle, ShareError, Snapshot};
 use serde::Deserialize;
 
@@ -37,6 +40,7 @@ mod bundles;
 mod import;
 pub(crate) mod links;
 pub(crate) mod pictures;
+pub(crate) mod render;
 
 /// Pictures drawn by the client travel with the request.
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
@@ -82,7 +86,8 @@ pub(crate) enum Source {
         session_id: String,
         #[serde(default)]
         options: Options,
-        /// Drawn Mermaid diagrams: source (as the preview has it) → data URL.
+        /// Drawn Mermaid diagrams: source (as the preview has it) → data URL. An empty one says
+        /// that the source cannot be drawn.
         #[serde(default)]
         diagrams: BTreeMap<String, String>,
         /// Drawn widgets: tool call id → data URL.
@@ -100,7 +105,7 @@ pub(crate) enum Source {
         version: Option<usize>,
         #[serde(default)]
         look: Look,
-        /// A drawn Mermaid diagram (data URL).
+        /// A drawn Mermaid diagram (data URL); empty when it cannot be drawn.
         #[serde(default)]
         image: Option<String>,
         /// Drawn Mermaid diagrams in a `markdown` canvas: source → data URL.
@@ -140,6 +145,37 @@ impl Source {
             Self::Inline { session_id, .. } => session_id.as_deref(),
             Self::Bundle { .. } => None,
         }
+    }
+
+    /// The Mermaid sources the caller has an answer for, be it that they cannot be drawn. `None`:
+    /// for the one diagram this is.
+    fn settled_diagrams(&self) -> Option<HashSet<String>> {
+        let given = match self {
+            Self::Canvas { image: Some(_), .. } | Self::Inline { image: Some(_), .. } => {
+                return None;
+            }
+            Self::Conversation { diagrams, .. }
+            | Self::Canvas { diagrams, .. }
+            | Self::Inline { diagrams, .. } => diagrams,
+            Self::Bundle { .. } => return None,
+        };
+        Some(given.keys().map(|s| diagram_key(s)).collect())
+    }
+
+    /// With everything a page needs inside of it: what [`Self::snapshot`] embeds, and the
+    /// diagrams the caller left out if there is a browser to draw them.
+    pub(crate) async fn page(self, m: &SessionManager) -> Result<Snapshot, ApiError> {
+        let settled = self.settled_diagrams();
+        let mut snapshot = self.snapshot(m, true).await?;
+        if let Some(settled) = settled {
+            let mut missing = snapshot.missing_diagrams();
+            missing.retain(|s| !settled.contains(s));
+            if !missing.is_empty() {
+                let drawn = m.registry().diagrams.draw(missing, snapshot.look()).await;
+                snapshot.add_missing_diagrams(drawn);
+            }
+        }
+        Ok(snapshot)
     }
 
     pub(crate) async fn snapshot(
@@ -388,7 +424,7 @@ async fn preview(
 }
 
 async fn html(State(m): State<AppState>, Json(source): Json<Source>) -> Result<Response, ApiError> {
-    let snapshot = source.snapshot(&m, true).await?;
+    let snapshot = source.page(&m).await?;
     let name = format!("{}.html", oort_share::file_stem(snapshot.title()));
     Ok((
         [

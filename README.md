@@ -89,6 +89,7 @@ Day-to-day settings live in **Settings**: **Models**, **External agents**, **Pre
 | `--db <URL>` | `sqlite://~/.oort/oort.db` | SQLite database path |
 | `--web-dist <PATH>` | — | Override embedded web UI directory |
 | `--catalog-url <URL>` | `https://models.dev/api.json` | Daily model catalog update URL (empty: never) |
+| `--share-browser <PATH>` / `--no-share-browser` | auto-detected | Chromium-based browser that draws Mermaid diagrams for API exports (env: `OORT_BROWSER_PATH`) |
 | `--workspace <PATH>` | `.` | Default folder for built-in file tools |
 | `--no-tray` | — | Disable desktop tray / menu bar icon |
 
