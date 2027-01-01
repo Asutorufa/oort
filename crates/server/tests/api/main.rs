@@ -32,12 +32,18 @@ impl Server {
         workspace: &std::path::Path,
         web: WebFetchOptions,
     ) -> Self {
+        Self::start_custom(store, workspace, |r| r.with_web_fetch(web)).await
+    }
+
+    pub(crate) async fn start_custom(
+        store: Arc<SqliteSessionStore>,
+        workspace: &std::path::Path,
+        configure: impl FnOnce(Registry) -> Registry,
+    ) -> Self {
         let builtin = Arc::new(oort_server::tools::builtin_executor(workspace));
-        let registry = Arc::new(
-            Registry::new(store.clone(), builtin)
-                .with_mock_word_delay(Duration::from_millis(5))
-                .with_web_fetch(web),
-        );
+        let registry = Arc::new(configure(
+            Registry::new(store.clone(), builtin).with_mock_word_delay(Duration::from_millis(5)),
+        ));
         let manager = SessionManager::new(store, registry);
         let app = router(manager.clone(), None);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

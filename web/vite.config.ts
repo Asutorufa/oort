@@ -178,6 +178,12 @@ export default defineConfig({
     __OORT_VERSION__: JSON.stringify(appVersion),
   },
   plugins: [react(), pwaIconsPlugin()],
+  build: {
+    rollupOptions: {
+      // The second page is opened by a headless browser of the server (#324), never by a person.
+      input: ["index.html", "mermaid-render.html"],
+    },
+  },
   server: {
     proxy: {
       // Read-only shared pages (#305).

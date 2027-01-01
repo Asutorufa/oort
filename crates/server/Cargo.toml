@@ -47,12 +47,13 @@ oort-share = { path = "../share" }
 oort-tray = { path = "../tray" }
 oort-workbench = { path = "../workbench" }
 oort-widgets = { path = "../widgets" }
+oort-workspace-fs = { path = "../workspace-fs" }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["multipart", "ws"] }
 base64 = "0.23"
 chrono = { workspace = true }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 flate2 = "1"
 futures-util = { workspace = true }
 hmac = "0.13"

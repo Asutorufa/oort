@@ -75,7 +75,8 @@ export function ConversationShare({ sessionId, title, onClose }: { sessionId: st
           const svg = await drawDiagram(source, s.look.mode, theme);
           known.set(key, svg ? svgBase64Url(svg) : "");
         }
-        if (known.get(key)) diagrams[source] = known.get(key) ?? "";
+        // Empty for one with a mistake: the server need not try it again.
+        diagrams[source] = known.get(key) ?? "";
       }
       const all = widgetsIn(s.turns);
       const seen = drawnWidgets.current;

@@ -655,3 +655,131 @@ async fn markdown_share_embeds_attachments_and_stickers() {
     assert!(!html.contains("/api/attachments/") && !html.contains("/api/stickers/"));
     s.stop().await;
 }
+
+/// Diagrams a caller sent no picture of are drawn by a local browser (#324). Needs a built
+/// `web/dist`, and a Chromium on `PATH` or in `OORT_BROWSER_PATH`; skipped without them.
+#[tokio::test]
+async fn missing_diagrams_are_drawn_by_a_browser() {
+    use base64::Engine as _;
+    use oort_server::config::ShareBrowser;
+
+    let dist = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let browser = std::env::var_os("OORT_BROWSER_PATH")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let found = oort_server::apps_preflight::check("npx", true, &path).unwrap();
+            found.chrome.unwrap().path.map(PathBuf::from)
+        });
+    let Some(browser) = browser.filter(|_| dist.join("mermaid-render.html").is_file()) else {
+        eprintln!("skipped: no browser or no web/dist");
+        return;
+    };
+
+    // Counts how often it is started.
+    let ws = workspace();
+    let starts = ws.join("starts");
+    let browser = if cfg!(unix) {
+        let wrapper = ws.join("browser.sh");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\necho start >> \"{}\"\nexec \"{}\" \"$@\"\n",
+                starts.display(),
+                browser.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        wrapper
+    } else {
+        browser
+    };
+    let count = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start_custom(store.clone(), &ws, |r| {
+        r.with_share_browser(ShareBrowser::Path(browser), Some(dist))
+    })
+    .await;
+    let svgs = |html: &str| -> Vec<String> {
+        html.split("<img src=\"data:image/svg+xml;base64,")
+            .skip(1)
+            .map(|rest| {
+                let data = rest.split('"').next().unwrap();
+                let bytes = base64::engine::general_purpose::STANDARD.decode(data);
+                String::from_utf8(bytes.unwrap()).unwrap()
+            })
+            .collect()
+    };
+    let html = async |source: Value| s.post("/share/html", source).await.text().await.unwrap();
+
+    let md = "```mermaid\ngraph TD\n  A[First]-->B\n```\n\n```mermaid\nnot a diagram\n```\n\n\
+              ```mermaid\nsequenceDiagram\n  Ann->>Bob: Hello\n```\n";
+    let inline = json!({ "type": "inline", "kind": "markdown", "content": md });
+    let page = html(inline.clone()).await;
+    let drawn = svgs(&page);
+    assert_eq!(drawn.len(), 2, "{page}");
+    assert!(drawn[0].contains("First") && drawn[1].contains("Hello"));
+    assert!(page.contains("not a diagram"), "its source stands in");
+    assert!(!page.contains("<script"));
+    if cfg!(unix) {
+        assert_eq!(count(), 1, "one browser for all of them");
+    }
+
+    // In the look that was asked for.
+    let mermaid = |mode: &str| {
+        json!({
+            "type": "inline", "kind": "mermaid", "content": "graph TD; A-->B",
+            "look": { "mode": mode, "theme": "terracotta" }
+        })
+    };
+    let (light, dark) = tokio::join!(html(mermaid("light")), html(mermaid("dark")));
+    let (light, dark) = (svgs(&light), svgs(&dark));
+    assert_eq!((light.len(), dark.len()), (1, 1));
+    assert_ne!(light, dark);
+
+    // A chat, and a link of it.
+    let id = s
+        .create_with(json!({ "provider_id": "mock", "widgets": false }))
+        .await;
+    for (seq, m) in (0..).zip([
+        Message::user("Draw"),
+        Message::assistant("```mermaid\npie\n  \"Cats\": 1\n```"),
+    ]) {
+        store.append_message(&id, seq, &m, None).await.unwrap();
+    }
+    let source = json!({ "type": "conversation", "session_id": id });
+    let link = s
+        .ok("POST", "/shares", Some(json!({ "source": source })))
+        .await;
+    let origin = s.base.trim_end_matches("/api");
+    let linked = reqwest::get(format!("{origin}/s/{}", link["token"].as_str().unwrap()))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(svgs(&linked).iter().any(|svg| svg.contains("Cats")));
+
+    // Whoever brings the pictures, or says that there is none, needs no browser.
+    let before = count();
+    let given = "data:image/svg+xml;base64,PHN2Zy8+";
+    let mut full = inline;
+    full["diagrams"] = json!({
+        "graph TD\n  A[First]-->B": given, "not a diagram": "",
+        "sequenceDiagram\n  Ann->>Bob: Hello": given
+    });
+    assert_eq!(html(full).await.matches(given).count(), 2);
+    for image in [given, ""] {
+        let mut source = mermaid("light");
+        source["image"] = json!(image);
+        html(source).await;
+    }
+    assert_eq!(count(), before);
+    s.stop().await;
+}

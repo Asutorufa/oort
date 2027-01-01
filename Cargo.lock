@@ -3391,6 +3391,7 @@ dependencies = [
  "oort-tray",
  "oort-widgets",
  "oort-workbench",
+ "oort-workspace-fs",
  "rcgen",
  "regex",
  "reqwest",

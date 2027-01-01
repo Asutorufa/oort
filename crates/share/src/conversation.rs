@@ -702,8 +702,8 @@ impl ConversationSnapshot {
                         .cloned();
                 }
                 Block::Canvas { canvas, .. } if canvas.kind == "mermaid" => {
-                    let key = canvas.content.replace("\r\n", "\n").replace('\r', "\n");
-                    canvas.image = self.diagrams.get(key.trim()).cloned();
+                    let key = crate::richtext::diagram_key(&canvas.content);
+                    canvas.image = self.diagrams.get(&key).cloned();
                 }
                 _ => {}
             }

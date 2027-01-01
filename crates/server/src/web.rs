@@ -10,19 +10,35 @@ use tower_http::services::{ServeDir, ServeFile};
 pub(crate) fn mount(app: Router, web_dist: Option<&Path>) -> Router {
     if let Some(dist) = web_dist {
         tracing::info!("Serving web UI from filesystem: {}", dist.display());
+    } else if cfg!(feature = "embed-web") {
+        tracing::info!("Serving embedded web UI");
+    } else {
+        tracing::info!("Web UI disabled (pass --web-dist or build with --features embed-web)");
+    }
+    files(app, web_dist)
+}
+
+/// [`mount`] without a word in the log.
+pub(crate) fn files(app: Router, web_dist: Option<&Path>) -> Router {
+    if let Some(dist) = web_dist {
         let index = dist.join("index.html");
         return app.fallback_service(ServeDir::new(dist).fallback(ServeFile::new(index)));
     }
     #[cfg(feature = "embed-web")]
-    {
-        tracing::info!("Serving embedded web UI");
-        app.fallback(embedded::serve)
-    }
+    return app.fallback(embedded::serve);
     #[cfg(not(feature = "embed-web"))]
-    {
-        tracing::info!("Web UI disabled (pass --web-dist or build with --features embed-web)");
-        app
+    app
+}
+
+/// Whether the UI [`files`] serves has the file `name`.
+pub(crate) fn has_file(web_dist: Option<&Path>, name: &str) -> bool {
+    if let Some(dist) = web_dist {
+        return dist.join(name).is_file();
     }
+    #[cfg(feature = "embed-web")]
+    return embedded::has(name);
+    #[cfg(not(feature = "embed-web"))]
+    false
 }
 
 #[cfg(feature = "embed-web")]
@@ -99,6 +115,10 @@ mod embedded {
 
     #[cfg(any(test, not(web_packed)))]
     const DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist");
+
+    pub(super) fn has(path: &str) -> bool {
+        find(path).is_some()
+    }
 
     const INDEX: &str = "index.html";
     /// Vite puts a content hash in these names, so a URL's content never changes.

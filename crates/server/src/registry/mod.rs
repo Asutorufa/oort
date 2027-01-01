@@ -245,6 +245,8 @@ pub struct Registry {
     pub(super) builtin: Arc<dyn ToolExecutor>,
     pub(super) mock_word_delay: Duration,
     pub(super) web: WebFetchOptions,
+    /// Draws what callers of the share API cannot (#324).
+    pub(crate) diagrams: crate::share::render::DiagramRenderer,
 }
 
 /// How the system tray (#115) was resolved when the server started.
@@ -479,6 +481,7 @@ impl Registry {
             )),
             public_url: None,
             web: WebFetchOptions::default(),
+            diagrams: Default::default(),
             config: store.clone(),
             pool: Arc::new(McpPool::new(ClientOptions::default(), Some(tokens.clone()))),
             skills: Arc::new(SkillRegistry::new(vec![], store.clone())),
@@ -510,6 +513,17 @@ impl Registry {
 
     pub(crate) fn web_fetch(&self) -> &WebFetchOptions {
         &self.web
+    }
+
+    /// The browser that draws diagrams of shared pages, with the UI in `web_dist` or the embedded
+    /// one. Without this call none is ever started.
+    pub fn with_share_browser(
+        mut self,
+        browser: crate::config::ShareBrowser,
+        web_dist: Option<std::path::PathBuf>,
+    ) -> Self {
+        self.diagrams = crate::share::render::DiagramRenderer::new(browser, web_dist);
+        self
     }
 
     /// Base directory for Git worktree sessions.

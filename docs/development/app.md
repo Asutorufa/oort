@@ -60,7 +60,7 @@ The feature is off by default, so `cargo test` and backend work need no frontend
 
 ## Server configuration (command-line flags)
 
-All server options are command-line flags (`oort-server --help`; `oort-server serve [FLAGS]` is the same). Environment variables are only read for OS conventions (`HOME`, `RUST_LOG`, …) and `env:NAME` secret references.
+All server options are command-line flags (`oort-server --help`; `oort-server serve [FLAGS]` is the same). Environment variables are only read for OS conventions (`HOME`, `RUST_LOG`, …), `env:NAME` secret references and `OORT_BROWSER_PATH` (see `--share-browser`).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -80,6 +80,7 @@ All server options are command-line flags (`oort-server --help`; `oort-server se
 | `--catalog-url <URL>` | `https://models.dev/api.json` | Where newer catalogs are fetched from, once a day. Empty: never |
 | `--plugin-dir <PATH>` | `~/.oort/plugins` | Directory of installed [plugins](plugins.md#plugins-43) |
 | `--tray [auto\|on\|off]` / `--no-tray` | saved setting (`on` inside `Oort.app`) | Native system tray for this launch; bare `--tray` means `on` |
+| `--share-browser <PATH>` / `--no-share-browser` | an installed Chrome, Chromium, Edge or Brave | Chromium-based browser that draws the Mermaid diagrams of [shared pages](ui.md#sharing-305) when the caller sent no pictures of them; also `OORT_BROWSER_PATH`. Empty or `--no-share-browser` (which wins): none is started. One that is set but missing is not replaced by another |
 | `--web-fetch-allow-private` | off | Lets `web_fetch` reach loopback / private addresses |
 | `--deliverable-max-bytes <BYTES>` | `52428800` | Largest file [delivered into a chat](tools.md#file-delivery) |
 | `--present-allow-sensitive` | off | Lets `present_file` deliver files that look like secrets |
