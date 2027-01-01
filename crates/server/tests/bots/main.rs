@@ -1,6 +1,8 @@
 //! Named Bots (#256): persona fields round-trip on `/api/presets`, and a bot's allowlists cap
 //! every session made from it, whatever the request asks for.
 
+mod avatar;
+#[path = "../common/mod.rs"]
 mod common;
 
 use std::sync::Arc;

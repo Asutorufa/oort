@@ -1,0 +1,62 @@
+/* ----- a bot's animated figure (#328) ----- */
+.bot-stage { position: relative; isolation: isolate; flex: none; overflow: hidden; border-radius: 16px; }
+.bot-stage.framed { background: var(--stage-bg, var(--bg-subcard)); box-shadow: inset 0 0 0 1px var(--border-default); }
+.bot-stage-motion { position: relative; width: 100%; height: 100%; transform-origin: center bottom; }
+.bot-stage-motion.pop-a { animation: bot-stage-pop-a 190ms cubic-bezier(.22, 1.28, .36, 1); }
+.bot-stage-motion.pop-b { animation: bot-stage-pop-b 190ms cubic-bezier(.22, 1.28, .36, 1); }
+@keyframes bot-stage-pop-a {
+  0% { transform: scale(.94, 1.05) translateY(2px); }
+  55% { transform: scale(1.03, .98) translateY(-1px); }
+  100% { transform: scale(1, 1) translateY(0); }
+}
+@keyframes bot-stage-pop-b {
+  0% { transform: scale(.94, 1.05) translateY(2px); }
+  55% { transform: scale(1.03, .98) translateY(-1px); }
+  100% { transform: scale(1, 1) translateY(0); }
+}
+.bot-stage-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+.bot-stage-layer.shown { opacity: 1; }
+.bot-stage.round { border-radius: 999px; background: var(--accent-soft); }
+.bot-stage.round .bot-stage-layer { object-fit: cover; }
+/* The frame's line stays over a clip that fills it. */
+.bot-stage.framed::after { content: ""; position: absolute; inset: 0; z-index: 3; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border-default); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .bot-stage-motion { animation: none !important; } }
+
+/* ----- in a chat: latest reply, sticky in the left margin so prose never reflows ----- */
+/* Measure the thread pane itself (not the viewport) so opening Files/Canvas/Inspector never clips. */
+.thread { container: thread / inline-size; }
+/* `.group` sets `contain: content`, which clips the overhang and traps `position: sticky`. */
+.group:has(.row-assistant.has-stage) { contain: none; }
+.row-assistant.has-stage { min-height: 64px; }
+.avatar.bot-stage-slot { position: sticky; top: 16px; align-self: flex-start; height: 64px; overflow: visible; margin-top: -2px; }
+.avatar.bot-stage-slot > .bot-stage { position: absolute; top: 0; right: 0; }
+.msg-stage-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: -8px; }
+.msg-stage-head .msg-bot-name { margin-bottom: 0; }
+.msg-stage-mood { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 11.5px; line-height: 18px; }
+.msg-stage-mood::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+.msg-stage-mood:not(.waiting)::before { animation: msg-stage-pulse 1.4s ease-in-out infinite; }
+@keyframes msg-stage-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .msg-stage-mood::before { animation: none !important; } }
+@container thread (max-width: 840px) {
+  .row-assistant.has-stage { flex-direction: column; gap: 8px; min-height: 0; }
+  .avatar.bot-stage-slot { position: relative; top: auto; width: auto; height: auto; margin-top: 0; }
+  .avatar.bot-stage-slot > .bot-stage { position: relative; }
+}
+
+/* ----- the pack in the bot editor ----- */
+.bot-pack { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.bot-pack-title b { font-size: 13px; font-weight: 500; }
+.bot-pack p.muted { margin: 2px 0 0; font-size: 12px; line-height: 17px; }
+.bot-pack-preview { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.bot-pack-surface { flex: none; padding: 14px; border: 1px solid var(--border-default); border-radius: 20px; background: var(--bg-canvas); }
+.bot-pack-controls { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
+.bot-pack-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bot-pack-slots { display: grid; grid-template-columns: repeat(5, minmax(0, 72px)); gap: 10px; }
+.bot-pack-slot { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.bot-pack-slot > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-secondary); }
+.bot-pack-tile { width: 100%; aspect-ratio: 1; padding: 0; display: grid; place-items: center; overflow: hidden; border: 1px dashed var(--border-default); border-radius: 14px; background: var(--bg-elevated); color: var(--text-muted); cursor: pointer; }
+.bot-pack-tile.filled { border-style: solid; }
+.bot-pack-tile.over, .bot-pack-tile:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.bot-pack-tile:disabled { cursor: default; }
+.bot-pack-tile > :is(canvas, video) { width: 100%; height: 100%; min-height: 0; object-fit: contain; pointer-events: none; }
+.bot-pack-remove { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border-radius: 999px; background: var(--bg-elevated); color: var(--text-secondary); }

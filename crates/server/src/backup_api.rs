@@ -18,6 +18,7 @@ use oort_storage::storage_maintenance::StorageSettings;
 use serde::Deserialize;
 
 use crate::api::ApiError;
+use crate::bots::avatar;
 use crate::export_md::content_disposition;
 use crate::manager::SessionManager;
 
@@ -55,7 +56,24 @@ async fn export_config(
     State(m): State<Arc<SessionManager>>,
     Query(opts): Query<ExportOptions>,
 ) -> Result<Response, ApiError> {
-    let bundle = m.registry().backup.export_config(opts).await?;
+    let mut bundle = m.registry().backup.export_config(opts).await?;
+    // The files of avatar packs are not part of it (#328): the still picture goes in itself, so
+    // that nothing points at a pack of this server.
+    for p in &mut bundle.presets {
+        if !avatar::uses_pack(&p.id, &p.bot) {
+            continue;
+        }
+        // The built-in one is everywhere.
+        if p.bot.avatar_pack_version.as_deref() == Some(avatar::builtin::VERSION) {
+            p.bot.avatar_pack_version = None;
+            continue;
+        }
+        p.bot.avatar_ref = crate::share::pictures::avatar(&m, p).await;
+        p.bot.avatar_pack_version = None;
+        if p.bot.avatar_ref.is_none() {
+            p.bot.avatar_kind = None;
+        }
+    }
     let body = serde_json::to_vec_pretty(&bundle).map_err(|e| ApiError::Internal(e.to_string()))?;
     let date = chrono::Utc::now().format("%Y-%m-%d");
     Ok((
@@ -84,8 +102,12 @@ async fn import_config(
     Query(p): Query<ImportParams>,
     body: Bytes,
 ) -> Result<Json<ImportReport>, ApiError> {
-    let bundle: ConfigBundle = serde_json::from_slice(&body)
+    let mut bundle: ConfigBundle = serde_json::from_slice(&body)
         .map_err(|e| ApiError::BadRequest(format!("not a configuration bundle: {e}")))?;
+    // Never in an export: a bundle has no files of a pack.
+    for p in &mut bundle.presets {
+        p.bot.avatar_pack_version = None;
+    }
     let mcp_ids: Vec<String> = bundle.mcp_servers.iter().map(|s| s.id.clone()).collect();
     let reg = m.registry();
     let report = reg
@@ -97,6 +119,7 @@ async fn import_config(
             other => other.into(),
         })?;
     if !p.dry_run {
+        reg.bot_avatars.resume_builtin().await?;
         // Overwritten servers reconnect with their new settings.
         for id in mcp_ids {
             reg.pool.evict(&id).await;

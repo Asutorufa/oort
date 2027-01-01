@@ -11,6 +11,8 @@ import { LoopErrorCard } from "./LoopErrorCard";
 import { imagesOf } from "./MessageImages";
 import { motion } from "motion/react";
 import { enter } from "../../lib/motion";
+import { moodOf, type Mood } from "../../lib/botStage";
+import { useBotMood } from "../../hooks/useBotMood";
 import { McpQuestions } from "./McpQuestions";
 import { acpPreviewOf } from "./AcpApprovalCard";
 import { useT } from "../../i18n";
@@ -59,10 +61,12 @@ interface RowProps {
   fresh: boolean;
   subagents: Record<string, SubagentLive>;
   tail?: LiveTail;
+  /** The latest turn: what the bot is doing, for its animated figure (#328). */
+  mood?: Mood;
 }
 
 /** One user message or assistant turn. Memoized: streaming only renders the last one. */
-const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefore, liveCompactions, notices, flash, deferred, fresh, subagents, tail }: RowProps) {
+const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefore, liveCompactions, notices, flash, deferred, fresh, subagents, tail, mood }: RowProps) {
   const t = useT();
   // Decided once: swapping the element later would remount everything in it.
   const [entering] = useState(fresh);
@@ -88,7 +92,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
         </div>
       ) : null}
       {group.kind === "user" && group.msg.tag ? (
-        <OutreachTurn msg={group.msg} bot={env.bot} highlighted={flash} onQuote={env.onQuote} />
+        <OutreachTurn msg={group.msg} bot={env.bot} highlighted={flash} mood={mood} onQuote={env.onQuote} />
       ) : group.kind === "user" ? (
         <UserBubble
           msg={group.msg}
@@ -103,7 +107,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
           onOpenLibraryItem={env.onOpenLibraryItem}
         />
       ) : (
-        <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} notices={notices} tail={tail} />
+        <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} notices={notices} tail={tail} mood={mood} />
       )}
     </>
   );
@@ -317,7 +321,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   // the commit until it starts (or waits for approval), so its row never flips back.
   const drafting =
     detail.status === "running" || live.steps.some((step) => !step.parts)
-      ? live.steps.flatMap((step) => step.drafts.filter((d) => d.light && !pending.has(d.id)).map((d) => d.id))
+      ? live.steps.flatMap((step) => step.drafts.filter((d) => d.light && !pending.has(d.id) && !results.has(d.id)).map((d) => d.id))
       : [];
   const running = new Set([...runningIds, ...drafting]);
   const draftBytes: Record<string, number> = {};
@@ -467,6 +471,15 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   const skillRuns = Object.entries(subagents).filter(([id, s]) => id.startsWith("skill:") && !reportsIn.has(s.subSessionId));
 
   const markState: MarkState = !busy ? "idle" : running.size > 0 ? "running" : "thinking";
+  const mood = useBotMood(
+    moodOf({
+      failed: !!failure && !streaming,
+      waiting: detail.pending_approvals.length > 0 || live.elicitations.length > 0,
+      working: running.size > 0 || skillRuns.some(([, s]) => !s.done),
+      busy,
+    }),
+    live.run,
+  );
   const waitingText = (() => {
     const info: WaitingInfo | null = live.waiting;
     if (info) {
@@ -627,6 +640,8 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
           }, -1);
           let prevLastSeq = -1;
           const answered = writeBack ? lastEventAnswer(shown) : -1;
+          // Not always the last row: a message may have been stopped before its answer began.
+          const stageRow = shown.reduce((last, g, i) => (g.kind === "assistant" || g.msg.tag ? i : last), -1);
           const rows = shown.flatMap((g, i) => {
             const isLast = i === shown.length - 1;
             const seqs = seqsOf(g);
@@ -652,6 +667,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
               deferred={shown.length >= DEFER_FROM && i < shown.length - NEAR_END}
               fresh={(seqs[0] ?? total) >= openedAt}
               subagents={spawns ? subagents : NO_SUBAGENTS}
+              mood={i === stageRow ? mood : undefined}
               tail={
                 isLast && g.kind === "assistant"
                   ? {

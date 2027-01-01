@@ -71,6 +71,8 @@ pub struct SqliteSessionStore {
     attachments_dir: PathBuf,
     /// Imported sticker packs (`<dir>/<pack id>/<file>`), kept apart from attachments.
     stickers_dir: PathBuf,
+    /// Files of bots (`<dir>/<bot id>/avatar/<file>`, #328).
+    bots_dir: PathBuf,
     /// Serializes writing and removing attachment files (shared by clones).
     files_lock: Arc<tokio::sync::Mutex<()>>,
     /// Cached `storage_settings.fts_include_tools` flag (#231).
@@ -89,7 +91,7 @@ impl SqliteSessionStore {
             .map_err(backend)?
             .create_if_missing(true);
         let in_memory = url.contains(":memory:") || url.contains("mode=memory");
-        // `<data_dir>/attachments` and `<data_dir>/stickers`, next to the database file.
+        // `<data_dir>/attachments`, `<data_dir>/stickers` and `<data_dir>/bots`, next to the database file.
         let data_dir = (!in_memory).then(|| {
             opts.get_filename()
                 .parent()
@@ -111,7 +113,8 @@ impl SqliteSessionStore {
         Ok(match data_dir {
             Some(dir) => store
                 .with_attachments_dir(dir.join("attachments"))
-                .with_stickers_dir(dir.join("stickers")),
+                .with_stickers_dir(dir.join("stickers"))
+                .with_bots_dir(dir.join("bots")),
             None => store,
         })
     }
@@ -142,6 +145,7 @@ impl SqliteSessionStore {
                 .join(format!("oort-attachments-{}", uuid::Uuid::now_v7())),
             stickers_dir: std::env::temp_dir()
                 .join(format!("oort-stickers-{}", uuid::Uuid::now_v7())),
+            bots_dir: std::env::temp_dir().join(format!("oort-bots-{}", uuid::Uuid::now_v7())),
             files_lock: Arc::default(),
             fts_include_tools: Arc::new(AtomicBool::new(fts_include)),
             is_memory,
@@ -160,6 +164,12 @@ impl SqliteSessionStore {
         self.fts_include_tools.load(Ordering::Acquire)
     }
 
+    /// Keeps the files of bots in `dir` instead of next to the database.
+    pub fn with_bots_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.bots_dir = dir.into();
+        self
+    }
+
     /// The writable pool (the single writer connection in WAL mode), for ad-hoc queries.
     pub fn pool(&self) -> &SqlitePool {
         &self.write_pool
@@ -168,6 +178,17 @@ impl SqliteSessionStore {
     /// The read-only pool (the same pool as [`Self::pool`] outside WAL mode).
     pub fn read_pool(&self) -> &SqlitePool {
         &self.read_pool
+    }
+}
+
+/// Where the files of bots are kept (#328).
+pub trait BotFilesStore: Send + Sync {
+    fn bots_dir(&self) -> &Path;
+}
+
+impl BotFilesStore for SqliteSessionStore {
+    fn bots_dir(&self) -> &Path {
+        &self.bots_dir
     }
 }
 

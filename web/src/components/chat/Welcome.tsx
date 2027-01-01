@@ -30,6 +30,7 @@ import { EverydayHeaderControls } from "../everyday/ModeSwitch";
 import { botName, DESIGN_BOT, sortBots, START_WITH_BOT, takeSkipAutoBot } from "../../lib/bots";
 import { AccentScope } from "../../theme/ThemeProvider";
 import { BotAvatar } from "../everyday/BotAvatar";
+import { BotFigure, hasPack } from "../everyday/BotFigure";
 import { useSimplified, useUiMode } from "../../lib/uiMode";
 import { useBotOverride } from "./useBotOverride";
 
@@ -484,7 +485,7 @@ export function Welcome({
         <AnimatePresence mode="wait" initial={false}>
           {pickedBot ? (
             <motion.div key={pickedBot.id} className="welcome-bot" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: fade }} exit={reduced ? undefined : { opacity: 0, y: -4, transition: { duration: 0.12 } }}>
-              <BotAvatar bot={pickedBot} size={48} />
+              {hasPack(pickedBot) ? <BotFigure bot={pickedBot} clip="idle" size={104} /> : <BotAvatar bot={pickedBot} size={48} />}
               <h1>{botName(pickedBot)}</h1>
               {isPrivate ? <p className="welcome-private">{t("private.welcome")}</p> : pickedBot.bio && <p>{pickedBot.bio}</p>}
             </motion.div>

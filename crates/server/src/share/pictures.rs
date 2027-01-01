@@ -50,7 +50,7 @@ struct Fetched {
 static FETCHED: Mutex<Vec<Fetched>> = Mutex::new(Vec::new());
 
 /// `avatar_ref` of a bot, with a picture kept elsewhere as a data URL. `None`: it cannot be read.
-pub(super) async fn avatar(m: &SessionManager, p: &PresetRecord) -> Option<String> {
+pub(crate) async fn avatar(m: &SessionManager, p: &PresetRecord) -> Option<String> {
     let r = p.bot.avatar_ref.as_deref()?.trim();
     if p.bot.avatar_kind.as_deref() != Some("image") || oort_share::is_image_data_url(r) {
         return Some(r.to_string());
@@ -109,7 +109,8 @@ pub(super) async fn markdown_images(
     out
 }
 
-/// The picture at a web address, among the attachments, or in a sticker pack as a data URL.
+/// The picture at a web address, among the attachments, in a sticker pack or an avatar pack as a
+/// data URL.
 async fn portable(m: &SessionManager, r: &str, usage: Use) -> Option<String> {
     let reg = m.registry();
     if let Some(rest) = r.strip_prefix("/api/attachments/") {
@@ -122,6 +123,10 @@ async fn portable(m: &SessionManager, r: &str, usage: Use) -> Option<String> {
         return embed(a.mime_type, bytes, usage).await;
     }
     let path = r.split(['?', '#']).next().unwrap_or(r);
+    if let Some(bot) = crate::bots::avatar::anchor_bot(path) {
+        let anchor = reg.bot_avatars.anchor(bot).await.ok()?;
+        return embed(anchor.mime.to_string(), anchor.bytes, usage).await;
+    }
     if let Some(rest) = path.strip_prefix("/api/stickers/")
         && let Some(stem) = rest.strip_suffix("/file")
         && let Some((pack, id)) = stem.split_once('/')

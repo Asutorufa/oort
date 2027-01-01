@@ -485,6 +485,8 @@ export interface SessionBot {
   display_name?: string;
   avatar_kind?: "emoji" | "icon" | "image" | null;
   avatar_ref?: string | null;
+  /** It has an animated avatar pack (#328). */
+  avatar_pack_version?: string;
   /** How its chats look (#309), where not as the app: an accent theme and a chat scene. */
   accent?: string;
   chat_scene?: string;
