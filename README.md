@@ -7,11 +7,12 @@
 **Your own AI agent workspace.** Chat with any model, run local or remote tools and coding agents, and stay in control of every step—all on your own machine.
 
 [![Website](https://img.shields.io/badge/website-oort--ai.github.io-C83E2B)](https://oort-ai.github.io/)
+[![Releases](https://img.shields.io/github/v/release/Asutorufa/oort?label=releases)](https://github.com/Asutorufa/oort/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](Cargo.toml)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange)](Cargo.toml)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)
 
-[Website](https://oort-ai.github.io/) · [Features](#features) · [Quick start](#quick-start) · [Providers](#supported-providers) · [Configuration](#configuration)
+[Website](https://oort-ai.github.io/) · [Releases](https://github.com/Asutorufa/oort/releases) · [Features](#features) · [Quick start](#quick-start) · [Providers](#supported-providers) · [Configuration](#configuration)
 
 </div>
 
@@ -34,7 +35,7 @@ Also included: English, Japanese and Korean UI, installable desktop/mobile PWA, 
 
 ## Quick start
 
-Oort runs from source. You need [Rust](https://rustup.rs) 1.88+ and [Node.js](https://nodejs.org) 20.19+ or 22.12+.
+Download a prebuilt binary from [GitHub Releases](https://github.com/Asutorufa/oort/releases), or build from source with [Rust](https://rustup.rs) 1.88+ and [Node.js](https://nodejs.org) 20.19+ or 22.12+:
 
 ```bash
 git clone https://github.com/Asutorufa/oort.git
@@ -110,6 +111,7 @@ Run `oort-server --help` or see the [development guide](docs/development/app.md#
 ## Development and license
 
 - [Official website](https://oort-ai.github.io/)
+- [GitHub Releases](https://github.com/Asutorufa/oort/releases): prebuilt binaries and release notes
 - [Development guide](docs/DEVELOPMENT.md): architecture, approval engine internals, API and tests (under [`docs/development/`](docs/development))
 - [Issues](https://github.com/Asutorufa/oort/issues): bugs and ideas
 - License: MIT ([Cargo.toml](Cargo.toml))
